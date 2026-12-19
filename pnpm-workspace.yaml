@@ -1,3 +1,8 @@
 packages:
   - "apps/*"
   - "packages/*"
+# pnpm blocks dependency install scripts by default (supply-chain protection).
+# Allow-list only what needs native binaries.
+allowBuilds:
+  argon2: true # password hashing (argon2id); install step selects a prebuilt binary
+  esbuild: true # used by tsx, vitest and drizzle-kit; install step verifies the platform binary
