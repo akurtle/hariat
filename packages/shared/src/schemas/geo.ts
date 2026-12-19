@@ -11,3 +11,12 @@ export const LatLng = z
   })
   .strict();
 export type LatLng = z.infer<typeof LatLng>;
+
+/** Decimal places that keep a position to roughly 110 m: enough to bias a search. */
+export const SEARCH_PRECISION_DECIMALS = 3;
+
+/** Coarsen a position before it leaves the browser or reaches a log. */
+export function roundLatLng(p: LatLng, decimals = SEARCH_PRECISION_DECIMALS): LatLng {
+  const f = 10 ** decimals;
+  return { lat: Math.round(p.lat * f) / f, lng: Math.round(p.lng * f) / f };
+}

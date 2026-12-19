@@ -21,6 +21,14 @@ export const config = {
     "The nearest pharmacy",
     "A park, then a bakery",
   ]),
+  location: {
+    /** How long the browser may take to find the device. */
+    timeoutMs: parseNumber("VITE_LOCATION_TIMEOUT_MS", env.VITE_LOCATION_TIMEOUT_MS, 10_000),
+    /** Accept a position the browser already has if it's this recent. */
+    maxAgeMs: parseNumber("VITE_LOCATION_MAX_AGE_MS", env.VITE_LOCATION_MAX_AGE_MS, 60_000),
+    /** How long a location message stays up. */
+    messageMs: 8_000,
+  },
   /** Covers the API's AI and search budgets together. */
   chatTimeoutMs: parseNumber("VITE_CHAT_TIMEOUT_MS", env.VITE_CHAT_TIMEOUT_MS, 25_000),
 } as const;

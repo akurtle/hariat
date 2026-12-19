@@ -8,9 +8,12 @@ import {
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
-import { useEffect, useRef, type RefObject } from "react";
+import type { LatLng } from "@hariat/shared";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { config } from "@/config/env";
 import type { Pin } from "@/features/places/pins";
+import { ControlSlot, createYouAreHereElement } from "../controlSlot";
 import { createPinElement } from "../markers";
 import { isBottomSheet, measure, viewPadding } from "../padding";
 import "../map.css";
@@ -26,11 +29,18 @@ interface Props {
   pins: Pin[];
   selectedKey: string | null;
   onSelect: (key: string) => void;
+  /** The device's position once the user has shared it. */
+  userLocation: LatLng | null;
+  /** Extra buttons, stacked with the map's own controls. */
+  controls?: ReactNode;
 }
 
-export function MapView({ mapRef, panelRef, pins, selectedKey, onSelect }: Props) {
+export function MapView(props: Props) {
+  const { mapRef, panelRef, pins, selectedKey, onSelect, userLocation, controls } = props;
   const containerRef = useRef<HTMLDivElement>(null);
   const markersRef = useRef(new Map<string, { marker: Marker; el: HTMLElement }>());
+  const youAreHereRef = useRef<Marker | null>(null);
+  const [slot] = useState(() => new ControlSlot());
   const onSelectRef = useRef(onSelect);
   useEffect(() => {
     onSelectRef.current = onSelect;
@@ -49,13 +59,31 @@ export function MapView({ mapRef, panelRef, pins, selectedKey, onSelect }: Props
     // visible) moves to the top, and pinch-zoom replaces the zoom buttons.
     const sheet = isBottomSheet(...measure(panelRef.current));
     if (!sheet) map.addControl(new NavigationControl({ showCompass: false }), "top-right");
+    map.addControl(slot, "top-right");
     map.addControl(new AttributionControl({ compact: true }), sheet ? "top-left" : "bottom-right");
     mapRef.current = map;
     return () => {
       map.remove();
       mapRef.current = null;
+      youAreHereRef.current = null;
     };
-  }, [mapRef, panelRef]);
+  }, [mapRef, panelRef, slot]);
+
+  // Show the device's position and bring it into view.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !userLocation) return;
+    const at: [number, number] = [userLocation.lng, userLocation.lat];
+    youAreHereRef.current ??= new Marker({ element: createYouAreHereElement() })
+      .setLngLat(at)
+      .addTo(map);
+    youAreHereRef.current.setLngLat(at);
+    map.flyTo({
+      center: at,
+      zoom: Math.max(map.getZoom(), config.map.focusZoom),
+      padding: viewPadding(...measure(panelRef.current)),
+    });
+  }, [userLocation, mapRef, panelRef]);
 
   // Replace markers whenever the result set changes, then frame them.
   useEffect(() => {
@@ -99,5 +127,10 @@ export function MapView({ mapRef, panelRef, pins, selectedKey, onSelect }: Props
     });
   }, [selectedKey, pins, mapRef, panelRef]);
 
-  return <div ref={containerRef} className="map" />;
+  return (
+    <>
+      <div ref={containerRef} className="map" />
+      {controls && createPortal(controls, slot.element)}
+    </>
+  );
 }
