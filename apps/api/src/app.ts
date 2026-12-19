@@ -1,5 +1,6 @@
 import { CHAT_LIMITS, ChatRequest } from "@hariat/shared";
 import express, { type ErrorRequestHandler, type Express } from "express";
+import { rateLimit } from "express-rate-limit";
 import type { ChatHandler } from "./chat/service";
 
 /** Anything that can tell us whether the database is reachable (kept abstract for tests). */
@@ -7,10 +8,39 @@ export interface HealthProbe {
   ping(): Promise<void>;
 }
 
-export function createApp({ db, chat }: { db?: HealthProbe; chat?: ChatHandler } = {}): Express {
-  const app = express();
+export interface RateLimitOptions {
+  windowMs: number;
+  /** Requests allowed per client IP per window. */
+  limit: number;
+}
 
-  app.post("/api/chat", express.json({ limit: CHAT_LIMITS.bodyMaxBytes }), async (req, res) => {
+export interface AppDeps {
+  db?: HealthProbe;
+  chat?: ChatHandler;
+  /** Caps /api/chat per client: each request can spend AI and geocoder quota. */
+  chatRateLimit?: RateLimitOptions;
+  /** Express "trust proxy" value; set only when a known proxy sets X-Forwarded-For. */
+  trustProxy?: boolean | number;
+}
+
+export function createApp({ db, chat, chatRateLimit, trustProxy = false }: AppDeps = {}): Express {
+  const app = express();
+  app.set("trust proxy", trustProxy);
+
+  const chatLimiter = chatRateLimit
+    ? rateLimit({
+        windowMs: chatRateLimit.windowMs,
+        limit: chatRateLimit.limit,
+        standardHeaders: "draft-8",
+        legacyHeaders: false,
+        handler: (_req, res) => {
+          res.status(429).json({ error: "Too many requests. Wait a minute, then try again." });
+        },
+      })
+    : (_req: unknown, _res: unknown, next: () => void) => next();
+
+  const parseBody = express.json({ limit: CHAT_LIMITS.bodyMaxBytes });
+  app.post("/api/chat", chatLimiter, parseBody, async (req, res) => {
     const input = ChatRequest.safeParse(req.body);
     if (!input.success) {
       res.status(400).json({

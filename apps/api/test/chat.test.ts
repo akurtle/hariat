@@ -62,3 +62,26 @@ describe("POST /api/chat", () => {
     expect((await request(app).post("/api/chat").send({ message: "hi", lat: 1 })).status).toBe(400);
   });
 });
+
+describe("POST /api/chat rate limit", () => {
+  it("returns 429 with a readable error once a client exceeds the limit", async () => {
+    const chat = createChatHandler({
+      parse: async (m) => basicParse(m, LIMITS),
+      geocode: async () => [],
+    });
+    const app = createApp({ chat, chatRateLimit: { windowMs: 60_000, limit: 2 } });
+    const send = () => request(app).post("/api/chat").send({ message: "coffee" });
+
+    expect((await send()).status).toBe(200);
+    expect((await send()).status).toBe(200);
+    const limited = await send();
+    expect(limited.status).toBe(429);
+    expect(limited.body.error).toMatch(/too many requests/i);
+    expect(limited.headers["ratelimit-policy"]).toBeDefined();
+  });
+
+  it("does not limit health checks", async () => {
+    const app = createApp({ chatRateLimit: { windowMs: 60_000, limit: 1 } });
+    for (let i = 0; i < 3; i++) expect((await request(app).get("/api/health")).status).toBe(200);
+  });
+});

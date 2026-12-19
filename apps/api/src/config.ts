@@ -23,6 +23,12 @@ const EnvSchema = z.object({
   DB_STATEMENT_TIMEOUT_MS: positiveInt.default(5_000),
   DB_APPLICATION_NAME: z.string().min(1).default("hariat-api"),
 
+  // Requests per client IP per window on /api/chat (each can spend AI and geocoder quota).
+  CHAT_RATE_LIMIT: positiveInt.default(20),
+  CHAT_RATE_WINDOW_MS: positiveInt.default(60_000),
+  // Express "trust proxy": hops of trusted proxies in front of the API (0 = none).
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
+
   // "anthropic" uses Claude to read requests (needs ANTHROPIC_API_KEY or `ant auth login`);
   // "scripted" uses the built-in basic parser.
   MODEL_PROVIDER: z.enum(["anthropic", "scripted"]).default("scripted"),

@@ -38,7 +38,12 @@ const geocode = createGeocoder({
   limit: config.RESULTS_PER_SEARCH,
 });
 
-const app = createApp({ db: database, chat: createChatHandler({ parse, geocode }) });
+const app = createApp({
+  db: database,
+  chat: createChatHandler({ parse, geocode }),
+  chatRateLimit: { windowMs: config.CHAT_RATE_WINDOW_MS, limit: config.CHAT_RATE_LIMIT },
+  trustProxy: config.TRUST_PROXY_HOPS,
+});
 
 const server = app.listen(config.API_PORT, () => {
   const parser = config.MODEL_PROVIDER === "anthropic" ? config.AI_MODEL : "basic";
