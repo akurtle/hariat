@@ -2,6 +2,7 @@ import { createApp } from "./app";
 import { createGeocoder } from "./chat/geocode";
 import { basicParse, createAiParser, type Parser } from "./chat/parse";
 import { createChatHandler } from "./chat/service";
+import { createDbTraceSink } from "./chat/trace";
 import { loadConfig, loadDotEnv } from "./config";
 import { createDb } from "./db/client";
 
@@ -40,7 +41,7 @@ const geocode = createGeocoder({
 
 const app = createApp({
   db: database,
-  chat: createChatHandler({ parse, geocode }),
+  chat: createChatHandler({ parse, geocode, trace: createDbTraceSink(database.db) }),
   chatRateLimit: { windowMs: config.CHAT_RATE_WINDOW_MS, limit: config.CHAT_RATE_LIMIT },
   trustProxy: config.TRUST_PROXY_HOPS,
 });

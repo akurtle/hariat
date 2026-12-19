@@ -9,7 +9,12 @@ export interface ParsedRequest {
   queries: string[];
   source: ParseSource;
   fallbackReason?: FallbackReason;
+  /** Set when Claude answered: the model that replied (may be a fallback) and token counts. */
+  usage?: { model: string; tokensIn: number; tokensOut: number };
 }
+
+/** Bump when the system prompt or output schema changes, so traces can be compared by version. */
+export const PROMPT_VERSION = "parse-v1";
 
 export type Parser = (message: string, history: string[]) => Promise<ParsedRequest>;
 
@@ -109,7 +114,16 @@ export function createAiParser(opts: AiParserOptions): Parser {
         .map((q) => q.trim())
         .filter(Boolean)
         .slice(0, opts.maxSearches);
-      return { reply: intent.reply.trim(), queries, source: "ai" };
+      return {
+        reply: intent.reply.trim(),
+        queries,
+        source: "ai",
+        usage: {
+          model: response.model,
+          tokensIn: response.usage.input_tokens,
+          tokensOut: response.usage.output_tokens,
+        },
+      };
     } catch (err) {
       const timedOut = err instanceof Anthropic.APIConnectionTimeoutError;
       // Log the failure kind only, never the user's message.

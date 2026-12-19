@@ -4,3 +4,5 @@ coverage
 playwright-report
 test-results
 **/fixture/data/**
+apps/api/drizzle/meta
+docs

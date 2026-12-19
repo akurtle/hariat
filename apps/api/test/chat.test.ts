@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app";
 import { basicParse } from "../src/chat/parse";
 import { createChatHandler } from "../src/chat/service";
+import type { ChatTrace } from "../src/chat/trace";
 
 const LIMITS = { maxSearches: 3 };
 
@@ -83,5 +84,55 @@ describe("POST /api/chat rate limit", () => {
   it("does not limit health checks", async () => {
     const app = createApp({ chatRateLimit: { windowMs: 60_000, limit: 1 } });
     for (let i = 0; i < 3; i++) expect((await request(app).get("/api/health")).status).toBe(200);
+  });
+});
+
+describe("chat traces", () => {
+  const place = { id: "N1", name: "Signal Hill", address: "St. John's", lat: 47.57, lng: -52.68 };
+
+  it("records one redacted trace per request: counts and enums, no text or coordinates", async () => {
+    const traces: ChatTrace[] = [];
+    const chat = createChatHandler({
+      parse: async (m) => basicParse(m, LIMITS, "not_configured"),
+      geocode: async (q) => (q === "Signal Hill" ? [place] : []),
+      trace: async (t) => {
+        traces.push(t);
+      },
+    });
+    await chat({
+      message: "Signal Hill then nowhere-real",
+      history: ["my secret earlier message"],
+      center: { lat: 47.5615, lng: -52.7126 },
+    });
+
+    expect(traces).toHaveLength(1);
+    expect(traces[0]).toMatchObject({
+      outcome: "ok",
+      source: "basic",
+      fallbackReason: "not_configured",
+      searchCount: 2,
+      resultCount: 1,
+      failedSearches: 0,
+    });
+    const stored = JSON.stringify(traces[0]);
+    for (const leaked of ["Signal", "nowhere", "secret", "47.56", "-52.71"]) {
+      expect(stored).not.toContain(leaked);
+    }
+  });
+
+  it("still replies when the trace write fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const chat = createChatHandler({
+      parse: async (m) => basicParse(m, LIMITS),
+      geocode: async () => [],
+      trace: async () => {
+        throw new Error("db down");
+      },
+    });
+    const res = await request(createApp({ chat })).post("/api/chat").send({ message: "coffee" });
+    expect(res.status).toBe(200);
+    await new Promise((r) => setImmediate(r));
+    expect(warn).toHaveBeenCalledWith("trace write failed (Error)");
+    warn.mockRestore();
   });
 });
