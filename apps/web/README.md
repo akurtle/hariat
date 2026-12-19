@@ -36,6 +36,11 @@ src/
       markers.ts        pin DOM elements
       padding.ts        keeps pins clear of the chat panel
       map.css
+    location/           "where am I", only when the user taps the locate button
+      geolocate.ts      promise wrapper over the Geolocation API, readable errors
+      useLocation.ts    status, position (memory only) and the notice text
+      components/       LocateButton (a map control), LocationNotice
+      location.css
     places/pins.ts      search results to lettered, coloured pins (chat and map share it)
   styles/
     tokens.css          design tokens: colours, type, radii, shadow

@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      # Version comes from "packageManager" in package.json.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # The example env is complete; its CHANGE_ME passwords only ever reach this
+      # throwaway CI database. No real secret is needed: the AI parser is off
+      # (MODEL_PROVIDER=scripted), so no test calls Claude.
+      - name: Create .env
+        run: cp .env.example .env
+
+      - run: pnpm lint
+      - run: pnpm format:check
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+
+      - name: Start Postgres and migrate
+        run: pnpm db:setup
+      - name: Verify least-privilege roles
+        run: pnpm db:verify
+      - name: DB integration tests
+        run: pnpm test:int
