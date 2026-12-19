@@ -1,0 +1,17 @@
+{
+  "name": "@hariat/shared",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Zod schemas and types shared by the API and web app (single source of truth for the trip plan)",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  }
+}
