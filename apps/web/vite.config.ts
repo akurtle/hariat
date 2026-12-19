@@ -1,8 +1,10 @@
 import react from "@vitejs/plugin-react";
+import { fileURLToPath } from "node:url";
 import { defineConfig, loadEnv } from "vite";
 
 // One .env for the whole repo, at the root. VITE_* variables reach the browser.
-const ENV_DIR = "../..";
+const ENV_DIR = fileURLToPath(new URL("../..", import.meta.url));
+export const SRC_DIR = fileURLToPath(new URL("./src", import.meta.url));
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, ENV_DIR, "");
@@ -12,6 +14,7 @@ export default defineConfig(({ mode }) => {
   return {
     envDir: ENV_DIR,
     plugins: [react()],
+    resolve: { alias: { "@": SRC_DIR } },
     server: {
       port: Number(new URL(env.WEB_ORIGIN).port),
       strictPort: true,

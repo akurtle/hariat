@@ -1,0 +1,26 @@
+/* Hariat: harbour ink and fog greys over a quiet map, with St. John's jellybean
+   row-house colours reserved for the places themselves. */
+:root {
+  --ink: #16232c;
+  --slate: #5b6b74;
+  --mist: #8a989f;
+  --fog: #f2f4f3;
+  --paper: #ffffff;
+  --line: #dce2e2;
+  --wash: #e7eceb;
+
+  --raspberry: #c73a5e;
+  --cobalt: #2e5aa7;
+  --mustard: #d99a1e;
+  --teal: #1e8c86;
+
+  --font: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --panel-radius: 22px;
+  --shadow: 0 1px 2px rgb(22 35 44 / 0.06), 0 12px 40px -12px rgb(22 35 44 / 0.28);
+
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}

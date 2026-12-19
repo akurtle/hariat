@@ -1,70 +1,4 @@
-/* Hariat: harbour ink and fog greys over a quiet map, with St. John's jellybean
-   row-house colours reserved for the places themselves. */
-:root {
-  --ink: #16232c;
-  --slate: #5b6b74;
-  --mist: #8a989f;
-  --fog: #f2f4f3;
-  --paper: #ffffff;
-  --line: #dce2e2;
-  --wash: #e7eceb;
-
-  --raspberry: #c73a5e;
-  --cobalt: #2e5aa7;
-  --mustard: #d99a1e;
-  --teal: #1e8c86;
-
-  --font: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --panel-radius: 22px;
-  --shadow: 0 1px 2px rgb(22 35 44 / 0.06), 0 12px 40px -12px rgb(22 35 44 / 0.28);
-
-  color: var(--ink);
-  font-family: var(--font);
-  font-size: 15px;
-  line-height: 1.45;
-  -webkit-font-smoothing: antialiased;
-}
-
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-}
-
-html,
-body,
-#root {
-  height: 100%;
-  margin: 0;
-}
-
-body {
-  background: var(--wash);
-}
-
-button,
-input {
-  font: inherit;
-  color: inherit;
-}
-
-:focus-visible {
-  outline: 2px solid var(--cobalt);
-  outline-offset: 2px;
-}
-
-/* ---------- Layout ---------- */
-
-.app {
-  position: relative;
-  height: 100%;
-  overflow: hidden;
-}
-
-.map {
-  position: absolute;
-  inset: 0;
-}
+/* The chat panel: floating card on wide screens, bottom sheet on phones. */
 
 .panel {
   position: absolute;
@@ -84,32 +18,11 @@ input {
   z-index: 3; /* above MapLibre's controls (z-index 2) */
 }
 
-/* ---------- Header ---------- */
-
 .panel__header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 18px 20px 14px;
-}
-
-.brand {
-  display: flex;
-  align-items: flex-end;
-  gap: 10px;
-}
-
-.brand__mark {
-  width: 32px;
-  height: 20px;
-  display: block;
-}
-
-.brand__name {
-  font-size: 19px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1;
 }
 
 .text-button {
@@ -129,7 +42,7 @@ input {
   background: var(--wash);
 }
 
-/* ---------- Thread ---------- */
+/* Thread */
 
 .thread {
   flex: 1;
@@ -369,7 +282,7 @@ input {
   }
 }
 
-/* ---------- Composer ---------- */
+/* Composer */
 
 .composer {
   display: flex;
@@ -434,85 +347,8 @@ input {
   cursor: default;
 }
 
-/* ---------- Map pins ---------- */
-
-.pin {
-  display: flex;
-  align-items: center;
-  border: 0;
-  padding: 0;
-  background: none;
-  cursor: pointer;
-}
-
-.pin__head {
-  width: 30px;
-  height: 30px;
-  display: grid;
-  place-items: center;
-  background: var(--pin);
-  border: 2.5px solid var(--paper);
-  border-radius: 50% 50% 50% 0;
-  transform: rotate(-45deg);
-  box-shadow: 0 4px 10px -2px rgb(22 35 44 / 0.4);
-  transition: transform 0.18s ease;
-}
-
-.pin__letter {
-  transform: rotate(45deg);
-  color: var(--paper);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.pin__label {
-  position: absolute;
-  left: calc(100% + 6px);
-  top: 2px;
-  white-space: nowrap;
-  padding: 4px 10px;
-  border-radius: 8px;
-  background: var(--ink);
-  color: var(--fog);
-  font-size: 13px;
-  font-weight: 600;
-  box-shadow: var(--shadow);
-  opacity: 0;
-  transform: translateX(-4px);
-  pointer-events: none;
-  transition:
-    opacity 0.15s,
-    transform 0.15s;
-}
-
-.pin:hover .pin__head,
-.pin.is-selected .pin__head {
-  transform: rotate(-45deg) scale(1.15);
-}
-
-.pin.is-selected {
-  z-index: 2;
-}
-
-.pin.is-selected .pin__label,
-.pin:hover .pin__label {
-  opacity: 1;
-  transform: none;
-}
-
-/* Quieter map controls that match the panel. */
-.maplibregl-ctrl-group {
-  border-radius: 12px !important;
-  box-shadow: var(--shadow) !important;
-  overflow: hidden;
-}
-
-.maplibregl-ctrl-top-right {
-  top: 6px;
-  right: 6px;
-}
-
-/* ---------- Phones: panel becomes a bottom sheet ---------- */
+/* Phones: the panel becomes a bottom sheet. Map padding measures
+   the panel, so this breakpoint is the only place that knows the size. */
 
 @media (max-width: 759px) {
   .panel {
@@ -526,15 +362,5 @@ input {
 
   .welcome__title {
     font-size: 32px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation: none !important;
-    transition: none !important;
-    scroll-behavior: auto !important;
   }
 }
