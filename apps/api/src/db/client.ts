@@ -15,15 +15,24 @@ export interface Database {
  * Connection pool for the API. Use DATABASE_URL (the least-privilege `hariat_app` role):
  * the running app can read/write rows but cannot change the schema.
  */
-export function createDb(connectionString: string): Database {
+export interface DbOptions {
+  connectionString: string;
+  poolMax: number;
+  connectTimeoutMs: number;
+  idleTimeoutMs: number;
+  /** Bound every query so a slow statement can't hold a request forever. */
+  statementTimeoutMs: number;
+  applicationName: string;
+}
+
+export function createDb(opts: DbOptions): Database {
   const pool = new pg.Pool({
-    connectionString,
-    max: 10,
-    connectionTimeoutMillis: 3_000,
-    idleTimeoutMillis: 30_000,
-    // Bound every query so a slow statement can't hold a request forever.
-    statement_timeout: 5_000,
-    application_name: "hariat-api",
+    connectionString: opts.connectionString,
+    max: opts.poolMax,
+    connectionTimeoutMillis: opts.connectTimeoutMs,
+    idleTimeoutMillis: opts.idleTimeoutMs,
+    statement_timeout: opts.statementTimeoutMs,
+    application_name: opts.applicationName,
   });
   const db = drizzle(pool, { schema });
 

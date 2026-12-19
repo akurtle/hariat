@@ -22,8 +22,7 @@
     "db:verify": "bash scripts/verify-db-roles.sh",
     "db:generate": "pnpm --filter @hariat/api db:generate",
     "db:migrate": "pnpm --filter @hariat/api db:migrate",
-    "db:seed": "pnpm --filter @hariat/api db:seed",
-    "db:setup": "pnpm db:up && pnpm db:migrate && pnpm db:seed"
+    "db:setup": "pnpm db:up && pnpm db:migrate"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

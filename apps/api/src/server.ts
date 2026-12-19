@@ -1,37 +1,54 @@
 import { createApp } from "./app";
-import { ConfigError, loadConfig, loadDotEnv } from "./config";
+import { createGeocoder } from "./chat/geocode";
+import { basicParse, createAiParser, type Parser } from "./chat/parse";
+import { createChatHandler } from "./chat/service";
+import { loadConfig, loadDotEnv } from "./config";
 import { createDb } from "./db/client";
-import { createLogger } from "./observability/logger";
 
 loadDotEnv();
-
-let config;
-try {
-  config = loadConfig();
-} catch (err) {
-  if (err instanceof ConfigError) {
-    console.error(err.message);
-    process.exit(1);
-  }
-  throw err;
-}
-
-const logger = createLogger(config);
-const database = createDb(config.DATABASE_URL);
-const app = createApp({ config, logger, db: database });
-
-const server = app.listen(config.API_PORT, () => {
-  logger.info({ port: config.API_PORT, env: config.NODE_ENV }, "api listening");
+const config = loadConfig();
+const database = createDb({
+  connectionString: config.DATABASE_URL,
+  poolMax: config.DB_POOL_MAX,
+  connectTimeoutMs: config.DB_CONNECT_TIMEOUT_MS,
+  idleTimeoutMs: config.DB_IDLE_TIMEOUT_MS,
+  statementTimeoutMs: config.DB_STATEMENT_TIMEOUT_MS,
+  applicationName: config.DB_APPLICATION_NAME,
 });
 
-let shuttingDown = false;
-async function shutdown(signal: string) {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  logger.info({ signal }, "shutting down");
+const limits = { maxSearches: config.MAX_SEARCHES };
+const parse: Parser =
+  config.MODEL_PROVIDER === "anthropic"
+    ? createAiParser({
+        ...limits,
+        model: config.AI_MODEL,
+        effort: config.AI_EFFORT,
+        maxTokens: config.AI_MAX_TOKENS,
+        timeoutMs: config.AI_TIMEOUT_MS,
+      })
+    : async (message) => basicParse(message, limits, "not_configured");
+
+const geocode = createGeocoder({
+  url: config.GEOCODER_URL,
+  userAgent: config.GEOCODER_USER_AGENT,
+  lang: config.GEOCODER_LANG,
+  timeoutMs: config.GEOCODER_TIMEOUT_MS,
+  radiusKm: config.SEARCH_RADIUS_KM,
+  duplicateRadiusM: config.DUPLICATE_RADIUS_M,
+  limit: config.RESULTS_PER_SEARCH,
+});
+
+const app = createApp({ db: database, chat: createChatHandler({ parse, geocode }) });
+
+const server = app.listen(config.API_PORT, () => {
+  const parser = config.MODEL_PROVIDER === "anthropic" ? config.AI_MODEL : "basic";
+  console.log(`api listening on port ${config.API_PORT} (${config.NODE_ENV}, parser: ${parser})`);
+});
+
+async function shutdown() {
   server.close();
   await database.close();
   process.exit(0);
 }
-process.on("SIGINT", () => void shutdown("SIGINT"));
-process.on("SIGTERM", () => void shutdown("SIGTERM"));
+process.on("SIGINT", () => void shutdown());
+process.on("SIGTERM", () => void shutdown());
