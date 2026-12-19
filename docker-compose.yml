@@ -1,0 +1,27 @@
+# Local development database. Credentials come from .env (gitignored); see .env.example.
+services:
+  db:
+    image: postgres:16
+    container_name: hariat-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: postgres
+      # Read by db/init/01-roles.sh to create the least-privilege roles
+      HARIAT_MIGRATOR_PASSWORD: ${HARIAT_MIGRATOR_PASSWORD:?set HARIAT_MIGRATOR_PASSWORD in .env}
+      HARIAT_APP_PASSWORD: ${HARIAT_APP_PASSWORD:?set HARIAT_APP_PASSWORD in .env}
+    ports:
+      # Bind to localhost only: the DB is never exposed on the LAN
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d hariat"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

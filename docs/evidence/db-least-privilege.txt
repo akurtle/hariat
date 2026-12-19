@@ -1,0 +1,15 @@
+PASS  expect=allow  hariat_app       SELECT current_user
+PASS  expect=deny   hariat_app       SELECT 1  -> FATAL:  password authentication failed for user "hariat_app"
+PASS  expect=deny   hariat_app       CREATE TABLE x()  -> ERROR:  permission denied for schema public
+PASS  expect=deny   hariat_app       CREATE TEMP TABLE t()  -> ERROR:  permission denied to create temporary tables in database "hariat"
+PASS  expect=allow  hariat_migrator  CREATE TABLE _probe(id serial primary key, v text)
+PASS  expect=allow  hariat_app       INSERT INTO _probe(v) VALUES ('a')
+PASS  expect=allow  hariat_app       UPDATE _probe SET v='b'
+PASS  expect=allow  hariat_app       SELECT v FROM _probe
+PASS  expect=allow  hariat_app       DELETE FROM _probe
+PASS  expect=deny   hariat_app       TRUNCATE _probe  -> ERROR:  permission denied for table _probe
+PASS  expect=deny   hariat_app       ALTER TABLE _probe ADD COLUMN z int  -> ERROR:  must be owner of table _probe
+PASS  expect=deny   hariat_app       DROP TABLE _probe  -> ERROR:  must be owner of table _probe
+PASS  expect=allow  hariat_migrator  DROP TABLE _probe
+---
+passed=13 failed=0
