@@ -37,7 +37,7 @@ now.
 **Why.** A small working slice that is easy to verify beats scaffolding for unbuilt features.
 The schema keeps the planned tables, so later features don't need a redesign.
 
-## 5. OpenStreetMap stack instead of Google Maps (for now)
+## 5. OpenStreetMap for the map and place search
 
 **Decision.** Map rendering uses MapLibre GL with OpenFreeMap tiles. Place search uses Photon
 (OpenStreetMap data). No API key or billing account is needed. The geocoder URL and map style
@@ -47,9 +47,8 @@ are settings, so either can be swapped.
 data is real, not mocked. Photon's public instance is for fair use only: a deployment should
 run its own instance or use a paid geocoder.
 
-**What would change it.** Routing and ETAs. The plan is Google Routes API (`computeRoutes`
-with `TRAFFIC_AWARE`) behind an adapter, which needs a server-side key. OpenStreetMap
-routers have no live traffic, so they couldn't back any traffic claim.
+Routing is the exception: OpenStreetMap routers have no live traffic, so routes come from
+Google (decision 12).
 
 ## 6. Claude reads requests; code finds places
 
@@ -105,3 +104,26 @@ In development, Vite proxies `/api` to the API, so no CORS is needed.
 
 **Why.** Dependency install scripts are a common supply-chain attack path. Add a package to
 the list only when it needs a native build.
+
+## 12. Google Routes for routing
+
+**Decision.** Routes and travel times come from the Google Routes API (`computeRoutes`),
+called from the server with the key in the `X-Goog-Api-Key` header. Driving uses
+`TRAFFIC_AWARE`, so its durations include live traffic, and each route says whether it does
+(`trafficAware`). Walking and cycling carry Google's beta warning. The field mask asks only
+for distance, duration, legs, the overview polyline and warnings.
+
+**Why.** It is the only option here with live traffic the app can honestly show. At this
+project's volume it should stay within the monthly free Pro allowance (5,000 requests
+when checked); a budget alert, per-API quota and a key restricted to the Routes API cap the
+risk. Map tiles and place search stay on OpenStreetMap (decision 5).
+
+**No recorded Google responses.** Google's terms restrict storing or caching its content,
+so the repo doesn't keep copies of real responses. Tests use hand-written responses in
+Google's format, labelled synthetic, and the app never serves them. Evals will inject a fake
+router the same way.
+
+**Errors.** The client classifies failures by HTTP status (400, 401/403, 429, other) and a
+timeout (`ROUTES_TIMEOUT_MS`). The user sees a plain message; the log gets the status only,
+never the key, the stops or Google's message text.
+

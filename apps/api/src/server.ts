@@ -5,6 +5,7 @@ import { createChatHandler } from "./chat/service";
 import { createDbTraceSink } from "./chat/trace";
 import { loadConfig, loadDotEnv } from "./config";
 import { createDb } from "./db/client";
+import { createGoogleRouter } from "./routing/google";
 
 loadDotEnv();
 const config = loadConfig();
@@ -39,16 +40,32 @@ const geocode = createGeocoder({
   limit: config.RESULTS_PER_SEARCH,
 });
 
+const route =
+  config.ROUTING_PROVIDER === "google"
+    ? createGoogleRouter({
+        url: config.ROUTES_URL,
+        apiKey: config.GOOGLE_ROUTES_API_KEY!,
+        timeoutMs: config.ROUTES_TIMEOUT_MS,
+        preference: config.ROUTES_PREFERENCE,
+        languageCode: config.ROUTES_LANGUAGE,
+        units: config.ROUTES_UNITS,
+      })
+    : undefined;
+
 const app = createApp({
   db: database,
   chat: createChatHandler({ parse, geocode, trace: createDbTraceSink(database.db) }),
   chatRateLimit: { windowMs: config.CHAT_RATE_WINDOW_MS, limit: config.CHAT_RATE_LIMIT },
+  route,
+  routeRateLimit: { windowMs: config.ROUTE_RATE_WINDOW_MS, limit: config.ROUTE_RATE_LIMIT },
   trustProxy: config.TRUST_PROXY_HOPS,
 });
 
 const server = app.listen(config.API_PORT, () => {
   const parser = config.MODEL_PROVIDER === "anthropic" ? config.AI_MODEL : "basic";
-  console.log(`api listening on port ${config.API_PORT} (${config.NODE_ENV}, parser: ${parser})`);
+  console.log(
+    `api listening on port ${config.API_PORT} (${config.NODE_ENV}, parser: ${parser}, routing: ${config.ROUTING_PROVIDER})`,
+  );
 });
 
 async function shutdown() {

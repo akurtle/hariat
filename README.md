@@ -9,13 +9,13 @@ stage: the trip planner, routing and ETAs come next (see [Status](#status)).
 
 ## What's real and what isn't
 
-| Part                          | Status                                                                                                                        |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Places and addresses          | **Real**: live OpenStreetMap data from the public Photon geocoder.                                                            |
-| Map                           | **Real**: OpenFreeMap vector tiles.                                                                                           |
-| Understanding requests        | **Claude** when `MODEL_PROVIDER=anthropic`; otherwise a **rule-based parser** (not AI). Every answer says which one answered. |
-| Your location                 | **Real**, from the browser, only after you tap the locate button.                                                             |
-| Routes, travel times, traffic | **Not built.** The app shows none and claims none.                                                                            |
+| Part                          | Status                                                                                                                                                      |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Places and addresses          | **Real**: live OpenStreetMap data from the public Photon geocoder.                                                                                          |
+| Map                           | **Real**: OpenFreeMap vector tiles.                                                                                                                         |
+| Understanding requests        | **Claude** when `MODEL_PROVIDER=anthropic`; otherwise a **rule-based parser** (not AI). Every answer says which one answered.                               |
+| Your location                 | **Real**, from the browser, only after you tap the locate button.                                                                                           |
+| Routes, travel times, traffic | **Real** from the Google Routes API when `ROUTING_PROVIDER=google` (traffic-aware when driving). API only: the map doesn't show routes yet. Off by default. |
 
 The app makes no claims about live traffic, predictive accuracy, safety or production
 readiness.
@@ -33,6 +33,10 @@ pnpm dev                  # API on :3001, web on http://localhost:5173
 
 To let Claude read requests, set `MODEL_PROVIDER=anthropic` in `.env` and either run
 `ant auth login` or set `ANTHROPIC_API_KEY`. Without it, the rule-based parser answers.
+
+To turn on routing, enable the Routes API in Google Cloud, create a key restricted to it,
+then set `ROUTING_PROVIDER=google` and `GOOGLE_ROUTES_API_KEY` in `.env`. The key stays on
+the server.
 
 Every setting is listed in [.env.example](.env.example) with its default.
 
@@ -88,15 +92,19 @@ and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
   the parser used: no text, no coordinates, no places.
 - The API connects to Postgres as a role that can't change the schema; Postgres listens on
   localhost only.
-- Requests are size-limited, schema-checked and rate-limited (20 per minute per IP).
+- Requests are size-limited, schema-checked and rate-limited per IP (chat 20 and routes 30
+  per minute).
+- The Google key is sent in a request header, never in a URL, a log line or the browser
+  bundle.
 - Secrets live only in `.env`, which git ignores. Only `VITE_*` settings reach the browser,
   and none of them are secret.
 
 ## Status
 
 Done: repository and CI, app shell, map, place search, location on request, Postgres schema
-with least-privilege roles, request tracing, 54 tests.
+with least-privilege roles, request tracing, a Google Routes adapter behind `/api/route`,
+85 tests.
 
-Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the trip-planning
-orchestrator with confirmation before changes, routing with ETAs, the constraint solver,
-trip history with delete, and an evaluation harness.
+Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): routes and ETAs on the map
+with a manual From/To form, the trip-planning orchestrator with confirmation before changes,
+the constraint solver, trip history with delete, and an evaluation harness.

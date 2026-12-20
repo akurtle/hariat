@@ -22,6 +22,7 @@ flowchart LR
     BP["Basic parser<br/>rules, no AI"]
     GC["Geocoder client<br/>local first, then global"]
     TR["Trace sink<br/>counts only"]
+    RT["Router<br/>Google Routes client"]
     HEALTH["/api/health<br/>/api/health/ready"]
   end
 
@@ -29,6 +30,7 @@ flowchart LR
   ANT[("Anthropic API<br/>untrusted output")]
   PH[("Photon geocoder<br/>OpenStreetMap data")]
   OFM[("OpenFreeMap<br/>map tiles")]
+  GR[("Google Routes API<br/>computeRoutes")]
 
   UI -- "POST /api/chat<br/>(Vite proxy in dev)" --> RL --> VAL --> CHAT
   LOC --> UI
@@ -39,6 +41,8 @@ flowchart LR
   AIP -- "message + recent messages" --> ANT
   CHAT --> GC -- "query + rounded centre" --> PH
   CHAT --> TR --> DB
+  UI -. "POST /api/route<br/>(no UI yet)" .-> RL
+  VAL --> RT -- "stops + mode<br/>key in header" --> GR
   HEALTH --> DB
 ```
 
@@ -50,6 +54,7 @@ flowchart LR
 | Database    | [apps/api/drizzle](../apps/api/drizzle), [db/init](../db/init)      | 13 tables from the plan. Two roles: `hariat_migrator` runs migrations; the API runs as `hariat_app` and cannot change the schema (proved by `pnpm db:verify` and DB tests). |
 | AI parser   | [chat/parse.ts](../apps/api/src/chat/parse.ts)                      | Claude turns a message into at most 3 search strings and one sentence. Structured output (Zod) and server-side refusal fallback.                                          |
 | Geocoder    | [chat/geocode.ts](../apps/api/src/chat/geocode.ts)                  | Searches a box around the map centre first, then everywhere; merges same-named places within 200 m.                                                                       |
+| Router      | [routing/google.ts](../apps/api/src/routing/google.ts)              | `POST /api/route`: 2–10 stops and a mode (drive, walk, bicycle) to Google `computeRoutes`. Returns distance, duration (with traffic when driving), per-leg figures, the path and any warnings. Off unless `ROUTING_PROVIDER=google`. |
 
 ## One chat request
 
@@ -125,8 +130,8 @@ These are in the plan but not in the code. Nothing in the app claims them.
 
 - **Trip planning orchestrator (capability A):** state machine, tool registry, step budget,
   session place registry, plan diff and confirmation before any change.
-- **Routing, ETAs and traffic:** no route is drawn and no travel time is shown. Google Routes
-  (with traffic) is the planned provider; see [DECISIONS.md](DECISIONS.md).
+- **Routes in the UI:** `POST /api/route` works (Google Routes, live traffic when driving),
+  but the map doesn't draw routes or show ETAs yet, and chat doesn't call it.
 - **Constraint solver (capability B)**, preferences, trip history with delete, accounts and
   auth. The tables exist (`trips`, `trip_stops`, `preferences`, `users`, ...) but no route
   writes to them yet.
