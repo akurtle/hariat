@@ -22,19 +22,28 @@ src/
     env.ts              typed settings from VITE_* variables (defaults live here)
     parse.ts            pure parsers for those strings
   lib/http.ts           fetch helper: JSON, timeout, readable errors
-  components/           shared UI used by more than one feature (Brand)
+  components/           shared UI: Brand, Panel (the floating panel and its tabs)
   features/
     chat/               the conversation
       api.ts            POST /api/chat
       useChat.ts        conversation state and actions
       sourceLabel.ts    "who answered" line (AI vs basic search)
       types.ts
-      components/       ChatPanel, Welcome, Answer, ResultList, Composer, TypingIndicator
+      components/       ChatView, Welcome, Answer, ResultList, Composer, TypingIndicator
       chat.css
+    directions/         the manual From / stops / To form (no AI): the AI fallback
+      api.ts            POST /api/places/search and /api/route
+      stops.ts          the form as data: reducer, labels, route request, pins (tested)
+      format.ts         distance, duration and arrival text (tested)
+      usePlaceSuggestions.ts  type-ahead search: debounced, cancels stale requests
+      useDirections.ts  form state plus the route for the current form only
+      components/       DirectionsView, PlaceField (ARIA combobox), RouteSummary
+      directions.css
     map/                the MapLibre map
       components/MapView.tsx
       markers.ts        pin DOM elements
-      padding.ts        keeps pins clear of the chat panel
+      padding.ts        keeps pins clear of the panel
+      routeLine.ts      draws the route line (a GeoJSON layer)
       map.css
     location/           "where am I", only when the user taps the locate button
       geolocate.ts      promise wrapper over the Geolocation API, readable errors

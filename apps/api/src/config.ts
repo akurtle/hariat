@@ -27,6 +27,9 @@ const EnvSchema = z
     // Requests per client IP per window on /api/chat (each can spend AI and geocoder quota).
     CHAT_RATE_LIMIT: positiveInt.default(20),
     CHAT_RATE_WINDOW_MS: positiveInt.default(60_000),
+    // Requests per client IP per window on /api/places/search (the From/To form searches as you type).
+    PLACES_RATE_LIMIT: positiveInt.default(60),
+    PLACES_RATE_WINDOW_MS: positiveInt.default(60_000),
     // Requests per client IP per window on /api/route (each is a billed Routes API call).
     ROUTE_RATE_LIMIT: positiveInt.default(30),
     ROUTE_RATE_WINDOW_MS: positiveInt.default(60_000),

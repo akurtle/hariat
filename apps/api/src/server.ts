@@ -56,6 +56,8 @@ const app = createApp({
   db: database,
   chat: createChatHandler({ parse, geocode, trace: createDbTraceSink(database.db) }),
   chatRateLimit: { windowMs: config.CHAT_RATE_WINDOW_MS, limit: config.CHAT_RATE_LIMIT },
+  geocode,
+  placesRateLimit: { windowMs: config.PLACES_RATE_WINDOW_MS, limit: config.PLACES_RATE_LIMIT },
   route,
   routeRateLimit: { windowMs: config.ROUTE_RATE_WINDOW_MS, limit: config.ROUTE_RATE_LIMIT },
   trustProxy: config.TRUST_PROXY_HOPS,

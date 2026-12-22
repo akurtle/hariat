@@ -7,11 +7,12 @@ export type LocationStatus = "idle" | "locating" | "located" | "error";
 
 export interface LocationState {
   status: LocationStatus;
-  /** Held in memory only: used to move the map, never sent or stored as-is. */
+  /** Held in memory only. Leaves the browser only when the user picks it as a route stop. */
   position: LatLng | null;
   /** A message to show, if any (errors). */
   message: string | null;
-  locate: () => void;
+  /** Asks for the position; resolves with it, or null if it couldn't be found. */
+  locate: () => Promise<LatLng | null>;
   dismiss: () => void;
 }
 
@@ -23,16 +24,18 @@ export function useLocation(): LocationState {
   const locate = useCallback(() => {
     setStatus("locating");
     setMessage(null);
-    requestPosition(config.location)
+    return requestPosition(config.location)
       .then((p) => {
         setPosition(p);
         setStatus("located");
+        return p;
       })
       .catch((err: unknown) => {
         setStatus("error");
         setMessage(
           err instanceof LocationError ? err.message : locationErrorMessage("unavailable"),
         );
+        return null;
       });
   }, []);
 

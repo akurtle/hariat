@@ -29,6 +29,14 @@ export const config = {
     /** How long a location message stays up. */
     messageMs: 8_000,
   },
+  directions: {
+    /** Pause after typing before the From/To fields search (keeps geocoder use fair). */
+    suggestDelayMs: parseNumber("VITE_SUGGEST_DELAY_MS", env.VITE_SUGGEST_DELAY_MS, 350),
+    /** Covers the API's geocoder budget. */
+    searchTimeoutMs: 8_000,
+    /** Covers the API's Routes budget. */
+    routeTimeoutMs: 10_000,
+  },
   /** Covers the API's AI and search budgets together. */
   chatTimeoutMs: parseNumber("VITE_CHAT_TIMEOUT_MS", env.VITE_CHAT_TIMEOUT_MS, 25_000),
 } as const;

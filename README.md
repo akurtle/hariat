@@ -9,13 +9,13 @@ stage: the trip planner, routing and ETAs come next (see [Status](#status)).
 
 ## What's real and what isn't
 
-| Part                          | Status                                                                                                                                                      |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Places and addresses          | **Real**: live OpenStreetMap data from the public Photon geocoder.                                                                                          |
-| Map                           | **Real**: OpenFreeMap vector tiles.                                                                                                                         |
-| Understanding requests        | **Claude** when `MODEL_PROVIDER=anthropic`; otherwise a **rule-based parser** (not AI). Every answer says which one answered.                               |
-| Your location                 | **Real**, from the browser, only after you tap the locate button.                                                                                           |
-| Routes, travel times, traffic | **Real** from the Google Routes API when `ROUTING_PROVIDER=google` (traffic-aware when driving). API only: the map doesn't show routes yet. Off by default. |
+| Part                          | Status                                                                                                                                                     |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Places and addresses          | **Real**: live OpenStreetMap data from the public Photon geocoder.                                                                                         |
+| Map                           | **Real**: OpenFreeMap vector tiles.                                                                                                                        |
+| Understanding requests        | **Claude** when `MODEL_PROVIDER=anthropic`; otherwise a **rule-based parser** (not AI). Every answer says which one answered.                              |
+| Your location                 | **Real**, from the browser, only after you tap the locate button.                                                                                          |
+| Routes, travel times, traffic | **Real** from the Google Routes API when `ROUTING_PROVIDER=google` (traffic-aware when driving), drawn on the map from the Directions tab. Off by default. |
 
 The app makes no claims about live traffic, predictive accuracy, safety or production
 readiness.
@@ -82,18 +82,31 @@ scripts          verify-db-roles.sh
 Claude never sees search results and is told never to state coordinates, distances, travel
 times, traffic or opening hours, so it has nothing to invent them from.
 
+The **Directions** tab is the same journey with no AI at all, so it keeps working when the
+assistant is slow or down:
+
+1. Each From / Stop / To field searches Photon as you type (after a short pause), through
+   `POST /api/places/search`. A stop counts only once you pick a result, or "Your location";
+   typed text is never routed.
+2. "Get route" sends the chosen points to `POST /api/route`, which asks Google Routes.
+3. The map draws Google's path with lettered stops; the panel shows the total and per-leg
+   distance and time exactly as Google returned them, and whether live traffic is included.
+   Changing any stop or the travel mode hides the old route until you ask again.
+
 More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams, trust boundaries, data flow)
 and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
 
 ## Privacy and security
 
-- Location is asked for only on tap, held in memory, and never sent to the server.
+- Location is asked for only on tap and held in memory. It reaches the server only if you
+  pick "Your location" as a Directions stop, and then only to compute that route: it isn't
+  logged or stored.
 - Nothing you type is stored. Each request leaves one trace row with counts, timings and
   the parser used: no text, no coordinates, no places.
 - The API connects to Postgres as a role that can't change the schema; Postgres listens on
   localhost only.
-- Requests are size-limited, schema-checked and rate-limited per IP (chat 20 and routes 30
-  per minute).
+- Requests are size-limited, schema-checked and rate-limited per IP (chat 20, place
+  search 60 and routes 30 per minute).
 - The Google key is sent in a request header, never in a URL, a log line or the browser
   bundle.
 - Secrets live only in `.env`, which git ignores. Only `VITE_*` settings reach the browser,
@@ -102,9 +115,10 @@ and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
 ## Status
 
 Done: repository and CI, app shell, map, place search, location on request, Postgres schema
-with least-privilege roles, request tracing, a Google Routes adapter behind `/api/route`,
-85 tests.
+with least-privilege roles, request tracing, Google Routes behind `/api/route`, and a manual
+Directions form (From, up to 8 stops, To) that draws the route with total and per-leg ETAs,
+106 tests.
 
-Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): routes and ETAs on the map
-with a manual From/To form, the trip-planning orchestrator with confirmation before changes,
-the constraint solver, trip history with delete, and an evaluation harness.
+Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the trip-planning
+orchestrator with confirmation before changes (falling back to the Directions form), the
+constraint solver, trip history with delete, and an evaluation harness.

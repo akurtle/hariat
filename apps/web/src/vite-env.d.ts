@@ -7,6 +7,7 @@ interface ImportMetaEnv {
   readonly VITE_MAP_FOCUS_ZOOM?: string;
   readonly VITE_SUGGESTIONS?: string;
   readonly VITE_CHAT_TIMEOUT_MS?: string;
+  readonly VITE_SUGGEST_DELAY_MS?: string;
   readonly VITE_LOCATION_TIMEOUT_MS?: string;
   readonly VITE_LOCATION_MAX_AGE_MS?: string;
 }

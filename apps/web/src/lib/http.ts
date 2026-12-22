@@ -9,26 +9,40 @@ export class HttpError extends Error {
   }
 }
 
+export interface PostOptions {
+  timeoutMs: number;
+  /** Cancels the request; it then rejects with the signal's AbortError, not an HttpError. */
+  signal?: AbortSignal;
+  /** Who is answering, for the error messages: "the assistant", "routing", … */
+  service?: string;
+}
+
+/** True when a request was cancelled on purpose (a newer one replaced it). */
+export const isAbort = (err: unknown) => err instanceof DOMException && err.name === "AbortError";
+
 /**
  * POST JSON and parse a JSON reply. Network failures, timeouts and error
  * statuses all become an HttpError with a readable message (the API's own
  * `error` text when it sends one).
  */
-export async function postJson<T>(url: string, body: unknown, timeoutMs: number): Promise<T> {
+export async function postJson<T>(url: string, body: unknown, opts: PostOptions): Promise<T> {
+  const service = opts.service ?? "the assistant";
+  const timeout = AbortSignal.timeout(opts.timeoutMs);
   let res: Response;
   try {
     res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout,
     });
   } catch (err) {
+    if (opts.signal?.aborted) throw err;
     const timedOut = err instanceof DOMException && err.name === "TimeoutError";
     throw new HttpError(
       timedOut
-        ? "The assistant took too long to answer. Try again."
-        : "Can't reach the assistant. Check that the API is running, then try again.",
+        ? `${capitalize(service)} took too long to answer. Try again.`
+        : `Can't reach ${service}. Check that the API is running, then try again.`,
     );
   }
 
@@ -37,8 +51,10 @@ export async function postJson<T>(url: string, body: unknown, timeoutMs: number)
     const message =
       typeof data?.error === "string"
         ? data.error
-        : `The assistant returned an error (${res.status}). Try again.`;
+        : `${capitalize(service)} returned an error (${res.status}). Try again.`;
     throw new HttpError(message, res.status);
   }
   return (await res.json()) as T;
 }
+
+const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

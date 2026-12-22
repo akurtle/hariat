@@ -1,45 +1,16 @@
-/* The chat panel: floating card on wide screens, bottom sheet on phones. */
+/* The chat view inside the panel (the panel itself is components/Panel.css). */
 
-.panel {
-  position: absolute;
-  top: 16px;
-  bottom: 16px;
-  left: 16px;
-  width: 400px;
+.chat {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  background: rgb(242 244 243 / 0.92);
-  backdrop-filter: blur(18px) saturate(1.2);
-  -webkit-backdrop-filter: blur(18px) saturate(1.2);
-  border: 1px solid rgb(255 255 255 / 0.7);
-  border-radius: var(--panel-radius);
-  box-shadow: var(--shadow);
-  overflow: hidden;
-  z-index: 3; /* above MapLibre's controls (z-index 2) */
 }
 
-.panel__header {
+.chat__toolbar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 18px 20px 14px;
-}
-
-.text-button {
-  border: 0;
-  background: none;
-  padding: 6px 10px;
-  margin-right: -10px;
-  border-radius: 8px;
-  color: var(--slate);
-  font-size: 13.5px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.text-button:hover {
-  color: var(--ink);
-  background: var(--wash);
+  justify-content: flex-end;
+  padding: 0 20px;
 }
 
 /* Thread */
@@ -209,44 +180,6 @@
   line-height: 1.35;
 }
 
-.notice {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--paper);
-  border: 1px solid var(--line);
-  color: var(--slate);
-  font-size: 14px;
-}
-
-.notice--error {
-  border-color: rgb(199 58 94 / 0.35);
-  color: #8c2340;
-  background: #fbf1f4;
-}
-
-.source {
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
-  margin: 0;
-  color: var(--mist);
-  font-size: 12.5px;
-}
-
-.source__dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--mustard);
-  transform: translateY(-1px);
-}
-
-.source__dot--ai {
-  background: var(--teal);
-}
-
 .typing {
   display: flex;
   gap: 5px;
@@ -347,19 +280,9 @@
   cursor: default;
 }
 
-/* Phones: the panel becomes a bottom sheet. Map padding measures
-   the panel, so this breakpoint is the only place that knows the size. */
+/* Phones: matches the bottom-sheet breakpoint in components/Panel.css. */
 
 @media (max-width: 759px) {
-  .panel {
-    top: auto;
-    left: 8px;
-    right: 8px;
-    bottom: 8px;
-    width: auto;
-    height: 55%;
-  }
-
   .welcome__title {
     font-size: 32px;
   }

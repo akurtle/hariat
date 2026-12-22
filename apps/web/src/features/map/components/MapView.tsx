@@ -16,6 +16,7 @@ import type { Pin } from "@/features/places/pins";
 import { ControlSlot, createYouAreHereElement } from "../controlSlot";
 import { createPinElement } from "../markers";
 import { isBottomSheet, measure, viewPadding } from "../padding";
+import { setRouteLine } from "../routeLine";
 import "../map.css";
 
 // MapLibre finds its worker relative to its own file, which Vite's dependency
@@ -29,6 +30,8 @@ interface Props {
   pins: Pin[];
   selectedKey: string | null;
   onSelect: (key: string) => void;
+  /** A route to draw, as the routing provider's path; null draws none. */
+  route: LatLng[] | null;
   /** The device's position once the user has shared it. */
   userLocation: LatLng | null;
   /** Extra buttons, stacked with the map's own controls. */
@@ -36,11 +39,13 @@ interface Props {
 }
 
 export function MapView(props: Props) {
-  const { mapRef, panelRef, pins, selectedKey, onSelect, userLocation, controls } = props;
+  const { mapRef, panelRef, pins, route, selectedKey, onSelect, userLocation, controls } = props;
   const containerRef = useRef<HTMLDivElement>(null);
   const markersRef = useRef(new Map<string, { marker: Marker; el: HTMLElement }>());
   const youAreHereRef = useRef<Marker | null>(null);
   const [slot] = useState(() => new ControlSlot());
+  // Sources and layers can only be added once the style has loaded.
+  const [styleLoaded, setStyleLoaded] = useState(false);
   const onSelectRef = useRef(onSelect);
   useEffect(() => {
     onSelectRef.current = onSelect;
@@ -61,9 +66,11 @@ export function MapView(props: Props) {
     if (!sheet) map.addControl(new NavigationControl({ showCompass: false }), "top-right");
     map.addControl(slot, "top-right");
     map.addControl(new AttributionControl({ compact: true }), sheet ? "top-left" : "bottom-right");
+    map.on("load", () => setStyleLoaded(true));
     mapRef.current = map;
     return () => {
       map.remove();
+      setStyleLoaded(false);
       mapRef.current = null;
       youAreHereRef.current = null;
     };
@@ -111,6 +118,17 @@ export function MapView(props: Props) {
       map.fitBounds(bounds, { padding, maxZoom: config.map.focusZoom });
     }
   }, [pins, mapRef, panelRef]);
+
+  // Draw the route and frame all of it (after the pins effect, so this framing wins).
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleLoaded) return;
+    setRouteLine(map, route);
+    if (!route || route.length < 2) return;
+    const bounds = new LngLatBounds();
+    route.forEach((p) => bounds.extend([p.lng, p.lat]));
+    map.fitBounds(bounds, { padding: viewPadding(...measure(panelRef.current)) });
+  }, [route, styleLoaded, mapRef, panelRef]);
 
   // Highlight and fly to the selected pin.
   useEffect(() => {

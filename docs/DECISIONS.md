@@ -127,3 +127,25 @@ router the same way.
 timeout (`ROUTES_TIMEOUT_MS`). The user sees a plain message; the log gets the status only,
 never the key, the stops or Google's message text.
 
+## 13. A manual Directions form, with no AI
+
+**Decision.** A Directions tab lets the user build a route by hand: From, up to 8 stops, To,
+and a travel mode. Each field searches places as you type through `POST /api/places/search`
+(the same Photon geocoder the chat uses). A field counts only once the user picks a result;
+"Get route" then calls `/api/route` and the map draws Google's path.
+
+**Why.** The brief requires a conventional address-entry path, and the same path is the
+fallback when the AI times out (keeping what the user typed). Building it first means the
+demo can't be fully broken by the model, and the orchestrator's routing step can reuse it.
+
+**Choices inside it.**
+- *Pick, don't guess.* Typed text alone is never routed; editing a chosen place un-chooses
+  it. Same rule the AI will follow: coordinates come only from the geocoder.
+- *POST for search.* What the user types stays out of URLs and access logs. Searches wait for
+  a 350 ms pause and cancel the previous request, to keep public-geocoder use fair; the
+  endpoint has its own rate limit (60 per minute).
+- *No stale numbers.* Every form change bumps a revision; a route shown is always for the
+  form as it is now, and a late answer for an older form is dropped.
+- *No auto-recompute.* Routes are fetched only on "Get route": each is a billed Routes call.
+- *Your location* is sent only when the user picks it as a stop, at full precision (the
+  route needs it), and isn't logged or stored.

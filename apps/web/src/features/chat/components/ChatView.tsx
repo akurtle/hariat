@@ -1,5 +1,4 @@
-import { useEffect, useRef, type Ref } from "react";
-import { Brand } from "@/components/Brand";
+import { useEffect, useRef } from "react";
 import type { ChatState } from "../useChat";
 import { Answer } from "./Answer";
 import { Composer } from "./Composer";
@@ -9,11 +8,10 @@ import "../chat.css";
 
 interface Props {
   chat: ChatState;
-  /** The map measures the panel so pins never sit underneath it. */
-  panelRef: Ref<HTMLElement>;
 }
 
-export function ChatPanel({ chat, panelRef }: Props) {
+/** The conversation: thread of messages and answers, then the message box. */
+export function ChatView({ chat }: Props) {
   const { turns, pending } = chat;
   const threadRef = useRef<HTMLDivElement>(null);
 
@@ -24,15 +22,14 @@ export function ChatPanel({ chat, panelRef }: Props) {
   }, [turns.length, pending]);
 
   return (
-    <aside ref={panelRef} className="panel" aria-label="Trip assistant">
-      <header className="panel__header">
-        <Brand />
-        {turns.length > 0 && (
+    <div className="chat">
+      {turns.length > 0 && (
+        <div className="chat__toolbar">
           <button type="button" className="text-button" onClick={chat.clear}>
             New search
           </button>
-        )}
-      </header>
+        </div>
+      )}
 
       <div className="thread" ref={threadRef} aria-live="polite">
         {turns.length === 0 ? (
@@ -74,6 +71,6 @@ export function ChatPanel({ chat, panelRef }: Props) {
         onChange={chat.setInput}
         onSubmit={chat.send}
       />
-    </aside>
+    </div>
   );
 }

@@ -1,6 +1,15 @@
-import { CHAT_LIMITS, ChatRequest, ROUTE_LIMITS, RouteRequest } from "@hariat/shared";
+import {
+  CHAT_LIMITS,
+  ChatRequest,
+  PLACE_SEARCH_LIMITS,
+  PlaceSearchRequest,
+  ROUTE_LIMITS,
+  RouteRequest,
+  type PlaceSearchResponse,
+} from "@hariat/shared";
 import express, { type ErrorRequestHandler, type Express, type RequestHandler } from "express";
 import { rateLimit } from "express-rate-limit";
+import type { Geocoder } from "./chat/geocode";
 import type { ChatHandler } from "./chat/service";
 import { RoutingError, type RoutingErrorKind, type Router } from "./routing/types";
 
@@ -20,6 +29,10 @@ export interface AppDeps {
   chat?: ChatHandler;
   /** Caps /api/chat per client: each request can spend AI and geocoder quota. */
   chatRateLimit?: RateLimitOptions;
+  /** Place search for the From/To form. The same geocoder the chat uses. */
+  geocode?: Geocoder;
+  /** Caps /api/places/search per client: the form searches as the user types. */
+  placesRateLimit?: RateLimitOptions;
   route?: Router;
   /** Caps /api/route per client: each request is a billed Routes API call. */
   routeRateLimit?: RateLimitOptions;
@@ -54,6 +67,8 @@ export function createApp({
   db,
   chat,
   chatRateLimit,
+  geocode,
+  placesRateLimit,
   route,
   routeRateLimit,
   trustProxy = false,
@@ -75,6 +90,31 @@ export function createApp({
       return;
     }
     res.json(await chat(input.data));
+  });
+
+  const parsePlacesBody = express.json({ limit: PLACE_SEARCH_LIMITS.bodyMaxBytes });
+  app.post("/api/places/search", limiter(placesRateLimit), parsePlacesBody, async (req, res) => {
+    const input = PlaceSearchRequest.safeParse(req.body);
+    if (!input.success) {
+      res.status(400).json({
+        error: `Type ${PLACE_SEARCH_LIMITS.queryMinChars} to ${PLACE_SEARCH_LIMITS.queryMaxChars} characters to search.`,
+      });
+      return;
+    }
+    if (!geocode) {
+      res.status(503).json({ error: "Place search is not configured." });
+      return;
+    }
+    let places: PlaceSearchResponse["places"];
+    try {
+      places = await geocode(input.data.query, input.data.near);
+    } catch (err) {
+      // The message can carry upstream detail; log only the error's type.
+      console.warn(`place search failed (${(err as Error).name})`);
+      res.status(502).json({ error: "Place search isn't responding. Try again in a moment." });
+      return;
+    }
+    res.json({ places } satisfies PlaceSearchResponse);
   });
 
   const parseRouteBody = express.json({ limit: ROUTE_LIMITS.bodyMaxBytes });

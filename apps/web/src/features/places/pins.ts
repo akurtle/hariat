@@ -18,14 +18,15 @@ export interface Pin {
 }
 
 /** A, B, … Z, then 27, 28, … if a search returns more than 26 places in total. */
-const label = (n: number) => (n < 26 ? String.fromCharCode("A".charCodeAt(0) + n) : String(n + 1));
+export const pinLetter = (n: number) =>
+  n < 26 ? String.fromCharCode("A".charCodeAt(0) + n) : String(n + 1);
 
 export function toPins(response: ChatResponse): Pin[] {
   let n = 0;
   return response.groups.flatMap((group, groupIndex) =>
     group.places.map((place) => ({
       key: `${groupIndex}:${place.id}`,
-      letter: label(n++),
+      letter: pinLetter(n++),
       color: stopColor(groupIndex),
       groupIndex,
       place,
