@@ -1,0 +1,98 @@
+import type { TripProposal } from "@hariat/shared";
+import { stopColor, pinLetter } from "@/features/places/pins";
+import { formatDistance, formatDuration } from "@/lib/format";
+import type { ProposalState } from "../useChat";
+
+interface Props {
+  proposal: TripProposal;
+  state: ProposalState;
+  onConfirm: () => void;
+  onReject: () => void;
+}
+
+const MODE_LABEL = { drive: "Drive", walk: "Walk", bicycle: "Cycle" } as const;
+
+/**
+ * A proposed trip, waiting for the user. Every number is from a tool (route from
+ * Google Routes, stop times from a fixed estimate table), never from the model.
+ * Nothing is saved until Confirm.
+ */
+export function ProposalCard({ proposal, state, onConfirm, onReject }: Props) {
+  const { route, stops } = proposal;
+  const travelSeconds = route.durationSeconds;
+  const totalSeconds = travelSeconds + proposal.dwellMinutes * 60;
+  const traffic =
+    proposal.mode !== "drive"
+      ? null
+      : route.trafficAware
+        ? "includes current traffic"
+        : "no live traffic";
+
+  return (
+    <section className="proposal" aria-label={`Proposed trip: ${proposal.title}`}>
+      <header className="proposal__header">
+        <h2 className="proposal__title">{proposal.title}</h2>
+        <span className="proposal__mode">{MODE_LABEL[proposal.mode]}</span>
+      </header>
+
+      <ol className="proposal__stops">
+        {stops.map((s, i) => (
+          <li key={`${i}:${s.ref}`} className="proposal__stop">
+            <span className="result__badge" style={{ background: stopColor(i) }}>
+              {pinLetter(i)}
+            </span>
+            <span className="result__text">
+              <span className="result__name">{s.name}</span>
+              {s.address && <span className="result__address">{s.address}</span>}
+              {i > 0 && route.legs[i - 1] && (
+                <span className="proposal__leg">
+                  {formatDuration(route.legs[i - 1]!.durationSeconds)} ·{" "}
+                  {formatDistance(route.legs[i - 1]!.distanceMeters)} from {pinLetter(i - 1)}
+                  {s.dwellMinutes != null && ` · about ${s.dwellMinutes} min here (estimate)`}
+                </span>
+              )}
+            </span>
+          </li>
+        ))}
+      </ol>
+
+      <p className="proposal__totals">
+        <strong>{formatDuration(totalSeconds)}</strong> total · {formatDuration(travelSeconds)}{" "}
+        travelling
+        {proposal.dwellMinutes > 0 && `, about ${proposal.dwellMinutes} min at stops`} ·{" "}
+        {formatDistance(route.distanceMeters)}
+        {traffic && ` · ${traffic}`}
+      </p>
+      {route.warnings.map((w) => (
+        <p key={w} className="notice">
+          {w}
+        </p>
+      ))}
+
+      {proposal.status === "pending" ? (
+        <div className="proposal__actions">
+          <button
+            type="button"
+            className="primary-button"
+            disabled={state.busy}
+            onClick={onConfirm}
+          >
+            {state.busy ? "Saving…" : "Confirm and save"}
+          </button>
+          <button type="button" className="text-button" disabled={state.busy} onClick={onReject}>
+            Reject
+          </button>
+        </div>
+      ) : (
+        <p className={`proposal__status proposal__status--${proposal.status}`}>
+          {proposal.status === "confirmed"
+            ? "Saved to your trips."
+            : proposal.status === "rejected"
+              ? "Rejected. Tell me what to change."
+              : "This plan expired or was replaced."}
+        </p>
+      )}
+      {state.error && <p className="notice notice--error">{state.error}</p>}
+    </section>
+  );
+}

@@ -18,7 +18,7 @@ const TABS: PanelTab<View>[] = [
   { key: "directions", label: "Directions" },
 ];
 
-/** The map fills the screen; the panel (chat or directions) floats over it. */
+/** The map fills the screen; the panel (trip planner or directions) floats over it. */
 export function App() {
   const mapRef = useRef<MapLibreMap | null>(null);
   const panelRef = useRef<HTMLElement>(null);
@@ -30,8 +30,20 @@ export function App() {
     const c = mapRef.current?.getCenter();
     return c ? roundLatLng({ lat: c.lat, lng: c.lng }) : undefined;
   }, []);
-  const chat = useChat(getCenter);
+  // The planner may start from "Your location", but only once the user has shared it.
+  const here = location.position;
+  const getHere = useCallback(() => here, [here]);
+  const chat = useChat(getCenter, getHere);
   const directions = useDirections();
+
+  // The AI fallback: open the Directions form with what the user asked for.
+  const openInDirections = useCallback(
+    (texts: string[]) => {
+      directions.dispatch({ type: "prefill", texts });
+      setView("directions");
+    },
+    [directions],
+  );
 
   // The map shows whichever view is open.
   const routePins = useMemo(() => formPins(directions.form), [directions.form]);
@@ -43,7 +55,7 @@ export function App() {
         mapRef={mapRef}
         panelRef={panelRef}
         pins={onDirections ? routePins : chat.pins}
-        route={onDirections ? (directions.route?.path ?? null) : null}
+        route={onDirections ? (directions.route?.path ?? null) : chat.route}
         selectedKey={onDirections ? null : chat.selectedKey}
         onSelect={(key) => !onDirections && chat.activeId && chat.select(chat.activeId, key)}
         userLocation={location.position}
@@ -61,7 +73,7 @@ export function App() {
             locate={location.locate}
           />
         ) : (
-          <ChatView chat={chat} />
+          <ChatView chat={chat} onPrefill={openInDirections} />
         )}
       </Panel>
     </div>

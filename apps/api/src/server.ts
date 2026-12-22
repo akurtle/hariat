@@ -5,6 +5,10 @@ import { createChatHandler } from "./chat/service";
 import { createDbTraceSink } from "./chat/trace";
 import { loadConfig, loadDotEnv } from "./config";
 import { createDb } from "./db/client";
+import { createAnthropicModel } from "./planner/model";
+import { createPlanner } from "./planner/service";
+import { SessionStore } from "./planner/session";
+import { createDbPlannerTraceSink, createDbTripSaver } from "./planner/store";
 import { createGoogleRouter } from "./routing/google";
 
 loadDotEnv();
@@ -52,11 +56,45 @@ const route =
       })
     : undefined;
 
+const planner = createPlanner({
+  model:
+    config.MODEL_PROVIDER === "anthropic"
+      ? createAnthropicModel({
+          model: config.AI_MODEL,
+          effort: config.AI_EFFORT,
+          maxTokens: config.PLAN_MAX_TOKENS,
+        })
+      : undefined,
+  sessions: new SessionStore({
+    ttlMs: config.PLAN_SESSION_TTL_MS,
+    maxSessions: config.PLAN_MAX_SESSIONS,
+  }),
+  geocode,
+  route,
+  saveTrip: createDbTripSaver(database.db),
+  trace: createDbPlannerTraceSink(database.db),
+  options: {
+    maxSteps: config.PLAN_MAX_STEPS,
+    modelTimeoutMs: config.AI_TIMEOUT_MS,
+    turnDeadlineMs: config.PLAN_TURN_DEADLINE_MS,
+    toolAttempts: config.PLAN_TOOL_ATTEMPTS,
+    toolRetryDelayMs: config.PLAN_TOOL_RETRY_DELAY_MS,
+    proposalTtlMs: config.PLAN_PROPOSAL_TTL_MS,
+    faults: config.FAULT_INJECT,
+    maxSearches: config.MAX_SEARCHES,
+  },
+});
+if (Object.keys(config.FAULT_INJECT).length > 0) {
+  console.warn(`FAULT_INJECT is on: ${JSON.stringify(config.FAULT_INJECT)}`);
+}
+
 const app = createApp({
   db: database,
   chat: createChatHandler({ parse, geocode, trace: createDbTraceSink(database.db) }),
   chatRateLimit: { windowMs: config.CHAT_RATE_WINDOW_MS, limit: config.CHAT_RATE_LIMIT },
   geocode,
+  planner,
+  planRateLimit: { windowMs: config.PLAN_RATE_WINDOW_MS, limit: config.PLAN_RATE_LIMIT },
   placesRateLimit: { windowMs: config.PLACES_RATE_WINDOW_MS, limit: config.PLACES_RATE_LIMIT },
   route,
   routeRateLimit: { windowMs: config.ROUTE_RATE_WINDOW_MS, limit: config.ROUTE_RATE_LIMIT },

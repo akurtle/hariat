@@ -1,5 +1,5 @@
 import type { Route } from "@hariat/shared";
-import { formatArrival, formatDistance, formatDuration } from "../format";
+import { formatArrival, formatDistance, formatDuration } from "@/lib/format";
 import { fieldColor, fieldLetter, type StopField } from "../stops";
 
 interface Props {

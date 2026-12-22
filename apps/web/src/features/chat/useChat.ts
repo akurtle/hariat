@@ -1,8 +1,15 @@
-import { CHAT_LIMITS, type LatLng } from "@hariat/shared";
+import type { LatLng, PlanResponse, TripProposal } from "@hariat/shared";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { toPins, type Pin } from "@/features/places/pins";
-import { sendChat } from "./api";
+import { placesToPins, type Pin } from "@/features/places/pins";
+import { confirmProposal, rejectProposal, sendPlan } from "./api";
 import type { Turn } from "./types";
+
+/** Where a proposal stands in the browser, including the request in flight. */
+export interface ProposalState {
+  busy: boolean;
+  error: string | null;
+  tripId: string | null;
+}
 
 export interface ChatState {
   turns: Turn[];
@@ -11,41 +18,65 @@ export interface ChatState {
   /** The answer whose places are on the map. */
   activeId: string | null;
   selectedKey: string | null;
-  /** Pins for the active answer. */
+  /** Pins for the active answer: the proposed stops, or the options to choose from. */
   pins: Pin[];
+  /** The active proposal's route, for the map. */
+  route: LatLng[] | null;
+  proposalState: (id: string) => ProposalState;
   setInput: (value: string) => void;
   send: (text: string) => Promise<void>;
   select: (turnId: string, pinKey: string) => void;
+  confirm: (proposal: TripProposal) => Promise<void>;
+  reject: (proposal: TripProposal) => Promise<void>;
   clear: () => void;
 }
 
+const IDLE: ProposalState = { busy: false, error: null, tripId: null };
+
+function pinsFor(response: PlanResponse): Pin[] {
+  if (response.proposal) return placesToPins(response.proposal.stops);
+  if (response.clarification) return placesToPins(response.clarification.options);
+  return [];
+}
+
 /**
- * Conversation state and actions. `getCenter` returns the current map centre so
- * searches are biased toward what the user is looking at.
+ * The trip-planner conversation. The server keeps the session (place registry,
+ * proposals); the browser keeps the thread and the session id.
  */
-export function useChat(getCenter: () => LatLng | undefined): ChatState {
+export function useChat(
+  getCenter: () => LatLng | undefined,
+  /** The device position, only if the user has shared it. */
+  getHere: () => LatLng | null,
+): ChatState {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
   const [pending, setPending] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [proposals, setProposals] = useState<Record<string, ProposalState>>({});
+  const sessionId = useRef<string | undefined>(undefined);
   const nextId = useRef(0);
   const newId = () => String(++nextId.current);
 
-  const pins = useMemo(() => {
-    const active = turns.find((t) => t.id === activeId);
-    return active?.role === "assistant" ? toPins(active.response) : [];
+  const active = useMemo(() => {
+    const turn = turns.find((t) => t.id === activeId);
+    return turn?.role === "assistant" ? turn.response : null;
   }, [turns, activeId]);
+  const pins = useMemo(() => (active ? pinsFor(active) : []), [active]);
+  const route = active?.proposal?.route.path ?? null;
 
   async function send(text: string) {
-    const history = turns
-      .flatMap((t) => (t.role === "user" ? [t.text] : []))
-      .slice(-CHAT_LIMITS.historyMaxMessages);
     setTurns((t) => [...t, { id: newId(), role: "user", text }]);
     setInput("");
     setPending(true);
     try {
-      const response = await sendChat({ message: text, history, center: getCenter() });
+      const response = await sendPlan({
+        message: text,
+        sessionId: sessionId.current,
+        center: getCenter(),
+        here: getHere() ?? undefined,
+      });
+      sessionId.current = response.sessionId;
       const id = newId();
       setTurns((t) => [...t, { id, role: "assistant", response }]);
       setActiveId(id);
@@ -58,16 +89,62 @@ export function useChat(getCenter: () => LatLng | undefined): ChatState {
     }
   }
 
+  /** Replaces a proposal everywhere it appears in the thread (its status changed). */
+  function updateProposal(next: TripProposal) {
+    setTurns((all) =>
+      all.map((t) =>
+        t.role === "assistant" && t.response.proposal?.id === next.id
+          ? { ...t, response: { ...t.response, proposal: next } }
+          : t,
+      ),
+    );
+  }
+
+  async function resolve(proposal: TripProposal, action: "confirm" | "reject") {
+    const session = sessionId.current;
+    if (!session) return;
+    setProposals((p) => ({ ...p, [proposal.id]: { ...IDLE, busy: true } }));
+    try {
+      if (action === "confirm") {
+        const res = await confirmProposal(proposal.id, { sessionId: session });
+        updateProposal(res.proposal);
+        setProposals((p) => ({ ...p, [proposal.id]: { ...IDLE, tripId: res.tripId } }));
+      } else {
+        updateProposal(await rejectProposal(proposal.id, { sessionId: session }));
+        setProposals((p) => ({ ...p, [proposal.id]: IDLE }));
+      }
+    } catch (err) {
+      setProposals((p) => ({ ...p, [proposal.id]: { ...IDLE, error: (err as Error).message } }));
+    }
+  }
+
   const select = useCallback((turnId: string, pinKey: string) => {
     setActiveId(turnId);
     setSelectedKey(pinKey);
   }, []);
 
   const clear = useCallback(() => {
+    sessionId.current = undefined; // a new conversation starts a new server session
     setTurns([]);
     setActiveId(null);
     setSelectedKey(null);
+    setProposals({});
   }, []);
 
-  return { turns, input, pending, activeId, selectedKey, pins, setInput, send, select, clear };
+  return {
+    turns,
+    input,
+    pending,
+    activeId,
+    selectedKey,
+    pins,
+    route,
+    proposalState: (id) => proposals[id] ?? IDLE,
+    setInput,
+    send,
+    select,
+    confirm: (p) => resolve(p, "confirm"),
+    reject: (p) => resolve(p, "reject"),
+    clear,
+  };
 }

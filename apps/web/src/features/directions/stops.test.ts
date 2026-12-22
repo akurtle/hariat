@@ -130,4 +130,18 @@ describe("directions form", () => {
       ["C", "c"],
     ]);
   });
+
+  it("prefill keeps From and adds the asked-for places as typed text to pick from", () => {
+    const f0 = emptyForm();
+    const from = run(f0, { type: "choose", id: f0.stops[0]!.id, place: place("a") });
+    const form = run(from, { type: "prefill", texts: ["Signal Hill", "Quidi Vidi"] });
+    expect(form.stops.map((s) => [s.text, s.place?.id ?? null])).toEqual([
+      ["Place a", "a"],
+      ["Signal Hill", null],
+      ["Quidi Vidi", null],
+    ]);
+    // Typed text alone is never routed: the user still picks each place.
+    expect(toRouteRequest(form)).toBeNull();
+    expect(run(form, { type: "prefill", texts: [] })).toBe(form);
+  });
 });

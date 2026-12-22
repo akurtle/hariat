@@ -1,4 +1,4 @@
-import type { ChatResponse, Place } from "@hariat/shared";
+import type { ChatResponse, Place, PlanPlace } from "@hariat/shared";
 
 /**
  * One colour per stop, from the design tokens in styles.css (St. John's
@@ -32,4 +32,15 @@ export function toPins(response: ChatResponse): Pin[] {
       place,
     })),
   );
+}
+
+/** Pins for an ordered list of planner places (proposed stops, or options): A, B, C… */
+export function placesToPins(places: PlanPlace[]): Pin[] {
+  return places.map((p, i) => ({
+    key: `plan:${i}:${p.ref}`,
+    letter: pinLetter(i),
+    color: stopColor(i),
+    groupIndex: i,
+    place: { id: p.providerId, name: p.name, address: p.address, lat: p.lat, lng: p.lng },
+  }));
 }

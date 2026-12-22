@@ -9,7 +9,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDbTraceSink } from "../src/chat/trace";
 import { loadDotEnv } from "../src/config";
 import { createDb, type Database } from "../src/db/client";
-import { agentTraces, preferences, trips, tripStops, users } from "../src/db/schema";
+import { agentTraces, preferences, tripRevisions, trips, tripStops, users } from "../src/db/schema";
+import { createDbPlannerTraceSink, createDbTripSaver, DEMO_USER_EMAIL } from "../src/planner/store";
 
 loadDotEnv();
 const url = process.env.DATABASE_URL;
@@ -18,6 +19,9 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
   let database: Database;
   const createdUsers: string[] = [];
   const createdTraces: string[] = [];
+  // Trips saved for the shared demo user: removed one by one, never via the user,
+  // so running the tests doesn't wipe trips saved while trying the app.
+  const createdTrips: string[] = [];
 
   async function newUser() {
     const [u] = await database.db
@@ -52,6 +56,7 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
   });
 
   afterAll(async () => {
+    for (const id of createdTrips) await database.db.delete(trips).where(eq(trips.id, id));
     for (const id of createdUsers) await database.db.delete(users).where(eq(users.id, id));
     for (const id of createdTraces) {
       await database.db.delete(agentTraces).where(eq(agentTraces.traceId, id));
@@ -206,5 +211,125 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
       userHash: null,
       argsRedacted: { source: "ai", searchCount: 2, resultCount: 7, failedSearches: 0 },
     });
+  });
+
+  it("saves a confirmed planner proposal: trip, ordered stops and revision", async () => {
+    const save = createDbTripSaver(database.db);
+    // SYNTHETIC proposal, shaped like the planner's.
+    const tripId = await save({
+      id: randomUUID(),
+      title: "Coffee, then the mall",
+      mode: "drive",
+      stops: [
+        {
+          ref: "here",
+          providerId: "device",
+          name: "Your location",
+          address: "",
+          lat: 47.56153,
+          lng: -52.71264,
+          dwellMinutes: null,
+        },
+        {
+          ref: "p1",
+          providerId: "N3",
+          name: "Jumping Bean",
+          address: "Water Street",
+          lat: 47.5658,
+          lng: -52.7076,
+          dwellMinutes: 15,
+        },
+        {
+          ref: "p2",
+          providerId: "W1",
+          name: "Avalon Mall",
+          address: "Thorburn Road",
+          lat: 47.5613,
+          lng: -52.7539,
+          dwellMinutes: null,
+        },
+      ],
+      route: {
+        distanceMeters: 4000,
+        durationSeconds: 600,
+        trafficAware: true,
+        legs: [],
+        path: [{ lat: 1, lng: 2 }],
+        warnings: [],
+      },
+      dwellMinutes: 15,
+      status: "pending",
+      expiresAt: new Date().toISOString(),
+    });
+
+    const [demo] = await database.db
+      .select()
+      .from(users)
+      .where(eq(sql`lower(${users.email})`, DEMO_USER_EMAIL));
+    createdTrips.push(tripId);
+    const [trip] = await database.db.select().from(trips).where(eq(trips.id, tripId));
+    // The origin is coarsened to ~100 m before it's stored.
+    expect(trip).toMatchObject({
+      userId: demo!.id,
+      title: "Coffee, then the mall",
+      originLat: 47.562,
+      originLng: -52.713,
+    });
+
+    const stops = await database.db
+      .select()
+      .from(tripStops)
+      .where(eq(tripStops.tripId, tripId))
+      .orderBy(tripStops.seq);
+    expect(stops.map((s) => [s.seq, s.role, s.name, s.providerPlaceId, s.dwellMin])).toEqual([
+      [0, "waypoint", "Jumping Bean", "N3", 15],
+      [1, "destination", "Avalon Mall", "W1", null],
+    ]);
+    const [rev] = await database.db
+      .select()
+      .from(tripRevisions)
+      .where(eq(tripRevisions.tripId, tripId));
+    expect(rev!.version).toBe(1);
+    expect((rev!.plan as { route: { path?: unknown } }).route.path).toBeUndefined();
+  });
+
+  it("writes one redacted trace row per planner step", async () => {
+    const traceId = randomUUID();
+    createdTraces.push(traceId);
+    await createDbPlannerTraceSink(database.db)({
+      traceId,
+      sessionId: randomUUID(),
+      outcome: "proposal",
+      promptVersion: "planner-v1",
+      steps: [
+        {
+          kind: "model",
+          ok: true,
+          detail: "tool_use",
+          latencyMs: 900,
+          tokensIn: 1200,
+          tokensOut: 80,
+          model: "claude-opus-5-5",
+        },
+        {
+          kind: "tool",
+          name: "geocode_place",
+          ok: false,
+          detail: "upstream after 2 attempts",
+          latencyMs: 40,
+          attempts: 2,
+          errorCode: "upstream",
+        },
+      ],
+    });
+    const rows = await database.db
+      .select()
+      .from(agentTraces)
+      .where(eq(agentTraces.traceId, traceId))
+      .orderBy(agentTraces.step);
+    expect(rows.map((r) => [r.step, r.kind, r.toolName, r.outcome, r.errorCode])).toEqual([
+      [0, "planner_model", null, "ok", null],
+      [1, "planner_tool", "geocode_place", "error", "upstream"],
+    ]);
   });
 });

@@ -1,0 +1,143 @@
+import { randomUUID } from "node:crypto";
+import type Anthropic from "@anthropic-ai/sdk";
+import type { LatLng, Place, PlanPlace, Route, TravelMode, TripProposal } from "@hariat/shared";
+
+/**
+ * The place registry: every place the planner may use, keyed by a short ref
+ * ("p1", "p2", …). Tools add places; the model can only refer to refs that are
+ * already here, so it can never introduce a place or a coordinate of its own.
+ */
+export class PlaceRegistry {
+  private readonly byRef = new Map<string, PlanPlace>();
+  private readonly byProviderId = new Map<string, string>();
+  private next = 1;
+
+  /** Adds a place (or finds it again) and returns its ref. */
+  add(place: Place): PlanPlace {
+    const known = this.byProviderId.get(place.id);
+    if (known) return this.byRef.get(known)!;
+    const entry: PlanPlace = {
+      ref: `p${this.next++}`,
+      providerId: place.id,
+      name: place.name,
+      address: place.address,
+      lat: place.lat,
+      lng: place.lng,
+    };
+    this.byRef.set(entry.ref, entry);
+    this.byProviderId.set(place.id, entry.ref);
+    return entry;
+  }
+
+  /** The device position, under the fixed ref "here". Replaced if it moves. */
+  setHere(position: LatLng): PlanPlace {
+    const entry: PlanPlace = {
+      ref: "here",
+      providerId: "device",
+      name: "Your location",
+      address: "",
+      ...position,
+    };
+    this.byRef.set("here", entry);
+    return entry;
+  }
+
+  get(ref: string): PlanPlace | undefined {
+    return this.byRef.get(ref);
+  }
+
+  has(ref: string): boolean {
+    return this.byRef.has(ref);
+  }
+
+  get size(): number {
+    return this.byRef.size;
+  }
+}
+
+/** A route computed this session, so save_trip reuses it instead of paying for it twice. */
+export interface CachedRoute {
+  refs: string[];
+  mode: TravelMode;
+  route: Route;
+}
+
+export interface PlannerSession {
+  id: string;
+  /** The Claude conversation, append-only (thinking blocks must be passed back unchanged). */
+  messages: Anthropic.Beta.BetaMessageParam[];
+  registry: PlaceRegistry;
+  /** Dwell estimates by place ref, from estimate_stop_duration. */
+  dwell: Map<string, number>;
+  routes: CachedRoute[];
+  proposals: Map<string, TripProposal>;
+  /** Fault injection: failed attempts so far, per tool. */
+  faults: Map<string, number>;
+  /** Things the model should hear about at the start of the next turn (e.g. "trip saved"). */
+  notes: string[];
+  /** Set while a turn runs: a session handles one message at a time. */
+  busy: boolean;
+  lastUsed: number;
+}
+
+export interface SessionStoreOptions {
+  ttlMs: number;
+  maxSessions: number;
+}
+
+/**
+ * In-memory planner sessions. Short-lived by design (see DECISIONS.md, "Planner
+ * sessions in memory"): lost on restart and not shared between server processes.
+ */
+export class SessionStore {
+  private readonly sessions = new Map<string, PlannerSession>();
+
+  constructor(
+    private readonly opts: SessionStoreOptions,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /** The session for this id, or a new one when the id is missing, unknown or expired. */
+  getOrCreate(id: string | undefined): PlannerSession {
+    this.sweep();
+    const existing = id ? this.sessions.get(id) : undefined;
+    if (existing) {
+      existing.lastUsed = this.now();
+      return existing;
+    }
+    // Make room: drop the least recently used session.
+    if (this.sessions.size >= this.opts.maxSessions) {
+      let oldest: PlannerSession | undefined;
+      for (const s of this.sessions.values()) {
+        if (!s.busy && (!oldest || s.lastUsed < oldest.lastUsed)) oldest = s;
+      }
+      if (oldest) this.sessions.delete(oldest.id);
+    }
+    const session: PlannerSession = {
+      id: randomUUID(),
+      messages: [],
+      registry: new PlaceRegistry(),
+      dwell: new Map(),
+      routes: [],
+      proposals: new Map(),
+      faults: new Map(),
+      notes: [],
+      busy: false,
+      lastUsed: this.now(),
+    };
+    this.sessions.set(session.id, session);
+    return session;
+  }
+
+  get(id: string): PlannerSession | undefined {
+    this.sweep();
+    return this.sessions.get(id);
+  }
+
+  private sweep() {
+    const cutoff = this.now() - this.opts.ttlMs;
+    for (const [id, s] of this.sessions) {
+      if (!s.busy && s.lastUsed < cutoff) this.sessions.delete(id);
+    }
+  }
+}

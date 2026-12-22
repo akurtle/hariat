@@ -1,21 +1,24 @@
-import type { ChatResponse } from "@hariat/shared";
-
-const PLACES_CREDIT = "Places from OpenStreetMap.";
+import type { PlanResponse } from "@hariat/shared";
 
 /**
- * Says who understood the request and where the places came from, so mocked or
- * degraded answers are never presented as AI output.
+ * Says who planned the answer and where its data came from, so a fallback is
+ * never presented as AI output.
  */
-export function sourceLabel(r: Pick<ChatResponse, "source" | "fallbackReason">): string {
-  if (r.source === "ai") return `Understood by Claude. ${PLACES_CREDIT}`;
+export function sourceLabel(r: Pick<PlanResponse, "source" | "fallbackReason">): string {
+  if (r.source === "ai") {
+    return "Planned by Claude. Places from OpenStreetMap; routes and times from Google Routes.";
+  }
   switch (r.fallbackReason) {
     case "timeout":
-      return `The AI took too long, so this used basic search. ${PLACES_CREDIT}`;
+    case "deadline":
+      return "The AI planner took too long, so nothing was planned.";
+    case "step_limit":
+      return "The AI planner couldn’t finish, so nothing was planned.";
     case "refusal":
-      return `The AI declined, so this used basic search. ${PLACES_CREDIT}`;
+      return "The AI planner declined this request.";
     case "error":
-      return `The AI didn’t respond, so this used basic search. ${PLACES_CREDIT}`;
+      return "The AI planner didn’t respond, so nothing was planned.";
     default:
-      return `Basic search: the AI isn’t set up. ${PLACES_CREDIT}`;
+      return "The AI planner isn’t set up on this server.";
   }
 }

@@ -6,7 +6,8 @@ export function Welcome({ onPick }: { onPick: (text: string) => void }) {
     <div className="welcome">
       <h1 className="welcome__title">Where to?</h1>
       <p className="welcome__body">
-        Ask for a place, an address or a kind of spot. I’ll find it on the map.
+        Tell me where you’re going and what you want to do on the way. I’ll plan the stops and the
+        route, and you confirm before anything is saved.
       </p>
       <div className="suggestions">
         {config.suggestions.map((s) => (

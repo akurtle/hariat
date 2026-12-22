@@ -8,10 +8,12 @@ import "../chat.css";
 
 interface Props {
   chat: ChatState;
+  /** Opens the Directions form filled in with these searches (the AI fallback). */
+  onPrefill: (queries: string[]) => void;
 }
 
-/** The conversation: thread of messages and answers, then the message box. */
-export function ChatView({ chat }: Props) {
+/** The planner conversation: thread of messages and answers, then the message box. */
+export function ChatView({ chat, onPrefill }: Props) {
   const { turns, pending } = chat;
   const threadRef = useRef<HTMLDivElement>(null);
 
@@ -26,7 +28,7 @@ export function ChatView({ chat }: Props) {
       {turns.length > 0 && (
         <div className="chat__toolbar">
           <button type="button" className="text-button" onClick={chat.clear}>
-            New search
+            New trip
           </button>
         </div>
       )}
@@ -57,6 +59,11 @@ export function ChatView({ chat }: Props) {
                     isActive={turn.id === chat.activeId}
                     selectedKey={chat.selectedKey}
                     onSelect={(pinKey) => chat.select(turn.id, pinKey)}
+                    onChoose={(text) => void chat.send(text)}
+                    proposalState={chat.proposalState}
+                    onConfirm={(p) => void chat.confirm(p)}
+                    onReject={(p) => void chat.reject(p)}
+                    onPrefill={onPrefill}
                   />
                 );
             }

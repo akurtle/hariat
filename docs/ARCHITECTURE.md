@@ -9,7 +9,7 @@ at the end under [Not built yet](#not-built-yet).
 ```mermaid
 flowchart LR
   subgraph Browser["Browser (untrusted)"]
-    UI["React 19 app<br/>chat panel · map · pins"]
+    UI["React 19 app<br/>planner chat · directions form · map"]
     LOC["Geolocation API<br/>only on tap"]
     ML["MapLibre GL 6"]
   end
@@ -17,7 +17,8 @@ flowchart LR
   subgraph API["Express 5 API (trusted)"]
     RL["Rate limit<br/>per client IP"]
     VAL["Zod validation<br/>size + shape limits"]
-    CHAT["Chat handler"]
+    PLAN["Trip planner<br/>tool loop · place registry<br/>proposals"]
+    CHAT["Chat handler<br/>(not used by the UI)"]
     AIP["AI parser<br/>Claude, 10 s budget"]
     BP["Basic parser<br/>rules, no AI"]
     GC["Geocoder client<br/>local first, then global"]
@@ -32,7 +33,12 @@ flowchart LR
   OFM[("OpenFreeMap<br/>map tiles")]
   GR[("Google Routes API<br/>computeRoutes")]
 
-  UI -- "POST /api/chat<br/>(Vite proxy in dev)" --> RL --> VAL --> CHAT
+  UI -- "POST /api/plan, /api/plan/proposals/:id/confirm<br/>(Vite proxy in dev)" --> RL --> VAL --> PLAN
+  PLAN -- "conversation + tool results<br/>(refs, never coordinates)" --> ANT
+  PLAN --> GC
+  PLAN --> RT
+  PLAN -- "confirmed trips, step traces" --> DB
+  VAL --> CHAT
   LOC --> UI
   ML -- "vector tiles, style" --> OFM
   CHAT --> AIP
@@ -41,7 +47,7 @@ flowchart LR
   AIP -- "message + recent messages" --> ANT
   CHAT --> GC -- "query + rounded centre" --> PH
   CHAT --> TR --> DB
-  UI -. "POST /api/route<br/>(no UI yet)" .-> RL
+  UI -- "POST /api/route, /api/places/search<br/>(Directions form)" --> RL
   VAL --> RT -- "stops + mode<br/>key in header" --> GR
   HEALTH --> DB
 ```
@@ -52,11 +58,58 @@ flowchart LR
 | API         | [apps/api/src](../apps/api/src)                                     | `app.ts` (routes, limits, errors), `server.ts` (wiring from config), `chat/` (parsers, geocoder, handler, traces), `db/` (pool, schema).                                  |
 | Shared      | [packages/shared](../packages/shared/src)                           | Zod schemas and types used by both sides: `ChatRequest`, `ChatResponse`, `LatLng`, `roundLatLng`.                                                                         |
 | Database    | [apps/api/drizzle](../apps/api/drizzle), [db/init](../db/init)      | 13 tables from the plan. Two roles: `hariat_migrator` runs migrations; the API runs as `hariat_app` and cannot change the schema (proved by `pnpm db:verify` and DB tests). |
+| Planner     | [planner/](../apps/api/src/planner)                                 | `POST /api/plan`: Claude plans with six allow-listed tools in a server-side loop; the server validates every call, retries transient failures once, and returns a question, a proposal, or a fallback. `save_trip` only proposes: `POST /api/plan/proposals/:id/confirm` saves. See [One planning turn](#one-planning-turn). |
 | AI parser   | [chat/parse.ts](../apps/api/src/chat/parse.ts)                      | Claude turns a message into at most 3 search strings and one sentence. Structured output (Zod) and server-side refusal fallback.                                          |
 | Geocoder    | [chat/geocode.ts](../apps/api/src/chat/geocode.ts)                  | Searches a box around the map centre first, then everywhere; merges same-named places within 200 m.                                                                       |
 | Router      | [routing/google.ts](../apps/api/src/routing/google.ts)              | `POST /api/route`: 2–10 stops and a mode (drive, walk, bicycle) to Google `computeRoutes`. Returns distance, duration (with traffic when driving), per-leg figures, the path and any warnings. Off unless `ROUTING_PROVIDER=google`. |
 
-## One chat request
+## One planning turn
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant B as Browser
+  participant A as API (planner loop)
+  participant C as Claude
+  participant T as Tools (Photon, Google Routes, dwell table)
+  participant D as Postgres
+
+  B->>A: POST /api/plan {message, sessionId?, center (3 dp), here? (only if shared)}
+  A->>A: rate limit, Zod, session (in memory), "here" into the place registry
+  loop at most PLAN_MAX_STEPS model calls, PLAN_TURN_DEADLINE_MS in total
+    A->>C: system prompt + conversation + 6 strict tool definitions (10 s per call)
+    C-->>A: text and/or tool_use blocks
+    par each tool call, in parallel
+      A->>A: allow-list, Zod args, refs must exist in the registry
+      A->>T: run (transient failure → one retry; injected faults when FAULT_INJECT is set)
+      T-->>A: result → new places get refs; errors become typed is_error results
+    end
+    A->>A: ask_clarification or save_trip ends the turn
+  end
+  A-->>B: {reply, steps[], clarification? | proposal? | fallback + prefill}
+  A--)D: one agent_traces row per step (fire-and-forget)
+  B->>A: POST /api/plan/proposals/:id/confirm {sessionId}
+  A->>D: trip + stops + revision, in one transaction
+  A-->>B: {tripId, proposal (confirmed)}
+```
+
+- **The model proposes, the server disposes.** Tools return places as refs (`p1`, `here`)
+  with a name and address. The model never sees or sends coordinates, so it can only build a
+  trip from places a tool found. `compute_route` and `save_trip` take refs; the server looks
+  up the coordinates.
+- **Numbers come from tools.** Route distance and time come from Google Routes; stop
+  durations from a fixed table (`estimate_stop_duration`). `save_trip` recomputes (or reuses)
+  the route for exactly the proposed stops, so a proposal's numbers always match its stops.
+- **Nothing is saved by the model.** `save_trip` creates a pending proposal (15 minutes). Only
+  the user's Confirm writes to the database; confirming twice returns the same trip.
+- **Recovery.** A tool's transient failure (timeout, upstream error) is retried once. If it
+  still fails, the model gets a typed error (`{error: "upstream", attempts: 2}`) and decides:
+  try again, use another match, or ask. A model timeout, error, refusal, the step limit or
+  the turn deadline ends the turn with a fallback: the reply says why, and the Directions
+  form opens pre-filled with what the user asked for. A failed turn is removed from the
+  conversation, so it never leaves half a tool exchange behind.
+
+## One chat request (older endpoint, not used by the UI)
 
 ```mermaid
 sequenceDiagram
@@ -95,6 +148,7 @@ the places come from OpenStreetMap.
 | Input                                  | Trust                                       | Handling                                                                                                                                  |
 | -------------------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | Request body from the browser          | Untrusted                                   | Body capped at 16 KB; strict Zod schema (unknown keys rejected); message ≤ 500 chars; history ≤ 6 items. Rate limit before parsing.        |
+| Planner tool calls                     | Untrusted                                   | Only the six allow-listed tools run. Arguments are checked twice: by the API (`strict` schemas) and by Zod on the server (lengths, ref format, 2–10 stops, no repeats). Unknown refs, unknown tools and bad arguments return typed errors and touch no service. |
 | Claude output                          | Untrusted                                   | Parsed against a Zod schema; searches trimmed and capped at `MAX_SEARCHES`. Anything else (refusal, bad output, timeout) uses the basic parser. |
 | Geocoder results                       | Untrusted data, but the only source of places | Mapped to `Place` fields (id, name, address, lat, lng) and rendered with `textContent`, never as HTML.                                     |
 | Map tiles and style                    | Third-party content                         | Rendered by MapLibre; no API key involved.                                                                                                |
@@ -104,7 +158,9 @@ the places come from OpenStreetMap.
 
 | Data                    | Browser                    | API                          | Sent to                                   | Stored                                 |
 | ----------------------- | -------------------------- | ---------------------------- | ----------------------------------------- | -------------------------------------- |
-| Device location         | In memory, after a tap     | Never received               | Nobody                                    | Never                                  |
+| Device location         | In memory, after a tap     | Sent with planner messages once shared; kept in the session's place registry (memory, gone after 1 h idle) and used to start routes | Google Routes, when a route starts there; never to Anthropic (the model sees only the ref `here`) | Only on Confirm, rounded to 3 dp, as the trip origin |
+| Planner conversation    | Thread in memory           | Session in memory (≤ 1 h idle, ≤ 500 sessions) | Anthropic (messages, tool results with place names and addresses) | Never                                  |
+| Confirmed trip          | —                          | —                            | —                                         | `trips`, `trip_stops`, `trip_revisions`, owned by the demo user until sign-in exists |
 | Map centre              | Rounded to 3 dp (≈110 m)   | Used for the search box      | Photon (as a bounding box)                | Never                                  |
 | Message + last 6        | In memory (page lifetime)  | Passed through               | Anthropic (only when AI is on); Photon gets the search strings | Never                                  |
 | Per-request trace       | —                          | Built from counts and enums  | —                                         | `agent_traces`: outcome, latency, parser source, fallback reason, counts, model, tokens |
@@ -117,6 +173,10 @@ would remove the second.
 
 | Failure                          | What the user sees                                                                    |
 | -------------------------------- | ------------------------------------------------------------------------------------- |
+| Planner: tool fails once         | Nothing: the retry succeeds. The step list shows "after 2 attempts".                  |
+| Planner: tool keeps failing      | The model recovers (retry, another match, a question); the step list marks the failure. |
+| Planner: model slow, error, refusal, step limit, 30 s deadline | A short reason and an "Open in Directions" button with the request pre-filled. |
+| Planner: database down on Confirm | "Couldn't save the trip. Try again in a moment."; the proposal stays pending.        |
 | Claude slow (> `AI_TIMEOUT_MS`)  | A basic-search answer, labelled "The AI took too long, so this used basic search."   |
 | Claude error or refusal          | A basic-search answer, labelled with the reason.                                      |
 | Geocoder down for one search     | That stop says "Search isn't responding. Try again in a moment."; others still show. |
@@ -128,13 +188,13 @@ would remove the second.
 
 These are in the plan but not in the code. Nothing in the app claims them.
 
-- **Trip planning orchestrator (capability A):** state machine, tool registry, step budget,
-  session place registry, plan diff and confirmation before any change.
-- **Routes in the UI:** `POST /api/route` works (Google Routes, live traffic when driving),
-  but the map doesn't draw routes or show ETAs yet, and chat doesn't call it.
-- **Constraint solver (capability B)**, preferences, trip history with delete, accounts and
-  auth. The tables exist (`trips`, `trip_stops`, `preferences`, `users`, ...) but no route
-  writes to them yet.
+- **Planner gaps:** steps aren't streamed to the browser while a turn runs (the user waits up
+  to 30 s with a typing indicator); no plan diff for changing a saved trip; no numeric
+  grounding check on the model's reply text.
+- **Constraint solver (capability B)**: deadlines, time windows and stop ordering. Today the
+  model chooses the order and the server only validates it.
+- **Trip history with delete, preferences, accounts and auth.** Confirmed trips are saved to
+  a demo user; there's no screen to list or delete them yet.
 - **Evaluation harness (capability I)** beyond unit and DB tests, and prompt-injection tests
   (capability J).
 - **Trace retention:** `agent_traces` has no purge job yet. Rows hold no personal data, but a

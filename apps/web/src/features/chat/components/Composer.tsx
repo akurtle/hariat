@@ -24,7 +24,7 @@ export function Composer({ value, disabled, onChange, onSubmit }: Props) {
         className="composer__input"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        placeholder="Ask for a place…"
+        placeholder="Plan a trip…"
         maxLength={CHAT_LIMITS.messageMaxChars}
         aria-label="Message"
         autoFocus

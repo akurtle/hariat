@@ -149,3 +149,131 @@ demo can't be fully broken by the model, and the orchestrator's routing step can
 - *No auto-recompute.* Routes are fetched only on "Get route": each is a billed Routes call.
 - *Your location* is sent only when the user picks it as a stop, at full precision (the
   route needs it), and isn't logged or stored.
+
+## 14. The planner runs a manual tool loop on the server
+
+**Decision.** `POST /api/plan` runs Claude in a loop we wrote ([planner/service.ts](../apps/api/src/planner/service.ts)):
+send the conversation and six tool definitions, run the tool calls the model asks for, send the
+results back, repeat. It stops when the model answers, asks a question, or proposes a trip.
+
+**Alternatives.**
+
+- _The SDK's tool runner_ (`client.beta.messages.toolRunner`): less code, but it's a beta helper
+  whose loop we don't own. We need things between steps that it makes awkward: a step cap and a
+  whole-turn deadline, per-step traces, fault injection, stopping on `ask_clarification` and
+  `save_trip`, and undoing a failed turn.
+- _A fixed pipeline_ (parse once, then geocode → route → save in code): predictable and fast, but
+  it can't handle "coffee on the way, then the mall" or recover from a failed search. That
+  adapting is the capability being graded.
+- _Managed Agents_ (Anthropic hosts the loop and a sandbox): nothing here needs a sandbox, the
+  tools must run next to our database and keys, and it's in beta.
+
+**Trade-offs.** We own a few hundred more lines and must keep the conversation valid ourselves: every
+`tool_use` gets a `tool_result`, thinking blocks go back unchanged, and a failed turn is cut off
+at a checkpoint. The scripted-model tests cover those paths.
+
+## 15. Places are refs; the model never handles coordinates
+
+**Decision.** Search tools put each place in a per-session registry and give the model a ref
+(`p1`, `p2`, `here`) with the name and address, never coordinates. `compute_route` and `save_trip`
+take refs, and the server looks up the coordinates. An unknown ref is an error.
+
+**Why.** The brief's hardest rule is that the AI never invents places or coordinates. With refs,
+that is enforced by construction rather than by asking the model nicely: there is no argument
+through which a made-up coordinate could arrive. It also saves tokens.
+
+**Trade-off.** The model can't reason about geography from numbers ("which of these is closer?").
+Search results come nearest-first, which covers the common case; the constraint solver (B) will do
+real ordering in code.
+
+## 16. `save_trip` only proposes; the user's Confirm commits
+
+**Decision.** The model's `save_trip` creates a pending proposal (15-minute expiry) and ends the
+turn. Only `POST /api/plan/proposals/:id/confirm` writes to the database. A new proposal replaces
+any still pending; confirming twice returns the same trip.
+
+**Why.** The brief requires explicit confirmation before material changes. Putting the gate in a
+separate endpoint the model has no tool for means no prompt, however hostile, can save a trip.
+
+**Alternatives.** _A `confirmed: true` argument the model sets after the user says yes_ trusts the
+model to report consent, which is exactly what the rule is there to avoid. _A confirmation
+question in chat_ ("say yes to save") has the same problem and is easy to fake in a place name.
+
+## 17. Numbers come from tools, and `save_trip` recomputes the route
+
+**Decision.** Distances and times come from Google Routes; stop durations from a fixed table
+(`estimate_stop_duration`, labelled an estimate). `save_trip` takes only refs, a mode and a title,
+and builds the proposal's numbers itself, reusing the route already computed for the same stops.
+
+**Why.** If `save_trip` accepted durations or a route id from the model, the model could pair one
+route's numbers with different stops. Recomputing for exactly the proposed stops makes that
+impossible; the per-session route cache means it doesn't cost a second Routes call.
+
+**Trade-off.** The dwell table is coarse (coffee 15 min, groceries 30 min). It's honest about
+being an estimate, and it's deterministic, so it can be tested.
+
+## 18. Bounded retries in the server, recovery in the model
+
+**Decision.** A tool's transient failure (timeout, upstream error) is retried once after 300 ms
+(`PLAN_TOOL_ATTEMPTS=2`). If it still fails, the model gets a typed error
+(`{"error": "upstream", "attempts": 2}`) and chooses what to do. Permanent errors (unknown ref,
+bad arguments, no route) are not retried. Model calls aren't retried at all: a slow or failed
+model call ends the turn with a fallback.
+
+**Why.** Blind retries belong in code: they're cheap and need no judgment. Choosing an
+alternative (another match, a different query, asking the user) needs judgment, so that goes to
+the model. Not retrying model calls keeps the worst case inside the time budget.
+
+**Demo.** `FAULT_INJECT=geocode_place:1` fails the first geocode attempt in each conversation (the
+retry hides it); `geocode_place:2` fails both attempts, so the model sees the error and recovers.
+The step list under each answer shows both.
+
+## 19. Time budget: 10 s per model call, 30 s per planning turn
+
+**Decision.** Each model call gets at most 10 s (`AI_TIMEOUT_MS`, the brief's AI target); a whole
+turn gets 30 s (`PLAN_TURN_DEADLINE_MS`) and at most 8 model calls (`PLAN_MAX_STEPS`). Past any
+limit the turn ends with a fallback that opens the Directions form with the request pre-filled.
+
+**Why.** A real plan takes several model calls (search, then route, then propose), so 10 s for the
+whole turn would force either fewer steps or a smaller model. We read the brief's 10 s as "the AI
+never leaves the user stuck": no single call can hang, and the non-AI path is one tap away.
+
+**Trade-off.** A turn can take up to 30 s with only a typing indicator. Streaming the steps to the
+browser as they happen is the next improvement. The browser's own timeout (40 s) sits above the
+server's, so the server always answers first.
+
+## 20. Planner sessions live in memory
+
+**Decision.** Each conversation (messages, place registry, dwell estimates, routes, proposals)
+lives in an in-memory store: 1 hour idle expiry, at most 500 sessions, least recently used dropped
+first, one message at a time per session. Only confirmed trips and step traces go to Postgres.
+
+**Alternatives.** _The `agent_sessions` table_ survives restarts and works across several API
+processes, but costs a read and write per step, and the planner would stop working whenever the
+database is down. _Keeping state in the browser_ would let the client edit the registry, which
+breaks decision 15.
+
+**Trade-offs.** A restart loses open conversations and pending proposals (the user asks again),
+and the API can run as only one process. Both are fine for this project; moving to
+`agent_sessions` later is contained in `SessionStore`.
+
+## 21. Saved trips belong to a demo user for now
+
+**Decision.** Confirmed trips are saved under one demo user (`demo@hariat.local`, a password
+hash that can't match), created on first save.
+
+**Why.** There's no sign-in yet, and the `trips` table requires an owner. Building accounts now
+would delay the planner, which is the graded capability.
+
+**Trade-off.** Everyone shares one trip list. Origins are still stored rounded to ~100 m, as for
+any user. Replacing the demo user with the signed-in user is a one-line change in `store.ts`.
+
+## 22. The Ask tab is the planner; `/api/chat` stays for now
+
+**Decision.** The chat UI now talks to `/api/plan`. Answers can be a question with place
+options, a trip proposal with Confirm and Reject, or a fallback with "Open in Directions".
+`/api/chat` (one-shot place search) still exists and is tested, but the UI no longer calls it.
+
+**Why.** One conversation surface, not two. Keeping the old endpoint costs nothing today. It
+can be removed once the planner's evals are in place, since the eval harness may reuse its
+basic parser.

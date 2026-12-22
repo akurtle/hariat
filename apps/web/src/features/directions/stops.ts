@@ -35,7 +35,9 @@ export type FormAction =
   | { type: "remove"; id: string }
   | { type: "reverse" }
   | { type: "mode"; mode: TravelMode }
-  | { type: "reset" };
+  | { type: "reset" }
+  /** Fills the fields with text to search for (the AI fallback keeps what the user asked). */
+  | { type: "prefill"; texts: string[] };
 
 /** The id "Your location" carries, so it's never confused with a geocoder place. */
 export const DEVICE_PLACE_ID = "device";
@@ -82,6 +84,13 @@ export function formReducer(form: DirectionsForm, action: FormAction): Direction
       return action.mode === form.mode ? form : bump(form.stops, action.mode);
     case "reset":
       return { ...emptyForm(form.mode), revision: form.revision + 1 };
+    case "prefill": {
+      // The texts are destinations: From stays as it was (often "Your location").
+      const texts = action.texts.slice(0, ROUTE_LIMITS.stopsMax - 1);
+      if (texts.length === 0) return form;
+      const stops = [form.stops[0]!, ...texts.map((text) => ({ ...field(), text }))];
+      return bump(stops);
+    }
   }
 }
 

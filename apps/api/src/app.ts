@@ -2,7 +2,10 @@ import {
   CHAT_LIMITS,
   ChatRequest,
   PLACE_SEARCH_LIMITS,
+  PLAN_LIMITS,
   PlaceSearchRequest,
+  PlanRequest,
+  ProposalAction,
   ROUTE_LIMITS,
   RouteRequest,
   type PlaceSearchResponse,
@@ -11,6 +14,7 @@ import express, { type ErrorRequestHandler, type Express, type RequestHandler } 
 import { rateLimit } from "express-rate-limit";
 import type { Geocoder } from "./chat/geocode";
 import type { ChatHandler } from "./chat/service";
+import { PlannerError, type Planner, type PlannerErrorKind } from "./planner/service";
 import { RoutingError, type RoutingErrorKind, type Router } from "./routing/types";
 
 /** Anything that can tell us whether the database is reachable (kept abstract for tests). */
@@ -33,6 +37,10 @@ export interface AppDeps {
   geocode?: Geocoder;
   /** Caps /api/places/search per client: the form searches as the user types. */
   placesRateLimit?: RateLimitOptions;
+  /** The AI trip planner (tool loop, proposals, confirmation). */
+  planner?: Planner;
+  /** Caps /api/plan per client: each turn can spend several model and tool calls. */
+  planRateLimit?: RateLimitOptions;
   route?: Router;
   /** Caps /api/route per client: each request is a billed Routes API call. */
   routeRateLimit?: RateLimitOptions;
@@ -48,6 +56,14 @@ const ROUTING_ERRORS: Record<RoutingErrorKind, { status: number; error: string }
   quota: { status: 503, error: "Routing is busy right now. Try again in a minute." },
   auth: { status: 503, error: "Routing isn't available right now." },
   upstream: { status: 502, error: "The routing service isn't responding. Try again in a moment." },
+};
+
+const PLANNER_ERRORS: Record<PlannerErrorKind, number> = {
+  not_found: 404,
+  busy: 409,
+  expired: 410,
+  already_resolved: 409,
+  save_failed: 503,
 };
 
 function limiter(opts: RateLimitOptions | undefined): RequestHandler {
@@ -69,6 +85,8 @@ export function createApp({
   chatRateLimit,
   geocode,
   placesRateLimit,
+  planner,
+  planRateLimit,
   route,
   routeRateLimit,
   trustProxy = false,
@@ -91,6 +109,56 @@ export function createApp({
     }
     res.json(await chat(input.data));
   });
+
+  const parsePlanBody = express.json({ limit: PLAN_LIMITS.bodyMaxBytes });
+  const plannerError = (err: unknown, res: express.Response) => {
+    if (!(err instanceof PlannerError)) throw err;
+    res.status(PLANNER_ERRORS[err.kind]).json({ error: err.message });
+  };
+
+  app.post("/api/plan", limiter(planRateLimit), parsePlanBody, async (req, res) => {
+    const input = PlanRequest.safeParse(req.body);
+    if (!input.success) {
+      res.status(400).json({
+        error: `Send a message between 1 and ${PLAN_LIMITS.messageMaxChars} characters.`,
+      });
+      return;
+    }
+    if (!planner) {
+      res.status(503).json({ error: "The planner is not configured." });
+      return;
+    }
+    try {
+      res.json(await planner.turn(input.data));
+    } catch (err) {
+      plannerError(err, res);
+    }
+  });
+
+  // Confirm and reject are the only ways a proposal changes state; the model can't do either.
+  for (const action of ["confirm", "reject"] as const) {
+    app.post(`/api/plan/proposals/:id/${action}`, parsePlanBody, async (req, res) => {
+      const input = ProposalAction.safeParse(req.body);
+      const id = String(req.params.id);
+      if (!input.success || !/^[0-9a-f-]{36}$/i.test(id)) {
+        res.status(400).json({ error: "Send the session id with a valid proposal id." });
+        return;
+      }
+      if (!planner) {
+        res.status(503).json({ error: "The planner is not configured." });
+        return;
+      }
+      try {
+        res.json(
+          action === "confirm"
+            ? await planner.confirm(id, input.data.sessionId)
+            : { proposal: await planner.reject(id, input.data.sessionId) },
+        );
+      } catch (err) {
+        plannerError(err, res);
+      }
+    });
+  }
 
   const parsePlacesBody = express.json({ limit: PLACE_SEARCH_LIMITS.bodyMaxBytes });
   app.post("/api/places/search", limiter(placesRateLimit), parsePlacesBody, async (req, res) => {

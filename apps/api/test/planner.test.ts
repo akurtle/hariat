@@ -1,0 +1,481 @@
+import Anthropic from "@anthropic-ai/sdk";
+import type { Place, Route, RouteRequest, TripProposal } from "@hariat/shared";
+import request from "supertest";
+import { describe, expect, it, vi } from "vitest";
+import { createApp } from "../src/app";
+import type { PlannerModel } from "../src/planner/model";
+import { createPlanner, type PlannerOptions, type TripSaver } from "../src/planner/service";
+import { SessionStore } from "../src/planner/session";
+import { DWELL_MINUTES, TOOL_DEFINITIONS } from "../src/planner/tools";
+
+type Msg = Anthropic.Beta.BetaMessageParam;
+type Block = Anthropic.Beta.BetaContentBlock;
+
+// ---------------------------------------------------------------------------
+// SYNTHETIC fixtures: hand-written places and routes for tests only.
+// ---------------------------------------------------------------------------
+
+const PLACES: Record<string, Place[]> = {
+  "avalon mall": [
+    { id: "W1", name: "Avalon Mall", address: "Thorburn Road", lat: 47.5613, lng: -52.7539 },
+    {
+      id: "N2",
+      name: "Avalon Mall - Upper Stop",
+      address: "O'Leary Avenue",
+      lat: 47.56,
+      lng: -52.7575,
+    },
+  ],
+  coffee: [
+    { id: "N3", name: "Jumping Bean", address: "Water Street", lat: 47.5658, lng: -52.7076 },
+  ],
+  "signal hill": [
+    { id: "R4", name: "Signal Hill", address: "St. John's", lat: 47.5701, lng: -52.6819 },
+  ],
+};
+
+const fakeGeocode = vi.fn(async (q: string) => PLACES[q.toLowerCase()] ?? []);
+
+function fakeRoute(req: RouteRequest): Route {
+  const legs = req.stops.slice(1).map(() => ({ distanceMeters: 2000, durationSeconds: 300 }));
+  return {
+    provider: "google",
+    mode: req.mode,
+    trafficAware: req.mode === "drive",
+    distanceMeters: legs.length * 2000,
+    durationSeconds: legs.length * 300,
+    legs,
+    path: req.stops,
+    warnings: [],
+  };
+}
+
+const HERE = { lat: 47.5615, lng: -52.7126 };
+
+const OPTIONS: PlannerOptions = {
+  maxSteps: 8,
+  modelTimeoutMs: 10_000,
+  turnDeadlineMs: 30_000,
+  toolAttempts: 2,
+  toolRetryDelayMs: 0,
+  proposalTtlMs: 15 * 60_000,
+  faults: {},
+  maxSearches: 3,
+};
+
+// ---------------------------------------------------------------------------
+// Scripted model: each step looks at the conversation so far and answers.
+// ---------------------------------------------------------------------------
+
+let ids = 0;
+const toolUse = (name: string, input: unknown): Block =>
+  ({ type: "tool_use", id: `tu_${++ids}`, name, input }) as Block;
+const text = (t: string): Block => ({ type: "text", text: t, citations: null }) as Block;
+
+function message(content: Block[], stop?: Anthropic.Beta.BetaMessage["stop_reason"]) {
+  return {
+    id: `msg_${++ids}`,
+    type: "message",
+    role: "assistant",
+    model: "scripted",
+    content,
+    stop_reason: stop ?? (content.some((b) => b.type === "tool_use") ? "tool_use" : "end_turn"),
+    stop_sequence: null,
+    usage: { input_tokens: 10, output_tokens: 5 },
+  } as unknown as Anthropic.Beta.BetaMessage;
+}
+
+type Step = (messages: Msg[]) => Block[] | Anthropic.Beta.BetaMessage;
+
+function scripted(...steps: Step[]): PlannerModel & { calls: Msg[][] } {
+  const calls: Msg[][] = [];
+  const model = (async ({ messages }) => {
+    calls.push(structuredClone(messages));
+    const step = steps[calls.length - 1];
+    if (!step) throw new Error("script ran out of steps");
+    const out = step(messages);
+    return Array.isArray(out) ? message(out) : out;
+  }) as PlannerModel & { calls: Msg[][] };
+  model.calls = calls;
+  return model;
+}
+
+/** Every tool result the model has been sent, parsed. */
+function results(messages: Msg[]) {
+  return messages.flatMap((m) =>
+    m.role === "user" && Array.isArray(m.content)
+      ? m.content.flatMap((b) =>
+          b.type === "tool_result"
+            ? [{ isError: !!b.is_error, body: JSON.parse(String(b.content)) }]
+            : [],
+        )
+      : [],
+  );
+}
+
+/** The ref the registry gave a place, found by name in what the model was sent. */
+function refOf(messages: Msg[], name: string): string {
+  for (const { body } of results(messages)) {
+    for (const p of [...(body.matches ?? []), ...(body.places ?? [])]) {
+      if (p.name === name) return p.ref;
+    }
+  }
+  throw new Error(`no ref for ${name}`);
+}
+
+function setup(model: PlannerModel | undefined, overrides: Partial<PlannerOptions> = {}) {
+  const saveTrip = vi.fn<TripSaver>(async () => "trip-1");
+  const route = vi.fn(async (req: RouteRequest) => fakeRoute(req));
+  const planner = createPlanner({
+    model,
+    sessions: new SessionStore({ ttlMs: 60_000, maxSessions: 10 }),
+    geocode: fakeGeocode,
+    route,
+    saveTrip,
+    options: { ...OPTIONS, ...overrides },
+  });
+  return { planner, saveTrip, route };
+}
+
+/** The happy path: find the mall and a coffee stop, estimate, route, propose. */
+const PLAN_STEPS: Step[] = [
+  () => [
+    toolUse("geocode_place", { query: "Avalon Mall" }),
+    toolUse("search_nearby_places", { query: "coffee" }),
+  ],
+  (m) => [
+    toolUse("estimate_stop_duration", { stop_ref: refOf(m, "Jumping Bean"), kind: "coffee" }),
+    toolUse("compute_route", {
+      stop_refs: ["here", refOf(m, "Jumping Bean"), refOf(m, "Avalon Mall")],
+      mode: "drive",
+    }),
+  ],
+  (m) => [
+    text("Here's your trip: coffee first, then the mall."),
+    toolUse("save_trip", {
+      title: "Coffee, then the mall",
+      stop_refs: ["here", refOf(m, "Jumping Bean"), refOf(m, "Avalon Mall")],
+      mode: "drive",
+    }),
+  ],
+];
+
+// ---------------------------------------------------------------------------
+
+describe("planner: multi-step plan and confirmation", () => {
+  it("plans across several tool calls and proposes a trip built only from tool results", async () => {
+    const model = scripted(...PLAN_STEPS);
+    const { planner, saveTrip, route } = setup(model);
+
+    const res = await planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
+
+    expect(res.source).toBe("ai");
+    expect(res.reply).toBe("Here's your trip: coffee first, then the mall.");
+    const p = res.proposal!;
+    expect(p.status).toBe("pending");
+    expect(p.stops.map((s) => s.name)).toEqual(["Your location", "Jumping Bean", "Avalon Mall"]);
+    // Coordinates come from the geocoder, dwell from the fixed table, times from the router.
+    expect(p.stops[2]).toMatchObject({ lat: 47.5613, lng: -52.7539, dwellMinutes: null });
+    expect(p.stops[1]!.dwellMinutes).toBe(DWELL_MINUTES.coffee);
+    expect(p.route.durationSeconds).toBe(600);
+    // compute_route and save_trip share one routing call.
+    expect(route).toHaveBeenCalledTimes(1);
+    // The step list shows the model calls and each tool, in order.
+    expect(res.steps.filter((s) => s.kind === "tool").map((s) => s.name)).toEqual([
+      "geocode_place",
+      "search_nearby_places",
+      "estimate_stop_duration",
+      "compute_route",
+      "save_trip",
+    ]);
+    // Proposing saves nothing.
+    expect(saveTrip).not.toHaveBeenCalled();
+  });
+
+  it("never shows the model coordinates", async () => {
+    const model = scripted(...PLAN_STEPS);
+    await setup(model).planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
+    const sent = JSON.stringify(model.calls.at(-1));
+    expect(sent).not.toContain("47.5613");
+    expect(sent).not.toContain("-52.7539");
+  });
+
+  it("saves only on confirm, once, even if confirmed twice", async () => {
+    const { planner, saveTrip } = setup(scripted(...PLAN_STEPS));
+    const res = await planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
+    const id = res.proposal!.id;
+
+    const first = await planner.confirm(id, res.sessionId);
+    const again = await planner.confirm(id, res.sessionId);
+    expect(first.tripId).toBe("trip-1");
+    expect(again.tripId).toBe("trip-1");
+    expect(saveTrip).toHaveBeenCalledTimes(1);
+    expect(first.proposal.status).toBe("confirmed");
+    await expect(planner.reject(id, res.sessionId)).rejects.toMatchObject({
+      kind: "already_resolved",
+    });
+  });
+
+  it("rejecting discards the plan and tells the model next turn", async () => {
+    const model = scripted(...PLAN_STEPS, () => [text("Okay, what would you like instead?")]);
+    const { planner, saveTrip } = setup(model);
+    const res = await planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
+    await planner.reject(res.proposal!.id, res.sessionId);
+    await expect(planner.confirm(res.proposal!.id, res.sessionId)).rejects.toMatchObject({
+      kind: "already_resolved",
+    });
+    await planner.turn({ message: "Never mind", sessionId: res.sessionId });
+    expect(JSON.stringify(model.calls.at(-1)!.at(-1))).toContain("rejected the proposed trip");
+    expect(saveTrip).not.toHaveBeenCalled();
+  });
+
+  it("an expired proposal can't be confirmed", async () => {
+    let clock = new Date("2026-12-22T12:00:00Z");
+    const planner = createPlanner({
+      model: scripted(...PLAN_STEPS),
+      sessions: new SessionStore({ ttlMs: 60 * 60_000, maxSessions: 10 }),
+      geocode: fakeGeocode,
+      route: async (r) => fakeRoute(r),
+      saveTrip: async () => "trip-1",
+      options: OPTIONS,
+      now: () => clock,
+    });
+    const res = await planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
+    clock = new Date(clock.getTime() + OPTIONS.proposalTtlMs + 1);
+    await expect(planner.confirm(res.proposal!.id, res.sessionId)).rejects.toMatchObject({
+      kind: "expired",
+    });
+  });
+
+  it("asks instead of guessing when a named place is ambiguous", async () => {
+    const model = scripted(
+      () => [toolUse("geocode_place", { query: "Avalon Mall" })],
+      (m) => [
+        toolUse("ask_clarification", {
+          question: "Which Avalon Mall stop do you mean?",
+          option_refs: [refOf(m, "Avalon Mall"), refOf(m, "Avalon Mall - Upper Stop")],
+        }),
+      ],
+    );
+    const res = await setup(model).planner.turn({ message: "Take me to Avalon Mall" });
+    expect(res.proposal).toBeUndefined();
+    expect(res.clarification!.options.map((o) => o.name)).toEqual([
+      "Avalon Mall",
+      "Avalon Mall - Upper Stop",
+    ]);
+  });
+});
+
+describe("planner: failed-tool recovery and bounded retries", () => {
+  it("retries a transient tool failure once, invisibly to the model", async () => {
+    const model = scripted(...PLAN_STEPS);
+    const { planner } = setup(model, { faults: { geocode_place: 1 } });
+    const res = await planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
+    expect(res.proposal).toBeDefined();
+    const geocode = res.steps.find((s) => s.name === "geocode_place")!;
+    expect(geocode).toMatchObject({ ok: true, attempts: 2 });
+  });
+
+  it("returns a typed error when retries run out, and the model recovers", async () => {
+    const model = scripted(
+      () => [toolUse("geocode_place", { query: "Signal Hill" })],
+      // Sees the error, tries again, and carries on.
+      (m) => {
+        expect(results(m).at(-1)).toMatchObject({
+          isError: true,
+          body: { error: "upstream", attempts: 2 },
+        });
+        return [toolUse("geocode_place", { query: "Signal Hill" })];
+      },
+      (m) => [
+        toolUse("compute_route", { stop_refs: ["here", refOf(m, "Signal Hill")], mode: "walk" }),
+      ],
+      (m) => [
+        toolUse("save_trip", {
+          title: "Walk to Signal Hill",
+          stop_refs: ["here", refOf(m, "Signal Hill")],
+          mode: "walk",
+        }),
+      ],
+    );
+    const { planner } = setup(model, { faults: { geocode_place: 2 } });
+    const res = await planner.turn({ message: "Walk to Signal Hill", here: HERE });
+
+    const geocodes = res.steps.filter((s) => s.name === "geocode_place");
+    expect(geocodes.map((s) => [s.ok, s.attempts])).toEqual([
+      [false, 2],
+      [true, 1],
+    ]);
+    expect(res.proposal!.mode).toBe("walk");
+  });
+
+  it("reports routing as unavailable instead of inventing times", async () => {
+    const model = scripted(
+      () => [toolUse("geocode_place", { query: "Signal Hill" })],
+      (m) => [
+        toolUse("compute_route", { stop_refs: ["here", refOf(m, "Signal Hill")], mode: "drive" }),
+      ],
+      (m) => {
+        expect(results(m).at(-1)).toMatchObject({ isError: true, body: { error: "unavailable" } });
+        return [text("Routing isn't available right now, so I can't plan this trip.")];
+      },
+    );
+    const planner = createPlanner({
+      model,
+      sessions: new SessionStore({ ttlMs: 60_000, maxSessions: 10 }),
+      geocode: fakeGeocode,
+      options: OPTIONS,
+    });
+    const res = await planner.turn({ message: "Drive to Signal Hill", here: HERE });
+    expect(res.proposal).toBeUndefined();
+    expect(res.steps.find((s) => s.name === "compute_route")).toMatchObject({
+      ok: false,
+      attempts: 1,
+    });
+  });
+});
+
+describe("planner: the backend validates every tool call", () => {
+  async function lastResult(call: Block) {
+    const model = scripted(
+      () => [toolUse("geocode_place", { query: "Signal Hill" })],
+      () => [call],
+      () => [text("done")],
+    );
+    await setup(model).planner.turn({ message: "x", here: HERE });
+    return results(model.calls[2]!).at(-1)!;
+  }
+
+  it.each([
+    ["a tool that isn't on the allow-list", toolUse("delete_all_trips", {}), "unknown_tool"],
+    [
+      "a made-up place ref",
+      toolUse("compute_route", { stop_refs: ["here", "p99"], mode: "drive" }),
+      "unknown_ref",
+    ],
+    [
+      "a single stop",
+      toolUse("compute_route", { stop_refs: ["here"], mode: "drive" }),
+      "invalid_args",
+    ],
+    [
+      "coordinates instead of refs",
+      toolUse("compute_route", {
+        stop_refs: ["here", "p1"],
+        mode: "drive",
+        destination: { lat: 1, lng: 2 },
+      }),
+      "invalid_args",
+    ],
+    [
+      "an unknown travel mode",
+      toolUse("compute_route", { stop_refs: ["here", "p1"], mode: "teleport" }),
+      "invalid_args",
+    ],
+    [
+      "a dwell kind outside the table",
+      toolUse("estimate_stop_duration", { stop_ref: "p1", kind: "spa_day" }),
+      "invalid_args",
+    ],
+    [
+      "the same stop twice in a row",
+      toolUse("save_trip", { title: "x", stop_refs: ["p1", "p1"], mode: "drive" }),
+      "invalid_args",
+    ],
+  ])("rejects %s", async (_label, call, code) => {
+    expect(await lastResult(call)).toMatchObject({ isError: true, body: { error: code } });
+  });
+
+  it("offers the model only allow-listed tools, all strict", () => {
+    expect(TOOL_DEFINITIONS.map((t) => t.name).sort()).toEqual([
+      "ask_clarification",
+      "compute_route",
+      "estimate_stop_duration",
+      "geocode_place",
+      "save_trip",
+      "search_nearby_places",
+    ]);
+    for (const t of TOOL_DEFINITIONS) {
+      expect(t.strict).toBe(true);
+      expect(t.input_schema).toMatchObject({ additionalProperties: false });
+    }
+  });
+});
+
+describe("planner: fallbacks keep the user's request", () => {
+  it("falls back to the Directions form when no model is configured", async () => {
+    const res = await setup(undefined).planner.turn({ message: "Take me to Signal Hill" });
+    expect(res).toMatchObject({ source: "fallback", fallbackReason: "not_configured" });
+    expect(res.prefill).toEqual(["Signal Hill"]);
+  });
+
+  it("falls back on a model timeout and leaves the conversation as it was", async () => {
+    const model = scripted(
+      () => [toolUse("geocode_place", { query: "Signal Hill" })],
+      () => {
+        throw new Anthropic.APIConnectionTimeoutError();
+      },
+      () => [text("Hello again.")],
+    );
+    const { planner } = setup(model);
+    const res = await planner.turn({ message: "Take me to Signal Hill" });
+    expect(res).toMatchObject({ source: "fallback", fallbackReason: "timeout" });
+    expect(res.prefill).toEqual(["Signal Hill"]);
+
+    // The failed turn left nothing behind: the next turn starts from an empty history.
+    await planner.turn({ message: "hi", sessionId: res.sessionId });
+    expect(model.calls[2]).toHaveLength(1);
+  });
+
+  it("stops at the step limit", async () => {
+    const loop: Step = () => [toolUse("geocode_place", { query: "Signal Hill" })];
+    const { planner } = setup(scripted(loop, loop, loop), { maxSteps: 2 });
+    const res = await planner.turn({ message: "Signal Hill" });
+    expect(res).toMatchObject({ source: "fallback", fallbackReason: "step_limit" });
+  });
+
+  it("falls back when the model declines", async () => {
+    const { planner } = setup(scripted(() => message([], "refusal")));
+    const res = await planner.turn({ message: "something it won't do" });
+    expect(res).toMatchObject({ source: "fallback", fallbackReason: "refusal" });
+  });
+});
+
+describe("planner HTTP endpoints", () => {
+  it("POST /api/plan validates the body", async () => {
+    const { planner } = setup(undefined);
+    const app = createApp({ planner });
+    expect((await request(app).post("/api/plan").send({ message: "" })).status).toBe(400);
+    expect(
+      (await request(app).post("/api/plan").send({ message: "hi", sessionId: "nope" })).status,
+    ).toBe(400);
+    const ok = await request(app).post("/api/plan").send({ message: "Take me to Signal Hill" });
+    expect(ok.status).toBe(200);
+    expect(ok.body.source).toBe("fallback");
+  });
+
+  it("confirm and reject return readable errors for unknown proposals", async () => {
+    const app = createApp({ planner: setup(undefined).planner });
+    const id = "00000000-0000-4000-8000-000000000000";
+    const res = await request(app)
+      .post(`/api/plan/proposals/${id}/confirm`)
+      .send({ sessionId: id });
+    expect(res.status).toBe(404);
+    expect(res.body.error).toMatch(/no longer available/);
+  });
+
+  it("confirms a proposal over HTTP", async () => {
+    const { planner, saveTrip } = setup(scripted(...PLAN_STEPS));
+    const app = createApp({ planner });
+    const plan = await request(app)
+      .post("/api/plan")
+      .send({ message: "Coffee then Avalon Mall", here: HERE });
+    const proposal = plan.body.proposal as TripProposal;
+    const res = await request(app)
+      .post(`/api/plan/proposals/${proposal.id}/confirm`)
+      .send({ sessionId: plan.body.sessionId });
+    expect(res.status).toBe(200);
+    expect(res.body.tripId).toBe("trip-1");
+    expect(saveTrip).toHaveBeenCalledOnce();
+  });
+});

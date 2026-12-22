@@ -17,9 +17,9 @@ export const config = {
   },
   /** Example requests shown before the first message. */
   suggestions: parseList(env.VITE_SUGGESTIONS, [
-    "Coffee near me",
-    "The nearest pharmacy",
-    "A park, then a bakery",
+    "Take me to Signal Hill",
+    "Coffee, then the Avalon Mall",
+    "From The Rooms to Quidi Vidi, stopping for gas",
   ]),
   location: {
     /** How long the browser may take to find the device. */
@@ -37,6 +37,6 @@ export const config = {
     /** Covers the API's Routes budget. */
     routeTimeoutMs: 10_000,
   },
-  /** Covers the API's AI and search budgets together. */
-  chatTimeoutMs: parseNumber("VITE_CHAT_TIMEOUT_MS", env.VITE_CHAT_TIMEOUT_MS, 25_000),
+  /** Longer than the planner's whole-turn limit (PLAN_TURN_DEADLINE_MS, 30 s), so the API answers first. */
+  chatTimeoutMs: parseNumber("VITE_CHAT_TIMEOUT_MS", env.VITE_CHAT_TIMEOUT_MS, 40_000),
 } as const;

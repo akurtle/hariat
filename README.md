@@ -1,21 +1,24 @@
 # Hariat Nav
 
-A map with a chat box: type where you want to go ("coffee near me", "The Rooms, then Quidi Vidi
-Brewery") and it finds the places and pins them on the map, in the order you'll visit them.
-Claude reads the request; a geocoder supplies every place.
+A map with an AI trip planner: say where you're going and what you want to do on the way
+("coffee, then the Avalon Mall", "from The Rooms to Quidi Vidi, stopping for gas") and Claude
+plans it with backend tools: it finds the places, routes them, estimates the stops, and
+proposes a trip you confirm before anything is saved. A manual Directions form does the same
+without AI.
 
-Built for the Hariat Technologies Associate AI Engineer assessment. This is the foundation
-stage: the trip planner, routing and ETAs come next (see [Status](#status)).
+Built for the Hariat Technologies Associate AI Engineer assessment (see [Status](#status)).
 
 ## What's real and what isn't
 
-| Part                          | Status                                                                                                                                                     |
-| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Places and addresses          | **Real**: live OpenStreetMap data from the public Photon geocoder.                                                                                         |
-| Map                           | **Real**: OpenFreeMap vector tiles.                                                                                                                        |
-| Understanding requests        | **Claude** when `MODEL_PROVIDER=anthropic`; otherwise a **rule-based parser** (not AI). Every answer says which one answered.                              |
-| Your location                 | **Real**, from the browser, only after you tap the locate button.                                                                                          |
-| Routes, travel times, traffic | **Real** from the Google Routes API when `ROUTING_PROVIDER=google` (traffic-aware when driving), drawn on the map from the Directions tab. Off by default. |
+| Part                          | Status                                                                                                                                                                                    |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Places and addresses          | **Real**: live OpenStreetMap data from the public Photon geocoder.                                                                                                                        |
+| Map                           | **Real**: OpenFreeMap vector tiles.                                                                                                                                                       |
+| Trip planning                 | **Claude** (`claude-opus-5-5`) when `MODEL_PROVIDER=anthropic`, calling six server-side tools. Without it, the planner says so and opens the Directions form with your request filled in. |
+| Stop durations                | **Estimates** from a fixed table (coffee 15 min, fuel 10 min, …), labelled as estimates.                                                                                                  |
+| Saved trips                   | **Real** rows in Postgres, but owned by a shared **demo user** until sign-in exists.                                                                                                      |
+| Your location                 | **Real**, from the browser, only after you tap the locate button.                                                                                                                         |
+| Routes, travel times, traffic | **Real** from the Google Routes API when `ROUTING_PROVIDER=google` (traffic-aware when driving), drawn on the map from the Directions tab. Off by default.                                |
 
 The app makes no claims about live traffic, predictive accuracy, safety or production
 readiness.
@@ -31,8 +34,13 @@ pnpm db:setup             # start Postgres, create roles, run migrations
 pnpm dev                  # API on :3001, web on http://localhost:5173
 ```
 
-To let Claude read requests, set `MODEL_PROVIDER=anthropic` in `.env` and either run
-`ant auth login` or set `ANTHROPIC_API_KEY`. Without it, the rule-based parser answers.
+To let Claude plan trips, set `MODEL_PROVIDER=anthropic` in `.env`, then run
+`ant auth login` (or set `ANTHROPIC_API_KEY`). Without it, the planner falls back to the
+Directions form. Planning also needs routing (below), and saving a confirmed trip needs Postgres.
+
+To demo failed-tool recovery, set `FAULT_INJECT=geocode_place:2`: the first place search in
+each conversation fails twice (the retry is used up), and the step list under the answer shows
+the model recovering. `geocode_place:1` shows the retry alone.
 
 To turn on routing, enable the Routes API in Google Cloud, create a key restricted to it,
 then set `ROUTING_PROVIDER=google` and `GOOGLE_ROUTES_API_KEY` in `.env`. The key stays on
@@ -71,19 +79,27 @@ scripts          verify-db-roles.sh
 
 ## How it works
 
-1. The browser sends the message, up to 6 earlier messages, and the map centre rounded to
-   about 110 m.
-2. The API checks rate limits, size and shape, then asks Claude for at most three search
-   strings and a one-line reply. If Claude takes more than 10 s, fails or declines, the
-   rule-based parser answers instead, and the reply says so.
-3. Each search runs against Photon near the map centre, falling back to a global search.
-4. The browser shows the results as lettered pins and a list.
+The **Ask** tab is the planner. The model proposes; the server validates and executes:
 
-Claude never sees search results and is told never to state coordinates, distances, travel
-times, traffic or opening hours, so it has nothing to invent them from.
+1. The browser sends your message, the conversation id, the map centre rounded to about
+   110 m, and your location only if you've shared it.
+2. The API runs Claude in a loop with six tools: `geocode_place`, `search_nearby_places`,
+   `compute_route`, `estimate_stop_duration`, `ask_clarification` and `save_trip`. Each call
+   is checked against an allow-list and its arguments validated before anything runs.
+3. Tools return places as refs (`p1`, `here`), never coordinates, so every stop in a plan is a
+   place a tool found. Distances and times come from Google Routes; stop durations from a fixed
+   table.
+4. A tool that fails is retried once; if it still fails, Claude gets the error and recovers
+   (another try, another match, or a question). Each model call gets 10 s and the whole turn
+   30 s; past that, the Directions form opens with your request filled in.
+5. The turn ends with a question (place options as buttons and pins), or a proposed trip:
+   stops, route on the map, per-leg times, estimated stop times and totals. **Confirm** saves
+   it; **Reject** discards it. `save_trip` itself never writes anything.
+6. "How this was planned" under each answer lists every model and tool call, with retries and
+   failures.
 
 The **Directions** tab is the same journey with no AI at all, so it keeps working when the
-assistant is slow or down:
+planner is slow or down:
 
 1. Each From / Stop / To field searches Photon as you type (after a short pause), through
    `POST /api/places/search`. A stop counts only once you pick a result, or "Your location";
@@ -98,15 +114,17 @@ and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
 
 ## Privacy and security
 
-- Location is asked for only on tap and held in memory. It reaches the server only if you
-  pick "Your location" as a Directions stop, and then only to compute that route: it isn't
-  logged or stored.
-- Nothing you type is stored. Each request leaves one trace row with counts, timings and
-  the parser used: no text, no coordinates, no places.
+- Location is asked for only on tap and held in memory. Once you've shared it, it goes to
+  the server with planner messages (and with a Directions route that starts there), so routes
+  can start from it. The model only ever sees the ref `here`, never the coordinates. It isn't
+  logged; it's stored only as the origin of a trip you confirm, rounded to about 100 m.
+- Planner conversations live in server memory for up to an hour of inactivity and are never
+  written to the database. Each planning step leaves one trace row (tool name, outcome,
+  timing, tokens): no text, no coordinates, no places.
 - The API connects to Postgres as a role that can't change the schema; Postgres listens on
   localhost only.
-- Requests are size-limited, schema-checked and rate-limited per IP (chat 20, place
-  search 60 and routes 30 per minute).
+- Requests are size-limited, schema-checked and rate-limited per IP (planner 20, chat 20,
+  place search 60 and routes 30 per minute).
 - The Google key is sent in a request header, never in a URL, a log line or the browser
   bundle.
 - Secrets live only in `.env`, which git ignores. Only `VITE_*` settings reach the browser,
@@ -114,11 +132,12 @@ and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
 
 ## Status
 
-Done: repository and CI, app shell, map, place search, location on request, Postgres schema
-with least-privilege roles, request tracing, Google Routes behind `/api/route`, and a manual
-Directions form (From, up to 8 stops, To) that draws the route with total and per-leg ETAs,
-106 tests.
+Done: the AI trip planner (capability A: tool loop, place registry, argument validation,
+bounded retries, fault injection, clarification, confirmation before saving, fallback to the
+Directions form), the manual Directions form with routes and ETAs on the map, Google Routes,
+place search, location on request, Postgres with least-privilege roles, per-step traces,
+132 tests.
 
-Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the trip-planning
-orchestrator with confirmation before changes (falling back to the Directions form), the
-constraint solver, trip history with delete, and an evaluation harness.
+Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): streaming planner steps to
+the browser, the constraint solver (deadlines, stop order), trip history with delete, the
+evaluation harness with ≥10 planner cases, and prompt-injection tests.

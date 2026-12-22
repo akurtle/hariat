@@ -30,6 +30,9 @@ const EnvSchema = z
     // Requests per client IP per window on /api/places/search (the From/To form searches as you type).
     PLACES_RATE_LIMIT: positiveInt.default(60),
     PLACES_RATE_WINDOW_MS: positiveInt.default(60_000),
+    // Requests per client IP per window on /api/plan (each turn can make several model and tool calls).
+    PLAN_RATE_LIMIT: positiveInt.default(20),
+    PLAN_RATE_WINDOW_MS: positiveInt.default(60_000),
     // Requests per client IP per window on /api/route (each is a billed Routes API call).
     ROUTE_RATE_LIMIT: positiveInt.default(30),
     ROUTE_RATE_WINDOW_MS: positiveInt.default(60_000),
@@ -57,6 +60,38 @@ const EnvSchema = z
     AI_MAX_TOKENS: positiveInt.default(2000),
     // The brief's AI response budget; past this the basic parser answers instead.
     AI_TIMEOUT_MS: positiveInt.default(10_000),
+
+    // AI trip planner. AI_TIMEOUT_MS bounds each model call; these bound the whole turn.
+    PLAN_MAX_STEPS: positiveInt.default(8),
+    PLAN_TURN_DEADLINE_MS: positiveInt.default(30_000),
+    PLAN_MAX_TOKENS: positiveInt.default(8_000),
+    // Attempts per tool call on a transient failure (timeout, upstream error). 1 = no retry.
+    PLAN_TOOL_ATTEMPTS: positiveInt.default(2),
+    PLAN_TOOL_RETRY_DELAY_MS: z.coerce.number().int().min(0).default(300),
+    // How long a proposed trip waits for the user's confirmation.
+    PLAN_PROPOSAL_TTL_MS: positiveInt.default(15 * 60_000),
+    PLAN_SESSION_TTL_MS: positiveInt.default(60 * 60_000),
+    PLAN_MAX_SESSIONS: positiveInt.default(500),
+    // Fault injection for demos and tests, e.g. "geocode_place:2" fails the first two
+    // geocode attempts in each session. Empty in normal use.
+    FAULT_INJECT: z
+      .string()
+      .default("")
+      .transform((v, ctx) => {
+        const faults: Record<string, number> = {};
+        for (const part of v
+          .split(",")
+          .map((p) => p.trim())
+          .filter(Boolean)) {
+          const m = /^([a-z_]+):(\d+)$/.exec(part);
+          if (!m) {
+            ctx.addIssue({ code: "custom", message: `expected tool:count, got "${part}"` });
+            return z.NEVER;
+          }
+          faults[m[1]!] = Number(m[2]);
+        }
+        return faults;
+      }),
 
     // Photon-compatible geocoder (OpenStreetMap data, no key).
     GEOCODER_URL: z.url().default("https://photon.komoot.io/api/"),

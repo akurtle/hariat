@@ -1,53 +1,94 @@
-import type { ChatResponse } from "@hariat/shared";
-import { stopColor, toPins } from "@/features/places/pins";
+import type { PlanResponse, PlanStep, TripProposal } from "@hariat/shared";
+import { placesToPins } from "@/features/places/pins";
 import { sourceLabel } from "../sourceLabel";
+import type { ProposalState } from "../useChat";
+import { ProposalCard } from "./ProposalCard";
 import { ResultList } from "./ResultList";
 
 interface Props {
-  response: ChatResponse;
+  response: PlanResponse;
   /** Whether this answer's places are the ones on the map. */
   isActive: boolean;
   selectedKey: string | null;
   onSelect: (pinKey: string) => void;
+  /** Answers a clarification with the chosen place. */
+  onChoose: (text: string) => void;
+  proposalState: (id: string) => ProposalState;
+  onConfirm: (p: TripProposal) => void;
+  onReject: (p: TripProposal) => void;
+  /** Opens the Directions form filled in with these searches. */
+  onPrefill: (queries: string[]) => void;
 }
 
-/** The assistant's reply, results grouped by stop, and where they came from. */
-export function Answer({ response, isActive, selectedKey, onSelect }: Props) {
-  const pins = toPins(response);
-  const multiStop = response.groups.length > 1;
+/** The planner's reply: a question with options, a proposed trip, or a fallback. */
+export function Answer(props: Props) {
+  const { response, isActive, selectedKey, onSelect, onChoose, proposalState } = props;
+  const { clarification, proposal, prefill } = response;
 
   return (
     <div className={`answer${isActive ? "" : " answer--past"}`}>
       <p className="answer__reply">{response.reply}</p>
 
-      {response.groups.map((group, gi) => (
-        <section key={gi} className="stop">
-          {multiStop && (
-            <h2 className="stop__title">
-              <span className="stop__swatch" style={{ background: stopColor(gi) }} />
-              Stop {gi + 1}: {group.query}
-            </h2>
-          )}
-          {group.failed ? (
-            <p className="notice">Search isn’t responding. Try again in a moment.</p>
-          ) : group.places.length === 0 ? (
-            <p className="notice">
-              Nothing found for “{group.query}” near here. Try adding a street or neighbourhood.
-            </p>
-          ) : (
-            <ResultList
-              pins={pins.filter((p) => p.groupIndex === gi)}
-              selectedKey={isActive ? selectedKey : null}
-              onSelect={onSelect}
-            />
-          )}
-        </section>
-      ))}
+      {clarification && clarification.options.length > 0 && (
+        <ResultList
+          pins={placesToPins(clarification.options)}
+          selectedKey={isActive ? selectedKey : null}
+          onSelect={(key) => {
+            onSelect(key);
+            const option = clarification.options[Number(key.split(":")[1])];
+            if (option) {
+              onChoose(`${option.name}${option.address ? `, ${option.address}` : ""}`);
+            }
+          }}
+        />
+      )}
+
+      {proposal && (
+        <ProposalCard
+          proposal={proposal}
+          state={proposalState(proposal.id)}
+          onConfirm={() => props.onConfirm(proposal)}
+          onReject={() => props.onReject(proposal)}
+        />
+      )}
+
+      {response.source === "fallback" && prefill && prefill.length > 0 && (
+        <button type="button" className="chip" onClick={() => props.onPrefill(prefill)}>
+          Open in Directions: {prefill.join(" → ")}
+        </button>
+      )}
+
+      {response.steps.length > 0 && <Steps steps={response.steps} />}
 
       <p className="source">
-        <span className={`source__dot source__dot--${response.source}`} />
+        <span className={`source__dot source__dot--${response.source === "ai" ? "ai" : "basic"}`} />
         {sourceLabel(response)}
       </p>
     </div>
+  );
+}
+
+/** "How this was planned": each model call and tool call, with retries and failures. */
+function Steps({ steps }: { steps: PlanStep[] }) {
+  const tools = steps.filter((s) => s.kind === "tool");
+  const failed = steps.filter((s) => !s.ok).length;
+  return (
+    <details className="steps">
+      <summary>
+        How this was planned: {tools.length} tool call{tools.length === 1 ? "" : "s"}
+        {failed > 0 && `, ${failed} failed`}
+      </summary>
+      <ol className="steps__list">
+        {steps.map((s, i) => (
+          <li key={i} className={`steps__item${s.ok ? "" : " steps__item--failed"}`}>
+            <span className="steps__name">{s.kind === "model" ? "Claude" : s.name}</span>
+            <span className="steps__detail">
+              {s.ok ? "" : "failed: "}
+              {s.detail} · {s.latencyMs} ms
+            </span>
+          </li>
+        ))}
+      </ol>
+    </details>
   );
 }
