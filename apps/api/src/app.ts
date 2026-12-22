@@ -8,7 +8,9 @@ import {
   ProposalAction,
   ROUTE_LIMITS,
   RouteRequest,
+  TripStatusUpdate,
   type PlaceSearchResponse,
+  type SavedTripList,
 } from "@hariat/shared";
 import express, { type ErrorRequestHandler, type Express, type RequestHandler } from "express";
 import { rateLimit } from "express-rate-limit";
@@ -16,6 +18,7 @@ import type { Geocoder } from "./chat/geocode";
 import type { ChatHandler } from "./chat/service";
 import { PlannerError, type Planner, type PlannerErrorKind } from "./planner/service";
 import { RoutingError, type RoutingErrorKind, type Router } from "./routing/types";
+import type { TripStore } from "./trips/store";
 
 /** Anything that can tell us whether the database is reachable (kept abstract for tests). */
 export interface HealthProbe {
@@ -44,6 +47,9 @@ export interface AppDeps {
   route?: Router;
   /** Caps /api/route per client: each request is a billed Routes API call. */
   routeRateLimit?: RateLimitOptions;
+  /** Saved trips (the Trips tab). */
+  trips?: TripStore;
+  tripsRateLimit?: RateLimitOptions;
   /** Express "trust proxy" value; set only when a known proxy sets X-Forwarded-For. */
   trustProxy?: boolean | number;
 }
@@ -89,6 +95,8 @@ export function createApp({
   planRateLimit,
   route,
   routeRateLimit,
+  trips,
+  tripsRateLimit,
   trustProxy = false,
 }: AppDeps = {}): Express {
   const app = express();
@@ -206,6 +214,70 @@ export function createApp({
       res.status(status).json({ error });
     }
   });
+
+  // Saved trips. One shared demo user until sign-in exists (DECISIONS.md 21, 24).
+  const tripsLimiter = limiter(tripsRateLimit);
+  const parseTripBody = express.json({ limit: 1024 });
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  /** Runs a trip-store call; the database being down becomes a readable 503. */
+  async function withTrips(
+    req: express.Request,
+    res: express.Response,
+    run: (store: TripStore, id: string) => Promise<void>,
+  ) {
+    const id = String(req.params.id ?? "");
+    if (req.params.id !== undefined && !UUID.test(id)) {
+      res.status(400).json({ error: "That isn't a valid trip id." });
+      return;
+    }
+    if (!trips) {
+      res.status(503).json({ error: "Saved trips aren't available on this server." });
+      return;
+    }
+    try {
+      await run(trips, id);
+    } catch (err) {
+      console.warn(`trip store failed (${(err as Error).name})`);
+      res
+        .status(503)
+        .json({ error: "Saved trips aren't available right now. Try again in a moment." });
+    }
+  }
+  const NOT_FOUND = { error: "That trip doesn't exist any more." };
+
+  app.get("/api/trips", tripsLimiter, (req, res) =>
+    withTrips(req, res, async (store) => {
+      res.json({ trips: await store.list() } satisfies SavedTripList);
+    }),
+  );
+
+  app.get("/api/trips/:id", tripsLimiter, (req, res) =>
+    withTrips(req, res, async (store, id) => {
+      const trip = await store.get(id);
+      if (trip) res.json(trip);
+      else res.status(404).json(NOT_FOUND);
+    }),
+  );
+
+  app.patch("/api/trips/:id", tripsLimiter, parseTripBody, (req, res) =>
+    withTrips(req, res, async (store, id) => {
+      const input = TripStatusUpdate.safeParse(req.body);
+      if (!input.success) {
+        res.status(400).json({ error: 'Send {"status": "active"} or {"status": "completed"}.' });
+        return;
+      }
+      const trip = await store.setStatus(id, input.data.status);
+      if (trip) res.json(trip);
+      else res.status(404).json(NOT_FOUND);
+    }),
+  );
+
+  app.delete("/api/trips/:id", tripsLimiter, (req, res) =>
+    withTrips(req, res, async (store, id) => {
+      if (await store.remove(id)) res.status(204).end();
+      else res.status(404).json(NOT_FOUND);
+    }),
+  );
 
   app.get("/api/health", (_req, res) => {
     res.json({ ok: true });

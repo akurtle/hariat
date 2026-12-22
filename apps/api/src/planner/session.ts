@@ -1,6 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
-import type { LatLng, Place, PlanPlace, Route, TravelMode, TripProposal } from "@hariat/shared";
+import type {
+  LatLng,
+  Place,
+  PlanPlace,
+  Route,
+  TravelMode,
+  TripDraft,
+  TripProposal,
+} from "@hariat/shared";
 
 /**
  * The place registry: every place the planner may use, keyed by a short ref
@@ -62,6 +70,14 @@ export interface CachedRoute {
   route: Route;
 }
 
+/** The plan the model wrote with draft_plan, and the places found for each slot. */
+export interface SessionPlan {
+  version: number;
+  draft: TripDraft;
+  /** Slot id → refs that a search returned for that slot. Only these may fill it. */
+  candidates: Map<string, Set<string>>;
+}
+
 export interface PlannerSession {
   id: string;
   /** The Claude conversation, append-only (thinking blocks must be passed back unchanged). */
@@ -70,6 +86,8 @@ export interface PlannerSession {
   /** Dwell estimates by place ref, from estimate_stop_duration. */
   dwell: Map<string, number>;
   routes: CachedRoute[];
+  /** The current typed plan; every route and proposal must match it. */
+  plan?: SessionPlan;
   proposals: Map<string, TripProposal>;
   /** Fault injection: failed attempts so far, per tool. */
   faults: Map<string, number>;

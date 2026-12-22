@@ -58,7 +58,7 @@ flowchart LR
 | API         | [apps/api/src](../apps/api/src)                                     | `app.ts` (routes, limits, errors), `server.ts` (wiring from config), `chat/` (parsers, geocoder, handler, traces), `db/` (pool, schema).                                  |
 | Shared      | [packages/shared](../packages/shared/src)                           | Zod schemas and types used by both sides: `ChatRequest`, `ChatResponse`, `LatLng`, `roundLatLng`.                                                                         |
 | Database    | [apps/api/drizzle](../apps/api/drizzle), [db/init](../db/init)      | 13 tables from the plan. Two roles: `hariat_migrator` runs migrations; the API runs as `hariat_app` and cannot change the schema (proved by `pnpm db:verify` and DB tests). |
-| Planner     | [planner/](../apps/api/src/planner)                                 | `POST /api/plan`: Claude plans with six allow-listed tools in a server-side loop; the server validates every call, retries transient failures once, and returns a question, a proposal, or a fallback. `save_trip` only proposes: `POST /api/plan/proposals/:id/confirm` saves. See [One planning turn](#one-planning-turn). |
+| Planner     | [planner/](../apps/api/src/planner)                                 | `POST /api/plan`: Claude writes a typed plan (`draft_plan`), then fills it with six more allow-listed tools in a server-side loop; the server validates every call, retries transient failures once, and returns a question, a proposal, or a fallback. `save_trip` only proposes: `POST /api/plan/proposals/:id/confirm` saves. See [One planning turn](#one-planning-turn). |
 | AI parser   | [chat/parse.ts](../apps/api/src/chat/parse.ts)                      | Claude turns a message into at most 3 search strings and one sentence. Structured output (Zod) and server-side refusal fallback.                                          |
 | Geocoder    | [chat/geocode.ts](../apps/api/src/chat/geocode.ts)                  | Searches a box around the map centre first, then everywhere; merges same-named places within 200 m.                                                                       |
 | Router      | [routing/google.ts](../apps/api/src/routing/google.ts)              | `POST /api/route`: 2–10 stops and a mode (drive, walk, bicycle) to Google `computeRoutes`. Returns distance, duration (with traffic when driving), per-leg figures, the path and any warnings. Off unless `ROUTING_PROVIDER=google`. |
@@ -77,10 +77,13 @@ sequenceDiagram
   B->>A: POST /api/plan {message, sessionId?, center (3 dp), here? (only if shared)}
   A->>A: rate limit, Zod, session (in memory), "here" into the place registry
   loop at most PLAN_MAX_STEPS model calls, PLAN_TURN_DEADLINE_MS in total
-    A->>C: system prompt + conversation + 6 strict tool definitions (10 s per call)
+    A->>C: system prompt + conversation + 7 strict tool definitions (10 s per call)
     C-->>A: text and/or tool_use blocks
-    par each tool call, in parallel
-      A->>A: allow-list, Zod args, refs must exist in the registry
+    opt draft_plan in this batch
+      A->>A: check the TripDraft (shape and rules), store it as the session's plan
+    end
+    par the other tool calls, in parallel
+      A->>A: allow-list, Zod args, refs exist, a plan exists, stops match the plan
       A->>T: run (transient failure → one retry; injected faults when FAULT_INJECT is set)
       T-->>A: result → new places get refs; errors become typed is_error results
     end
@@ -93,6 +96,11 @@ sequenceDiagram
   A-->>B: {tripId, proposal (confirmed)}
 ```
 
+- **Plan first.** The first call is `draft_plan`: a typed `TripDraft` (origin, stops,
+  destination, each `here`, `named` or `category`, plus the mode), checked by Zod. Searches
+  name the slot they fill; `compute_route` and `save_trip` must give one ref per slot, in plan
+  order, each found for that slot, with the plan's mode. Anything else is `plan_required` or
+  `plan_mismatch`. Changing the trip means a new plan version. See DECISIONS 23.
 - **The model proposes, the server disposes.** Tools return places as refs (`p1`, `here`)
   with a name and address. The model never sees or sends coordinates, so it can only build a
   trip from places a tool found. `compute_route` and `save_trip` take refs; the server looks
@@ -148,7 +156,7 @@ the places come from OpenStreetMap.
 | Input                                  | Trust                                       | Handling                                                                                                                                  |
 | -------------------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | Request body from the browser          | Untrusted                                   | Body capped at 16 KB; strict Zod schema (unknown keys rejected); message ≤ 500 chars; history ≤ 6 items. Rate limit before parsing.        |
-| Planner tool calls                     | Untrusted                                   | Only the six allow-listed tools run. Arguments are checked twice: by the API (`strict` schemas) and by Zod on the server (lengths, ref format, 2–10 stops, no repeats). Unknown refs, unknown tools and bad arguments return typed errors and touch no service. |
+| Planner tool calls                     | Untrusted                                   | Only the seven allow-listed tools run. Arguments are checked twice: by the API (`strict` schemas) and by Zod on the server (lengths, ref format, 2–10 stops, no repeats, plan rules). Routes and proposals must match the plan slot for slot. Unknown refs, unknown tools, bad arguments and plan mismatches return typed errors and touch no service. |
 | Claude output                          | Untrusted                                   | Parsed against a Zod schema; searches trimmed and capped at `MAX_SEARCHES`. Anything else (refusal, bad output, timeout) uses the basic parser. |
 | Geocoder results                       | Untrusted data, but the only source of places | Mapped to `Place` fields (id, name, address, lat, lng) and rendered with `textContent`, never as HTML.                                     |
 | Map tiles and style                    | Third-party content                         | Rendered by MapLibre; no API key involved.                                                                                                |

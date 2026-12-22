@@ -9,6 +9,7 @@ import { createAnthropicModel } from "./planner/model";
 import { createPlanner } from "./planner/service";
 import { SessionStore } from "./planner/session";
 import { createDbPlannerTraceSink, createDbTripSaver } from "./planner/store";
+import { createDbTripStore } from "./trips/store";
 import { createGoogleRouter } from "./routing/google";
 
 loadDotEnv();
@@ -98,6 +99,8 @@ const app = createApp({
   placesRateLimit: { windowMs: config.PLACES_RATE_WINDOW_MS, limit: config.PLACES_RATE_LIMIT },
   route,
   routeRateLimit: { windowMs: config.ROUTE_RATE_WINDOW_MS, limit: config.ROUTE_RATE_LIMIT },
+  trips: createDbTripStore(database.db),
+  tripsRateLimit: { windowMs: config.TRIPS_RATE_WINDOW_MS, limit: config.TRIPS_RATE_LIMIT },
   trustProxy: config.TRUST_PROXY_HOPS,
 });
 

@@ -100,6 +100,31 @@ function scripted(...steps: Step[]): PlannerModel & { calls: Msg[][] } {
   return model;
 }
 
+/** A plan slot, as the model writes it in draft_plan. */
+const slot = (
+  id: string,
+  role: "origin" | "stop" | "destination",
+  source: "here" | "named" | "category",
+  query: string | null = null,
+  kind: string | null = null,
+) => ({ slot: id, role, source, query, kind });
+
+const draftPlan = (mode: string, ...slots: ReturnType<typeof slot>[]) =>
+  toolUse("draft_plan", { summary: "Test trip", mode, slots });
+
+/** here → coffee → Avalon Mall, by car. */
+const COFFEE_PLAN = () =>
+  draftPlan(
+    "drive",
+    slot("s1", "origin", "here"),
+    slot("s2", "stop", "category", "coffee", "coffee"),
+    slot("s3", "destination", "named", "Avalon Mall"),
+  );
+
+/** here → Signal Hill. */
+const HILL_PLAN = (mode = "drive") =>
+  draftPlan(mode, slot("s1", "origin", "here"), slot("s2", "destination", "named", "Signal Hill"));
+
 /** Every tool result the model has been sent, parsed. */
 function results(messages: Msg[]) {
   return messages.flatMap((m) =>
@@ -140,8 +165,9 @@ function setup(model: PlannerModel | undefined, overrides: Partial<PlannerOption
 /** The happy path: find the mall and a coffee stop, estimate, route, propose. */
 const PLAN_STEPS: Step[] = [
   () => [
-    toolUse("geocode_place", { query: "Avalon Mall" }),
-    toolUse("search_nearby_places", { query: "coffee" }),
+    COFFEE_PLAN(),
+    toolUse("geocode_place", { slot: "s3", query: "Avalon Mall" }),
+    toolUse("search_nearby_places", { slot: "s2", query: "coffee" }),
   ],
   (m) => [
     toolUse("estimate_stop_duration", { stop_ref: refOf(m, "Jumping Bean"), kind: "coffee" }),
@@ -182,6 +208,7 @@ describe("planner: multi-step plan and confirmation", () => {
     expect(route).toHaveBeenCalledTimes(1);
     // The step list shows the model calls and each tool, in order.
     expect(res.steps.filter((s) => s.kind === "tool").map((s) => s.name)).toEqual([
+      "draft_plan",
       "geocode_place",
       "search_nearby_places",
       "estimate_stop_duration",
@@ -249,7 +276,14 @@ describe("planner: multi-step plan and confirmation", () => {
 
   it("asks instead of guessing when a named place is ambiguous", async () => {
     const model = scripted(
-      () => [toolUse("geocode_place", { query: "Avalon Mall" })],
+      () => [
+        draftPlan(
+          "drive",
+          slot("s1", "origin", "named", "Signal Hill"),
+          slot("s2", "destination", "named", "Avalon Mall"),
+        ),
+        toolUse("geocode_place", { slot: "s2", query: "Avalon Mall" }),
+      ],
       (m) => [
         toolUse("ask_clarification", {
           question: "Which Avalon Mall stop do you mean?",
@@ -278,14 +312,14 @@ describe("planner: failed-tool recovery and bounded retries", () => {
 
   it("returns a typed error when retries run out, and the model recovers", async () => {
     const model = scripted(
-      () => [toolUse("geocode_place", { query: "Signal Hill" })],
+      () => [HILL_PLAN("walk"), toolUse("geocode_place", { slot: "s2", query: "Signal Hill" })],
       // Sees the error, tries again, and carries on.
       (m) => {
         expect(results(m).at(-1)).toMatchObject({
           isError: true,
           body: { error: "upstream", attempts: 2 },
         });
-        return [toolUse("geocode_place", { query: "Signal Hill" })];
+        return [toolUse("geocode_place", { slot: "s2", query: "Signal Hill" })];
       },
       (m) => [
         toolUse("compute_route", { stop_refs: ["here", refOf(m, "Signal Hill")], mode: "walk" }),
@@ -311,7 +345,7 @@ describe("planner: failed-tool recovery and bounded retries", () => {
 
   it("reports routing as unavailable instead of inventing times", async () => {
     const model = scripted(
-      () => [toolUse("geocode_place", { query: "Signal Hill" })],
+      () => [HILL_PLAN(), toolUse("geocode_place", { slot: "s2", query: "Signal Hill" })],
       (m) => [
         toolUse("compute_route", { stop_refs: ["here", refOf(m, "Signal Hill")], mode: "drive" }),
       ],
@@ -338,7 +372,7 @@ describe("planner: failed-tool recovery and bounded retries", () => {
 describe("planner: the backend validates every tool call", () => {
   async function lastResult(call: Block) {
     const model = scripted(
-      () => [toolUse("geocode_place", { query: "Signal Hill" })],
+      () => [HILL_PLAN(), toolUse("geocode_place", { slot: "s2", query: "Signal Hill" })],
       () => [call],
       () => [text("done")],
     );
@@ -390,6 +424,7 @@ describe("planner: the backend validates every tool call", () => {
     expect(TOOL_DEFINITIONS.map((t) => t.name).sort()).toEqual([
       "ask_clarification",
       "compute_route",
+      "draft_plan",
       "estimate_stop_duration",
       "geocode_place",
       "save_trip",
@@ -402,6 +437,239 @@ describe("planner: the backend validates every tool call", () => {
   });
 });
 
+describe("planner: the typed plan comes first", () => {
+  /** Runs one batch of calls as the model's first step and returns their results. */
+  async function firstResults(calls: Block[], here = true) {
+    const model = scripted(
+      () => calls,
+      () => [text("done")],
+    );
+    await setup(model).planner.turn({ message: "x", ...(here && { here: HERE }) });
+    return results(model.calls[1]!);
+  }
+
+  it("refuses any lookup before a plan exists", async () => {
+    const [r] = await firstResults([
+      toolUse("geocode_place", { slot: "s1", query: "Signal Hill" }),
+    ]);
+    expect(r).toMatchObject({ isError: true, body: { error: "plan_required" } });
+  });
+
+  it.each([
+    [
+      "the destination first",
+      [slot("s1", "destination", "here"), slot("s2", "origin", "named", "Signal Hill")],
+      /role must be origin/,
+    ],
+    [
+      "a stop without a kind",
+      [
+        slot("s1", "origin", "here"),
+        slot("s2", "stop", "category", "coffee"),
+        slot("s3", "destination", "named", "Signal Hill"),
+      ],
+      /needs a kind/,
+    ],
+    [
+      "a search slot without a query",
+      [slot("s1", "origin", "here"), slot("s2", "destination", "named")],
+      /needs a query/,
+    ],
+    [
+      "the same place as origin and destination with nothing between",
+      [
+        slot("s1", "origin", "named", "Signal Hill"),
+        slot("s2", "destination", "named", "signal hill"),
+      ],
+      /same place/,
+    ],
+    [
+      "repeated slot ids",
+      [slot("s1", "origin", "here"), slot("s1", "destination", "named", "Signal Hill")],
+      /unique/,
+    ],
+  ])("rejects a plan with %s", async (_label, slots, message) => {
+    const [r] = await firstResults([draftPlan("drive", ...slots)]);
+    expect(r).toMatchObject({ isError: true, body: { error: "invalid_plan" } });
+    expect(r!.body.message).toMatch(message);
+  });
+
+  it('rejects "here" when the traveller hasn\'t shared their location', async () => {
+    const [r] = await firstResults([HILL_PLAN()], false);
+    expect(r).toMatchObject({ isError: true, body: { error: "invalid_plan" } });
+    expect(r!.body.message).toMatch(/hasn't shared their location/);
+  });
+
+  it("checks the plan before the searches sent with it, whatever the order", async () => {
+    const [geocode, search, plan] = await firstResults([
+      toolUse("geocode_place", { slot: "s3", query: "Avalon Mall" }),
+      toolUse("search_nearby_places", { slot: "s2", query: "coffee" }),
+      COFFEE_PLAN(),
+    ]);
+    expect([geocode!.isError, search!.isError, plan!.isError]).toEqual([false, false, false]);
+    expect(plan!.body).toMatchObject({ status: "accepted", plan_version: 1 });
+  });
+
+  it("returns the plan with the answer, each slot filled by the proposed stop", async () => {
+    const res = await setup(scripted(...PLAN_STEPS)).planner.turn({
+      message: "Coffee then Avalon Mall",
+      here: HERE,
+    });
+    expect(res.plan).toMatchObject({ version: 1, mode: "drive" });
+    expect(res.plan!.slots.map((s) => [s.slot, s.status, s.place])).toEqual([
+      ["s1", "chosen", "Your location"],
+      ["s2", "chosen", "Jumping Bean"],
+      ["s3", "chosen", "Avalon Mall"],
+    ]);
+  });
+
+  /** After the plan and its searches, what the server says to a route or estimate. */
+  async function afterSearch(call: (m: Msg[]) => Block) {
+    const model = scripted(
+      PLAN_STEPS[0]!,
+      (m) => [call(m)],
+      () => [text("done")],
+    );
+    await setup(model).planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
+    return results(model.calls[2]!).at(-1)!;
+  }
+
+  it.each([
+    ["drops a planned stop", (m: Msg[]) => ["here", refOf(m, "Avalon Mall")], "drive", /3 slots/],
+    [
+      "puts stops out of plan order",
+      (m: Msg[]) => ["here", refOf(m, "Avalon Mall"), refOf(m, "Jumping Bean")],
+      "drive",
+      /doesn't fill slot s2/,
+    ],
+    [
+      "uses a different mode",
+      (m: Msg[]) => ["here", refOf(m, "Jumping Bean"), refOf(m, "Avalon Mall")],
+      "walk",
+      /says drive/,
+    ],
+  ])("rejects a route that %s", async (_label, refs, mode, message) => {
+    const r = await afterSearch((m) => toolUse("compute_route", { stop_refs: refs(m), mode }));
+    expect(r).toMatchObject({ isError: true, body: { error: "plan_mismatch" } });
+    expect(r.body.message).toMatch(message);
+  });
+
+  it("rejects a proposal that doesn't match the plan", async () => {
+    const r = await afterSearch((m) =>
+      toolUse("save_trip", {
+        title: "x",
+        stop_refs: ["here", refOf(m, "Avalon Mall")],
+        mode: "drive",
+      }),
+    );
+    expect(r).toMatchObject({ isError: true, body: { error: "plan_mismatch" } });
+  });
+
+  it("rejects a stop estimate whose kind differs from the plan", async () => {
+    const r = await afterSearch((m) =>
+      toolUse("estimate_stop_duration", { stop_ref: refOf(m, "Jumping Bean"), kind: "restaurant" }),
+    );
+    expect(r).toMatchObject({ isError: true, body: { error: "plan_mismatch" } });
+    expect(r.body.message).toMatch(/coffee stop/);
+  });
+
+  it("accepts a revised plan, keeping places already found for unchanged slots", async () => {
+    const model = scripted(
+      () => [
+        draftPlan(
+          "drive",
+          slot("s1", "origin", "here"),
+          slot("s2", "destination", "named", "Avalon Mall"),
+        ),
+        toolUse("geocode_place", { slot: "s2", query: "Avalon Mall" }),
+      ],
+      // The traveller's request needs a coffee stop too: revise, keeping s2.
+      () => [
+        draftPlan(
+          "drive",
+          slot("s1", "origin", "here"),
+          slot("s3", "stop", "category", "coffee", "coffee"),
+          slot("s2", "destination", "named", "Avalon Mall"),
+        ),
+        toolUse("search_nearby_places", { slot: "s3", query: "coffee" }),
+      ],
+      (m) => [
+        toolUse("save_trip", {
+          title: "Coffee, then the mall",
+          stop_refs: ["here", refOf(m, "Jumping Bean"), refOf(m, "Avalon Mall")],
+          mode: "drive",
+        }),
+      ],
+    );
+    const res = await setup(model).planner.turn({ message: "Avalon Mall", here: HERE });
+    expect(res.proposal!.stops.map((s) => s.name)).toEqual([
+      "Your location",
+      "Jumping Bean",
+      "Avalon Mall",
+    ]);
+    expect(res.plan!.version).toBe(2);
+    expect(res.steps.filter((s) => s.name === "draft_plan").map((s) => s.detail)).toEqual([
+      "v1: 2 slots",
+      "v2: 3 slots (revised)",
+    ]);
+  });
+
+  it("keeps the plan across a clarification", async () => {
+    const model = scripted(
+      () => [
+        draftPlan(
+          "drive",
+          slot("s1", "origin", "here"),
+          slot("s2", "destination", "named", "Avalon Mall"),
+        ),
+        toolUse("geocode_place", { slot: "s2", query: "Avalon Mall" }),
+      ],
+      (m) => [
+        toolUse("ask_clarification", {
+          question: "Which one?",
+          option_refs: [refOf(m, "Avalon Mall"), refOf(m, "Avalon Mall - Upper Stop")],
+        }),
+      ],
+      // Next turn: the traveller picked one; no new plan needed.
+      (m) => [
+        toolUse("save_trip", {
+          title: "To the mall",
+          stop_refs: ["here", refOf(m, "Avalon Mall - Upper Stop")],
+          mode: "drive",
+        }),
+      ],
+    );
+    const { planner } = setup(model);
+    const first = await planner.turn({ message: "Avalon Mall", here: HERE });
+    expect(first.plan!.slots.map((s) => s.status)).toEqual(["found", "found"]);
+    const second = await planner.turn({ message: "The upper stop", sessionId: first.sessionId });
+    expect(second.proposal!.stops[1]!.name).toBe("Avalon Mall - Upper Stop");
+    expect(second.plan!.version).toBe(1);
+  });
+
+  it("closes the plan once its trip is confirmed", async () => {
+    const model = scripted(
+      ...PLAN_STEPS,
+      (m) => [
+        toolUse("compute_route", {
+          stop_refs: ["here", refOf(m, "Jumping Bean"), refOf(m, "Avalon Mall")],
+          mode: "drive",
+        }),
+      ],
+      () => [text("Where to next?")],
+    );
+    const { planner } = setup(model);
+    const res = await planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
+    await planner.confirm(res.proposal!.id, res.sessionId);
+    const next = await planner.turn({ message: "Same again", sessionId: res.sessionId });
+    expect(results(model.calls.at(-1)!).at(-1)).toMatchObject({
+      isError: true,
+      body: { error: "plan_required" },
+    });
+    expect(next.plan).toBeUndefined();
+  });
+});
+
 describe("planner: fallbacks keep the user's request", () => {
   it("falls back to the Directions form when no model is configured", async () => {
     const res = await setup(undefined).planner.turn({ message: "Take me to Signal Hill" });
@@ -411,7 +679,7 @@ describe("planner: fallbacks keep the user's request", () => {
 
   it("falls back on a model timeout and leaves the conversation as it was", async () => {
     const model = scripted(
-      () => [toolUse("geocode_place", { query: "Signal Hill" })],
+      () => [HILL_PLAN(), toolUse("geocode_place", { slot: "s2", query: "Signal Hill" })],
       () => {
         throw new Anthropic.APIConnectionTimeoutError();
       },
@@ -428,7 +696,7 @@ describe("planner: fallbacks keep the user's request", () => {
   });
 
   it("stops at the step limit", async () => {
-    const loop: Step = () => [toolUse("geocode_place", { query: "Signal Hill" })];
+    const loop: Step = () => [toolUse("geocode_place", { slot: "s2", query: "Signal Hill" })];
     const { planner } = setup(scripted(loop, loop, loop), { maxSteps: 2 });
     const res = await planner.turn({ message: "Signal Hill" });
     expect(res).toMatchObject({ source: "fallback", fallbackReason: "step_limit" });

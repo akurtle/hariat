@@ -277,3 +277,56 @@ options, a trip proposal with Confirm and Reject, or a fallback with "Open in Di
 **Why.** One conversation surface, not two. Keeping the old endpoint costs nothing today. It
 can be removed once the planner's evals are in place, since the eval harness may reuse its
 basic parser.
+
+## 23. The planner writes a typed plan first, and everything after must match it
+
+**Decision.** Claude's first tool call in a trip is `draft_plan`: a typed `TripDraft` with the
+places in visiting order (origin, stops, destination), each marked `here`, `named` or `category`
+with its search text, a kind for every stop in between, and the travel mode. The API enforces the
+shape (strict tool schema); Zod on the server enforces the rules: one origin first, one destination
+last, a kind for every stop, `here` only if the location is shared, no origin equal to the
+destination with nothing between. After that:
+
+- any lookup, estimate, route or proposal before a plan exists fails with `plan_required`;
+- `geocode_place` and `search_nearby_places` name the slot they fill, and the server records which
+  refs came back for which slot;
+- `compute_route` and `save_trip` must give one ref per slot, in plan order, each returned for that
+  slot, with the plan's mode; `estimate_stop_duration` must use the plan's kind. Anything else fails
+  with `plan_mismatch`, and the message says what to fix;
+- changing the trip means calling `draft_plan` again. The version goes up, unchanged slots keep the
+  places already found, and the revision shows in the step list. A confirmed trip closes its plan.
+
+The browser shows the plan as "What I understood", with a tick per slot as it's filled.
+
+**Why.** Before this, every call was validated but the plan wasn't written down anywhere, so the
+server could check that each stop was a real place but not that the trip matched the request. A
+route that silently dropped the coffee stop, or added one nobody asked for, would have been
+accepted. Now the request becomes a typed object first and execution is held to it. That is the
+brief's "converts a free-form request into a validated, typed trip plan, then calls backend
+tools", and a deviation has to be an explicit, visible revision. It also gives the constraint
+solver (capability B) a structured input to work from.
+
+**Alternatives considered.**
+
+- _A separate structured-output call for the plan, then the tool loop._ It guarantees the shape
+  too, but always costs an extra model call (about 2–3 s), and the planning call can't look
+  anything up. Rejected.
+- _Force `draft_plan` with `tool_choice`._ Claude Opus 5.5 rejects forced tool choice (400), so
+  the order is enforced by the server (`plan_required`) and the prompt instead.
+
+**Trade-offs.**
+
+- No extra round trip in practice: Claude sends `draft_plan` in the same batch as its first
+  searches, and the loop runs `draft_plan` before the rest of that batch. Measured on real
+  requests: 4 model calls and 9–11 s, the same as before.
+- More rules means more ways for the model to get an error back. Each error names the fix, and
+  recovering costs a model call inside the existing step and time limits.
+- Requests must fit the template: a start, optional stops, an end. Round trips work (back to the
+  start, with a stop between). "Find me a pharmacy" with no destination still has to become a
+  start and an end, or a question.
+- Changing the tool definitions has a one-off cost: the first request after the change took over
+  10 s on the first model call and fell back to the Directions form; the next ones were normal.
+  This is most likely the strict schema being compiled once on Anthropic's side. A warm-up request
+  at start-up would hide it; not done yet.
+- No time constraints ("arrive by 5 pm") in the plan yet. Nothing would enforce them until the
+  constraint solver exists, and an unenforced constraint would look like a promise.

@@ -1,18 +1,25 @@
 import type { LatLng } from "@hariat/shared";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { config } from "@/config/env";
-import { LocationError, locationErrorMessage, requestPosition } from "./geolocate";
+import { LocationError, locationErrorMessage, requestPosition, watchPosition } from "./geolocate";
 
 export type LocationStatus = "idle" | "locating" | "located" | "error";
 
 export interface LocationState {
   status: LocationStatus;
-  /** Held in memory only. Leaves the browser only when the user picks it as a route stop. */
+  /**
+   * Held in memory only. Leaves the browser only when the user picks it as a route
+   * stop, shares it with the planner, or runs a trip (to re-route from it).
+   */
   position: LatLng | null;
   /** A message to show, if any (errors). */
   message: string | null;
   /** Asks for the position; resolves with it, or null if it couldn't be found. */
   locate: () => Promise<LatLng | null>;
+  /** Keeps the position updated (trip mode) until stopWatching is called. */
+  watch: () => void;
+  stopWatching: () => void;
+  watching: boolean;
   dismiss: () => void;
 }
 
@@ -39,6 +46,38 @@ export function useLocation(): LocationState {
       });
   }, []);
 
+  const stopRef = useRef<(() => void) | null>(null);
+  const [watching, setWatching] = useState(false);
+
+  const stopWatching = useCallback(() => {
+    stopRef.current?.();
+    stopRef.current = null;
+    setWatching(false);
+  }, []);
+
+  const watch = useCallback(() => {
+    if (stopRef.current) return;
+    setStatus("locating");
+    setMessage(null);
+    setWatching(true);
+    stopRef.current = watchPosition(
+      (p) => {
+        setPosition(p);
+        setStatus("located");
+      },
+      (err) => {
+        setStatus("error");
+        setMessage(err.message);
+        // Denied or unsupported won't fix itself; a timeout may, so keep watching.
+        if (err.kind === "denied" || err.kind === "unsupported") stopWatching();
+      },
+      config.location,
+    );
+  }, [stopWatching]);
+
+  // Never leave a watch running after the app goes away.
+  useEffect(() => () => stopRef.current?.(), []);
+
   const dismiss = useCallback(() => setMessage(null), []);
 
   // Messages clear themselves; searching by name keeps working regardless.
@@ -48,5 +87,5 @@ export function useLocation(): LocationState {
     return () => clearTimeout(t);
   }, [message]);
 
-  return { status, position, message, locate, dismiss };
+  return { status, position, message, locate, watch, stopWatching, watching, dismiss };
 }

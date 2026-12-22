@@ -36,6 +36,9 @@ const EnvSchema = z
     // Requests per client IP per window on /api/route (each is a billed Routes API call).
     ROUTE_RATE_LIMIT: positiveInt.default(30),
     ROUTE_RATE_WINDOW_MS: positiveInt.default(60_000),
+    // Requests per client IP per window on /api/trips (cheap database reads and writes).
+    TRIPS_RATE_LIMIT: positiveInt.default(120),
+    TRIPS_RATE_WINDOW_MS: positiveInt.default(60_000),
     // Express "trust proxy": hops of trusted proxies in front of the API (0 = none).
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
 

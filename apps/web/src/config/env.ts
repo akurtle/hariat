@@ -37,6 +37,14 @@ export const config = {
     /** Covers the API's Routes budget. */
     routeTimeoutMs: 10_000,
   },
+  trips: {
+    /** Saved-trip reads and writes are quick database calls. */
+    timeoutMs: 8_000,
+    /** In trip mode, a stop counts as reached within this distance. */
+    arriveRadiusM: parseNumber("VITE_ARRIVE_RADIUS_M", env.VITE_ARRIVE_RADIUS_M, 75),
+    /** In trip mode, how often the remaining route is refreshed from your position. */
+    rerouteMs: parseNumber("VITE_REROUTE_MS", env.VITE_REROUTE_MS, 60_000),
+  },
   /** Longer than the planner's whole-turn limit (PLAN_TURN_DEADLINE_MS, 30 s), so the API answers first. */
   chatTimeoutMs: parseNumber("VITE_CHAT_TIMEOUT_MS", env.VITE_CHAT_TIMEOUT_MS, 40_000),
 } as const;

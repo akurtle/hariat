@@ -52,3 +52,25 @@ export function requestPosition({ timeoutMs, maxAgeMs }: Options): Promise<LatLn
     );
   });
 }
+
+/**
+ * Follow the position while a trip is running. High accuracy, because arrival is
+ * judged within tens of metres. Returns a function that stops watching. Call it
+ * only from a user action (starting a trip).
+ */
+export function watchPosition(
+  onPosition: (p: LatLng) => void,
+  onError: (err: LocationError) => void,
+  { timeoutMs }: { timeoutMs: number },
+): () => void {
+  if (!window.isSecureContext || !("geolocation" in navigator)) {
+    onError(new LocationError("unsupported"));
+    return () => {};
+  }
+  const id = navigator.geolocation.watchPosition(
+    (pos) => onPosition({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+    (err) => onError(new LocationError(kindFromCode(err.code))),
+    { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 5_000 },
+  );
+  return () => navigator.geolocation.clearWatch(id);
+}

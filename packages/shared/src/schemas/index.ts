@@ -3,3 +3,4 @@ export * from "./geo";
 export * from "./places";
 export * from "./plan";
 export * from "./route";
+export * from "./trips";

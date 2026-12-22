@@ -25,15 +25,30 @@ export const isAbort = (err: unknown) => err instanceof DOMException && err.name
  * statuses all become an HttpError with a readable message (the API's own
  * `error` text when it sends one).
  */
-export async function postJson<T>(url: string, body: unknown, opts: PostOptions): Promise<T> {
+export function postJson<T>(url: string, body: unknown, opts: PostOptions): Promise<T> {
+  return requestJson<T>("POST", url, body, opts);
+}
+
+/**
+ * Any method, same error handling as postJson. GET and DELETE send no body;
+ * a 204 reply resolves with undefined.
+ */
+export async function requestJson<T>(
+  method: "GET" | "POST" | "PATCH" | "DELETE",
+  url: string,
+  body: unknown,
+  opts: PostOptions,
+): Promise<T> {
   const service = opts.service ?? "the assistant";
   const timeout = AbortSignal.timeout(opts.timeoutMs);
   let res: Response;
   try {
     res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      method,
+      ...(body !== undefined && {
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
       signal: opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout,
     });
   } catch (err) {
@@ -54,6 +69,7 @@ export async function postJson<T>(url: string, body: unknown, opts: PostOptions)
         : `${capitalize(service)} returned an error (${res.status}). Try again.`;
     throw new HttpError(message, res.status);
   }
+  if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
 

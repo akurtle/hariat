@@ -2,6 +2,7 @@ import type { PlanResponse, PlanStep, TripProposal } from "@hariat/shared";
 import { placesToPins } from "@/features/places/pins";
 import { sourceLabel } from "../sourceLabel";
 import type { ProposalState } from "../useChat";
+import { PlanSummary } from "./PlanSummary";
 import { ProposalCard } from "./ProposalCard";
 import { ResultList } from "./ResultList";
 
@@ -23,11 +24,13 @@ interface Props {
 /** The planner's reply: a question with options, a proposed trip, or a fallback. */
 export function Answer(props: Props) {
   const { response, isActive, selectedKey, onSelect, onChoose, proposalState } = props;
-  const { clarification, proposal, prefill } = response;
+  const { clarification, proposal, prefill, plan } = response;
 
   return (
     <div className={`answer${isActive ? "" : " answer--past"}`}>
       <p className="answer__reply">{response.reply}</p>
+
+      {plan && <PlanSummary plan={plan} collapsed={!!proposal} />}
 
       {clarification && clarification.options.length > 0 && (
         <ResultList

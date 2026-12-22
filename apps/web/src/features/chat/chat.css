@@ -306,6 +306,76 @@
   color: var(--teal);
 }
 
+/* What I understood: the typed plan */
+
+.plan {
+  padding: 10px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  font-size: 13.5px;
+  color: var(--slate);
+}
+
+.plan summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.plan__summary {
+  font-weight: 400;
+  color: var(--slate);
+}
+
+.plan__slots {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.plan__slot {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.plan__mark {
+  flex: none;
+  width: 14px;
+  color: var(--teal);
+  font-weight: 700;
+}
+
+.plan__slot--pending .plan__mark {
+  color: var(--mist);
+}
+
+.plan__role {
+  flex: none;
+  width: 34px;
+  color: var(--slate);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.plan__what {
+  color: var(--ink);
+}
+
+.plan__kind,
+.plan__place {
+  color: var(--slate);
+}
+
+.plan__mode {
+  margin: 6px 0 0 22px;
+  color: var(--slate);
+  font-size: 12.5px;
+}
+
 /* How this was planned */
 
 .steps {

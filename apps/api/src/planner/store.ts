@@ -1,39 +1,27 @@
-import { roundLatLng } from "@hariat/shared";
-import { eq, sql } from "drizzle-orm";
+import { roundLatLng, type PlanStop } from "@hariat/shared";
 import type { Db } from "../db/client";
-import { agentTraces, trips, tripRevisions, tripStops, users } from "../db/schema";
+import { DEMO_USER_EMAIL, ensureDemoUserId } from "../db/demoUser";
+import { agentTraces, trips, tripRevisions, tripStops } from "../db/schema";
 import type { PlannerTraceSink, TripSaver } from "./service";
 
-/**
- * Until sign-in exists, confirmed trips belong to one demo user (see DECISIONS.md,
- * "Saved trips belong to a demo user for now"). Its password hash can never match.
- */
-export const DEMO_USER_EMAIL = "demo@hariat.local";
+export { DEMO_USER_EMAIL };
 
-async function demoUserId(db: Db): Promise<string> {
-  await db
-    .insert(users)
-    .values({ email: DEMO_USER_EMAIL, passwordHash: "!", displayName: "Demo traveller" })
-    .onConflictDoNothing();
-  const [row] = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(sql`lower(${users.email})`, DEMO_USER_EMAIL));
-  if (!row) throw new Error("demo user missing");
-  return row.id;
-}
+/** "Your location" is never stored exactly: ~100 m, wherever it appears in the trip. */
+const coarseIfDevice = (s: PlanStop): PlanStop =>
+  s.providerId === "device" ? { ...s, ...roundLatLng(s) } : s;
 
 /** Saves a confirmed proposal: the trip, its stops in order, and the plan as revision 1. */
 export function createDbTripSaver(db: Db): TripSaver {
   let userId: Promise<string> | undefined;
   return async (proposal) => {
-    userId ??= demoUserId(db).catch((err: unknown) => {
+    userId ??= ensureDemoUserId(db).catch((err: unknown) => {
       userId = undefined; // try again next time
       throw err;
     });
     const owner = await userId;
-    const origin = proposal.stops[0]!;
-    // The origin is kept at ~100 m (the schema's precision), even when it's "Your location".
+    const stops = proposal.stops.map(coarseIfDevice);
+    const origin = stops[0]!;
+    // The trip row keeps the origin at ~100 m (the schema's precision) for every trip.
     const coarse = roundLatLng(origin);
 
     return db.transaction(async (tx) => {
@@ -51,7 +39,7 @@ export function createDbTripSaver(db: Db): TripSaver {
 
       await tx.insert(tripStops).values(
         // Stop 0 is the origin (stored on the trip); the rest are waypoints and the destination.
-        proposal.stops.slice(1).map((s, i, rest) => ({
+        stops.slice(1).map((s, i, rest) => ({
           tripId,
           seq: i,
           role: i === rest.length - 1 ? "destination" : "waypoint",
@@ -70,7 +58,7 @@ export function createDbTripSaver(db: Db): TripSaver {
         version: 1,
         reason: "confirmed planner proposal",
         // The plan as confirmed, minus the drawn path (large, and derivable again).
-        plan: { ...proposal, route: { ...proposal.route, path: undefined } },
+        plan: { ...proposal, stops, route: { ...proposal.route, path: undefined } },
       });
       return tripId;
     });

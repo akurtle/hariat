@@ -11,6 +11,7 @@ import { loadDotEnv } from "../src/config";
 import { createDb, type Database } from "../src/db/client";
 import { agentTraces, preferences, tripRevisions, trips, tripStops, users } from "../src/db/schema";
 import { createDbPlannerTraceSink, createDbTripSaver, DEMO_USER_EMAIL } from "../src/planner/store";
+import { createDbTripStore } from "../src/trips/store";
 
 loadDotEnv();
 const url = process.env.DATABASE_URL;
@@ -290,7 +291,77 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
       .from(tripRevisions)
       .where(eq(tripRevisions.tripId, tripId));
     expect(rev!.version).toBe(1);
-    expect((rev!.plan as { route: { path?: unknown } }).route.path).toBeUndefined();
+    const plan = rev!.plan as { route: { path?: unknown }; stops: { lat: number; lng: number }[] };
+    expect(plan.route.path).toBeUndefined();
+    // "Your location" is coarsened in the stored plan too; named places keep full precision.
+    expect(plan.stops[0]).toMatchObject({ lat: 47.562, lng: -52.713 });
+    expect(plan.stops[2]).toMatchObject({ lat: 47.5613, lng: -52.7539 });
+  });
+
+  it("reads saved trips back, starts and finishes one, and deletes it with its stops", async () => {
+    const save = createDbTripSaver(database.db);
+    const store = createDbTripStore(database.db);
+    // SYNTHETIC proposal: walk from a named place to another.
+    const tripId = await save({
+      id: randomUUID(),
+      title: `Test walk ${randomUUID()}`,
+      mode: "walk",
+      stops: [
+        {
+          ref: "p1",
+          providerId: "W1",
+          name: "Avalon Mall",
+          address: "Thorburn Road",
+          lat: 47.5613,
+          lng: -52.7539,
+          dwellMinutes: null,
+        },
+        {
+          ref: "p2",
+          providerId: "R4",
+          name: "Signal Hill",
+          address: "St. John's",
+          lat: 47.5701,
+          lng: -52.6819,
+          dwellMinutes: null,
+        },
+      ],
+      route: {
+        distanceMeters: 6000,
+        durationSeconds: 4500,
+        trafficAware: false,
+        legs: [],
+        path: [],
+        warnings: [],
+      },
+      dwellMinutes: 0,
+      status: "pending",
+      expiresAt: new Date().toISOString(),
+    });
+    createdTrips.push(tripId);
+
+    const listed = (await store.list()).find((t) => t.id === tripId);
+    expect(listed).toMatchObject({
+      status: "planned",
+      mode: "walk",
+      stopNames: ["Avalon Mall", "Signal Hill"],
+    });
+
+    const trip = await store.get(tripId);
+    // A named origin comes back exact (from the stored plan), not the trip row's ~100 m copy.
+    expect(trip!.stops[0]).toMatchObject({ lat: 47.5613, lng: -52.7539, isDeviceLocation: false });
+    expect(trip!.planned).toEqual({ distanceMeters: 6000, durationSeconds: 4500, dwellMinutes: 0 });
+
+    expect((await store.setStatus(tripId, "active"))!.status).toBe("active");
+    const done = await store.setStatus(tripId, "completed");
+    expect(done).toMatchObject({ status: "completed", completedAt: expect.any(String) });
+
+    expect(await store.remove(tripId)).toBe(true);
+    expect(await store.get(tripId)).toBeNull();
+    expect(await store.remove(tripId)).toBe(false);
+    const left = await database.db.select().from(tripStops).where(eq(tripStops.tripId, tripId));
+    expect(left).toHaveLength(0);
+    expect(await store.get(randomUUID())).toBeNull();
   });
 
   it("writes one redacted trace row per planner step", async () => {

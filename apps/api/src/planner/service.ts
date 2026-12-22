@@ -7,6 +7,7 @@ import type {
   PlanRequest,
   PlanResponse,
   PlanStep,
+  PlanView,
   TripProposal,
 } from "@hariat/shared";
 import type { Geocoder } from "../chat/geocode";
@@ -301,6 +302,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
 
         if (toolUses.length === 0) {
           session.notes = [];
+          const plan = planView(session);
           record({
             traceId,
             sessionId: session.id,
@@ -313,11 +315,23 @@ export function createPlanner(deps: PlannerDeps): Planner {
             reply: text || "Tell me where you'd like to go.",
             source: "ai",
             steps: steps.map(publicStep),
+            ...(plan && { plan }),
           };
         }
 
-        // Independent calls run in parallel; all results go back in one message.
-        const outcomes = await Promise.all(toolUses.map((b) => callTool(b, ctx)));
+        // A plan sent alongside its first searches is checked first, so they can use it.
+        // The other calls are independent and run in parallel; all results go back
+        // in one message, in the order the model made the calls.
+        const done = new Map<string, Awaited<ReturnType<typeof callTool>>>();
+        for (const b of toolUses.filter((b) => b.name === "draft_plan")) {
+          done.set(b.id, await callTool(b, ctx));
+        }
+        await Promise.all(
+          toolUses
+            .filter((b) => b.name !== "draft_plan")
+            .map(async (b) => done.set(b.id, await callTool(b, ctx))),
+        );
+        const outcomes = toolUses.map((b) => done.get(b.id)!);
         for (const o of outcomes) steps.push({ ...o.step, errorCode: o.errorCode });
         session.messages.push({ role: "user", content: outcomes.map((o) => o.result) });
 
@@ -326,6 +340,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
         const proposal = outcomes.find((o) => o.success?.proposal)?.success?.proposal;
         if (clarification || proposal) {
           session.notes = [];
+          const plan = planView(session, proposal);
           record({
             traceId,
             sessionId: session.id,
@@ -340,6 +355,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
               (clarification ? clarification.question : "Here's the trip. Confirm it to save it."),
             source: "ai",
             steps: steps.map(publicStep),
+            ...(plan && { plan }),
             ...(clarification ? { clarification } : { proposal }),
           };
         }
@@ -390,7 +406,11 @@ export function createPlanner(deps: PlannerDeps): Planner {
     }
     proposal.status = "confirmed";
     savedTrips.set(proposal.id, tripId);
-    session.notes.push(`The traveller confirmed and saved the trip "${proposal.title}".`);
+    // That trip is done: the next one starts from a new plan.
+    session.plan = undefined;
+    session.notes.push(
+      `The traveller confirmed and saved the trip "${proposal.title}". Its plan is closed; draft a new plan for the next trip.`,
+    );
     return { tripId, proposal };
   }
 
@@ -406,6 +426,26 @@ export function createPlanner(deps: PlannerDeps): Planner {
   }
 
   return { turn, confirm, reject };
+}
+
+/**
+ * The current plan for the browser: each slot, whether a search has found it,
+ * and, once a trip is proposed, the place that fills it.
+ */
+function planView(session: PlannerSession, proposal?: TripProposal): PlanView | undefined {
+  const plan = session.plan;
+  if (!plan) return undefined;
+  return {
+    version: plan.version,
+    summary: plan.draft.summary,
+    mode: plan.draft.mode,
+    slots: plan.draft.slots.map((s, i) => {
+      const chosen = proposal?.stops[i];
+      if (chosen) return { ...s, status: "chosen" as const, place: chosen.name };
+      const found = s.source === "here" || (plan.candidates.get(s.slot)?.size ?? 0) > 0;
+      return { ...s, status: found ? ("found" as const) : ("pending" as const) };
+    }),
+  };
 }
 
 /** Steps as the browser sees them: no token counts or internal error codes. */

@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
 import {
+  STOP_KINDS,
+  StopKind,
   TravelMode,
+  TripDraft,
+  type DraftSlot,
   type LatLng,
   type PlanClarification,
   type PlanPlace,
@@ -11,7 +15,7 @@ import {
 import { z } from "zod";
 import type { Geocoder } from "../chat/geocode";
 import { RoutingError, type Router } from "../routing/types";
-import type { PlannerSession } from "./session";
+import type { PlannerSession, SessionPlan } from "./session";
 
 // ---------------------------------------------------------------------------
 // What a tool returns to the loop. Content goes back to the model as JSON;
@@ -22,6 +26,9 @@ export type ToolErrorCode =
   | "unknown_tool"
   | "invalid_args"
   | "unknown_ref"
+  | "invalid_plan"
+  | "plan_required"
+  | "plan_mismatch"
   | "not_found"
   | "unavailable"
   | "timeout"
@@ -64,6 +71,8 @@ interface ToolSpec<A> {
   /** Server-side validation, stricter than the schema the API enforces. */
   args: z.ZodType<A>;
   run: (args: A, ctx: ToolContext) => Promise<ToolSuccess>;
+  /** Error code when args fail validation (default invalid_args). */
+  invalidCode?: ToolErrorCode;
 }
 
 // ---------------------------------------------------------------------------
@@ -73,6 +82,7 @@ interface ToolSpec<A> {
 const Ref = z.string().regex(/^(p\d{1,4}|here)$/, "a place ref such as p1 or here");
 const Query = z.string().trim().min(2).max(120);
 const StopRefs = z.array(Ref).min(2).max(10);
+const Slot = z.string().regex(/^s\d{1,2}$/, 'a slot id such as "s1"');
 
 function place(ctx: ToolContext, ref: string): PlanPlace {
   const p = ctx.session.registry.get(ref);
@@ -140,6 +150,85 @@ function noConsecutiveRepeats(refs: string[]) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// The plan: written first with draft_plan, then every lookup, route and
+// proposal is checked against it.
+// ---------------------------------------------------------------------------
+
+function activePlan(ctx: ToolContext): SessionPlan {
+  const plan = ctx.session.plan;
+  if (!plan) {
+    throw new ToolError(
+      "plan_required",
+      "Call draft_plan first: write down the trip you understood (start, stops, destination, mode) before looking anything up.",
+    );
+  }
+  return plan;
+}
+
+const describeSlot = (s: DraftSlot) =>
+  s.source === "here" ? `${s.slot} (here)` : `${s.slot} (${s.role}: "${s.query}")`;
+
+function slotOf(plan: SessionPlan, id: string): DraftSlot {
+  const slot = plan.draft.slots.find((s) => s.slot === id);
+  if (!slot) {
+    const ids = plan.draft.slots.map((s) => s.slot).join(", ");
+    throw new ToolError(
+      "plan_mismatch",
+      `Plan v${plan.version} has no slot "${id}"; its slots are ${ids}.`,
+    );
+  }
+  return slot;
+}
+
+/** The stops must be the plan's slots, one ref each, in order, with the plan's mode. */
+function matchPlan(plan: SessionPlan, refs: string[], mode: TravelMode) {
+  const { slots } = plan.draft;
+  const revise = "or revise the plan with draft_plan first";
+  if (mode !== plan.draft.mode) {
+    throw new ToolError(
+      "plan_mismatch",
+      `Plan v${plan.version} says ${plan.draft.mode}, not ${mode}. Use the plan's mode, ${revise}.`,
+    );
+  }
+  if (refs.length !== slots.length) {
+    throw new ToolError(
+      "plan_mismatch",
+      `Plan v${plan.version} has ${slots.length} slots (${slots.map(describeSlot).join(", ")}) but ${refs.length} stops were given. Give one ref per slot in plan order, ${revise}.`,
+    );
+  }
+  refs.forEach((ref, i) => {
+    const s = slots[i]!;
+    const fills = s.source === "here" ? ref === "here" : !!plan.candidates.get(s.slot)?.has(ref);
+    if (!fills) {
+      throw new ToolError(
+        "plan_mismatch",
+        `Stop ${i + 1} (${ref}) doesn't fill slot ${describeSlot(s)}. Use ${s.source === "here" ? '"here"' : `a ref returned for ${s.slot}`}, ${revise}.`,
+      );
+    }
+  });
+}
+
+/** Records which refs a search returned for a slot. */
+function addCandidates(plan: SessionPlan, slot: string, places: PlanPlace[]) {
+  const set = plan.candidates.get(slot) ?? new Set<string>();
+  for (const p of places) set.add(p.ref);
+  plan.candidates.set(slot, set);
+}
+
+/** Lookups name the slot they fill; "here" slots need no lookup. */
+function lookupSlot(ctx: ToolContext, id: string): { plan: SessionPlan; slot: DraftSlot } {
+  const plan = activePlan(ctx);
+  const slot = slotOf(plan, id);
+  if (slot.source === "here") {
+    throw new ToolError(
+      "plan_mismatch",
+      `Slot ${id} is the traveller's location ("here"); it needs no search.`,
+    );
+  }
+  return { plan, slot };
+}
+
 const km = (m: number) => Math.round(m / 100) / 10;
 const min = (s: number) => Math.round(s / 60);
 
@@ -147,21 +236,9 @@ const min = (s: number) => Math.round(s / 60);
 // Dwell estimates: a fixed table, labelled as an estimate everywhere it shows.
 // ---------------------------------------------------------------------------
 
-export const STOP_KINDS = [
-  "fuel",
-  "coffee",
-  "fast_food",
-  "restaurant",
-  "grocery",
-  "pharmacy",
-  "bank",
-  "shopping",
-  "sightseeing",
-  "pickup_dropoff",
-  "other",
-] as const;
+export { STOP_KINDS };
 
-export const DWELL_MINUTES: Record<(typeof STOP_KINDS)[number], number> = {
+export const DWELL_MINUTES: Record<StopKind, number> = {
   fuel: 10,
   coffee: 15,
   fast_food: 20,
@@ -180,8 +257,99 @@ export const DWELL_MINUTES: Record<(typeof STOP_KINDS)[number], number> = {
 // ---------------------------------------------------------------------------
 
 const modeSchema = { type: "string", enum: TravelMode.options } as const;
+const slotSchema = {
+  type: "string",
+  description: 'The plan slot this search fills, e.g. "s2".',
+} as const;
 
-const geocodePlace: ToolSpec<{ query: string }> = {
+const draftPlan: ToolSpec<TripDraft> = {
+  definition: {
+    name: "draft_plan",
+    description:
+      "Write down the trip you understood, before looking anything up: the places in visiting " +
+      "order (origin, any stops, destination) and the travel mode. The server checks the plan; " +
+      "every search must name the slot it fills, and the route and proposal must match the plan " +
+      "slot for slot. Call it again to revise the plan when the trip changes.",
+    strict: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        summary: {
+          type: "string",
+          description: 'One line, e.g. "Drive from Avalon Mall to Signal Hill with a coffee stop".',
+        },
+        mode: modeSchema,
+        slots: {
+          type: "array",
+          description: "2 to 10 places in visiting order: first the origin, last the destination.",
+          items: {
+            type: "object",
+            properties: {
+              slot: { type: "string", description: '"s1", "s2", … in visiting order.' },
+              role: { type: "string", enum: ["origin", "stop", "destination"] },
+              source: {
+                type: "string",
+                enum: ["here", "named", "category"],
+                description:
+                  'here: the traveller\'s shared location. named: a specific place or address. category: a kind of place ("coffee").',
+              },
+              query: {
+                anyOf: [{ type: "string" }, { type: "null" }],
+                description: "What to search for (2-120 characters); null for here.",
+              },
+              kind: {
+                anyOf: [{ type: "string", enum: [...STOP_KINDS] }, { type: "null" }],
+                description: "Required for stops in between; null for the origin and destination.",
+              },
+            },
+            required: ["slot", "role", "source", "query", "kind"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["summary", "mode", "slots"],
+      additionalProperties: false,
+    },
+  },
+  args: TripDraft,
+  invalidCode: "invalid_plan",
+  async run(draft, ctx) {
+    if (draft.slots.some((s) => s.source === "here") && !ctx.session.registry.has("here")) {
+      throw new ToolError(
+        "invalid_plan",
+        "The traveller hasn't shared their location, so \"here\" can't be used. Ask where they're starting from.",
+      );
+    }
+    // Slots that didn't change keep the places already found for them.
+    const prev = ctx.session.plan;
+    const candidates = new Map<string, Set<string>>();
+    for (const s of draft.slots) {
+      const old = prev?.draft.slots.find((o) => o.slot === s.slot);
+      const kept = prev?.candidates.get(s.slot);
+      if (
+        old &&
+        kept &&
+        old.source === s.source &&
+        old.query?.toLowerCase() === s.query?.toLowerCase()
+      ) {
+        candidates.set(s.slot, kept);
+      }
+    }
+    const version = (prev?.version ?? 0) + 1;
+    ctx.session.plan = { version, draft, candidates };
+    return {
+      content: {
+        status: "accepted",
+        plan_version: version,
+        slots: draft.slots.map(describeSlot),
+        next: "Find each named or category slot with geocode_place or search_nearby_places, passing its slot id.",
+      },
+      detail: `v${version}: ${draft.slots.length} slots${version > 1 ? " (revised)" : ""}`,
+    };
+  },
+};
+
+const geocodePlace: ToolSpec<{ slot: string; query: string }> = {
   definition: {
     name: "geocode_place",
     description:
@@ -190,23 +358,28 @@ const geocodePlace: ToolSpec<{ query: string }> = {
     strict: true,
     input_schema: {
       type: "object",
-      properties: { query: { type: "string", description: "Name or address, 2-120 characters." } },
-      required: ["query"],
+      properties: {
+        slot: slotSchema,
+        query: { type: "string", description: "Name or address, 2-120 characters." },
+      },
+      required: ["slot", "query"],
       additionalProperties: false,
     },
   },
-  args: z.object({ query: Query }).strict(),
-  async run({ query }, ctx) {
+  args: z.object({ slot: Slot, query: Query }).strict(),
+  async run({ slot, query }, ctx) {
+    const { plan } = lookupSlot(ctx, slot);
     const found = await geocodeOrFail(ctx, query, ctx.center);
     const places = found.map((p) => ctx.session.registry.add(p));
+    addCandidates(plan, slot, places);
     return {
-      content: { matches: places.map(forModel) },
+      content: { slot, matches: places.map(forModel) },
       detail: `${places.length} match${places.length === 1 ? "" : "es"}`,
     };
   },
 };
 
-const searchNearby: ToolSpec<{ query: string; near_ref?: string }> = {
+const searchNearby: ToolSpec<{ slot: string; query: string; near_ref?: string }> = {
   definition: {
     name: "search_nearby_places",
     description:
@@ -217,20 +390,23 @@ const searchNearby: ToolSpec<{ query: string; near_ref?: string }> = {
     input_schema: {
       type: "object",
       properties: {
+        slot: slotSchema,
         query: { type: "string", description: "Kind of place, 2-120 characters." },
         near_ref: { type: "string", description: "Ref of a place to search around." },
       },
-      required: ["query"],
+      required: ["slot", "query"],
       additionalProperties: false,
     },
   },
-  args: z.object({ query: Query, near_ref: Ref.optional() }).strict(),
-  async run({ query, near_ref }, ctx) {
+  args: z.object({ slot: Slot, query: Query, near_ref: Ref.optional() }).strict(),
+  async run({ slot, query, near_ref }, ctx) {
+    const { plan } = lookupSlot(ctx, slot);
     const near = near_ref ? place(ctx, near_ref) : ctx.center;
     const found = await geocodeOrFail(ctx, query, near);
     const places = found.map((p) => ctx.session.registry.add(p));
+    addCandidates(plan, slot, places);
     return {
-      content: { near: near_ref ?? "map view", places: places.map(forModel) },
+      content: { slot, near: near_ref ?? "map view", places: places.map(forModel) },
       detail: `${places.length} place${places.length === 1 ? "" : "s"}`,
     };
   },
@@ -240,8 +416,8 @@ const computeRoute: ToolSpec<{ stop_refs: string[]; mode: TravelMode }> = {
   definition: {
     name: "compute_route",
     description:
-      "Compute the route through 2 to 10 places in the given order (first is the start, last the " +
-      "destination). Returns distance and travel time per leg and in total, from the routing " +
+      "Compute the route through the plan's places, one ref per slot in plan order, with the " +
+      "plan's mode. Returns distance and travel time per leg and in total, from the routing " +
       "provider, and whether live traffic is included.",
     strict: true,
     input_schema: {
@@ -260,8 +436,10 @@ const computeRoute: ToolSpec<{ stop_refs: string[]; mode: TravelMode }> = {
   },
   args: z.object({ stop_refs: StopRefs, mode: TravelMode }).strict(),
   async run({ stop_refs, mode }, ctx) {
+    const plan = activePlan(ctx);
     stop_refs.forEach((ref) => place(ctx, ref));
     noConsecutiveRepeats(stop_refs);
+    matchPlan(plan, stop_refs, mode);
     const route = await routeFor(ctx, stop_refs, mode);
     return {
       content: {
@@ -282,7 +460,7 @@ const computeRoute: ToolSpec<{ stop_refs: string[]; mode: TravelMode }> = {
   },
 };
 
-const estimateStopDuration: ToolSpec<{ stop_ref: string; kind: (typeof STOP_KINDS)[number] }> = {
+const estimateStopDuration: ToolSpec<{ stop_ref: string; kind: StopKind }> = {
   definition: {
     name: "estimate_stop_duration",
     description:
@@ -299,9 +477,25 @@ const estimateStopDuration: ToolSpec<{ stop_ref: string; kind: (typeof STOP_KIND
       additionalProperties: false,
     },
   },
-  args: z.object({ stop_ref: Ref, kind: z.enum(STOP_KINDS) }).strict(),
+  args: z.object({ stop_ref: Ref, kind: StopKind }).strict(),
   async run({ stop_ref, kind }, ctx) {
+    const plan = activePlan(ctx);
     place(ctx, stop_ref);
+    const slot = plan.draft.slots.find(
+      (s) => s.role === "stop" && plan.candidates.get(s.slot)?.has(stop_ref),
+    );
+    if (!slot) {
+      throw new ToolError(
+        "plan_mismatch",
+        `${stop_ref} wasn't found for any stop in plan v${plan.version}. Estimate only stops between the origin and destination.`,
+      );
+    }
+    if (slot.kind !== kind) {
+      throw new ToolError(
+        "plan_mismatch",
+        `Slot ${slot.slot} is a ${slot.kind} stop in the plan, not ${kind}. Use the plan's kind, or revise the plan.`,
+      );
+    }
     const minutes = DWELL_MINUTES[kind];
     ctx.session.dwell.set(stop_ref, minutes);
     return {
@@ -351,8 +545,8 @@ const saveTrip: ToolSpec<{ title: string; stop_refs: string[]; mode: TravelMode 
     name: "save_trip",
     description:
       "Propose the finished trip to the traveller. Nothing is saved until they press Confirm in " +
-      "the app, so this never commits anything by itself. Call it once the route has been " +
-      "computed for exactly these stops and mode. Ends your turn.",
+      "the app, so this never commits anything by itself. The stops must fill the plan's slots in " +
+      "order, with the plan's mode. Ends your turn.",
     strict: true,
     input_schema: {
       type: "object",
@@ -369,8 +563,10 @@ const saveTrip: ToolSpec<{ title: string; stop_refs: string[]; mode: TravelMode 
     .object({ title: z.string().trim().min(1).max(80), stop_refs: StopRefs, mode: TravelMode })
     .strict(),
   async run({ title, stop_refs, mode }, ctx) {
+    const plan = activePlan(ctx);
     const places = stop_refs.map((ref) => place(ctx, ref));
     noConsecutiveRepeats(stop_refs);
+    matchPlan(plan, stop_refs, mode);
     // Recomputed (or reused from the cache) here, so the proposal's numbers always
     // match its stops: the model can't pair a route with different stops.
     const route = await routeFor(ctx, stop_refs, mode);
@@ -413,9 +609,15 @@ const saveTrip: ToolSpec<{ title: string; stop_refs: string[]; mode: TravelMode 
 // The registry is typed per tool; the loop only needs the common shape.
 type AnyTool = ToolSpec<never>;
 export const TOOLS: Record<string, AnyTool> = Object.fromEntries(
-  [geocodePlace, searchNearby, computeRoute, estimateStopDuration, askClarification, saveTrip].map(
-    (t) => [t.definition.name, t as unknown as AnyTool],
-  ),
+  [
+    draftPlan,
+    geocodePlace,
+    searchNearby,
+    computeRoute,
+    estimateStopDuration,
+    askClarification,
+    saveTrip,
+  ].map((t) => [t.definition.name, t as unknown as AnyTool]),
 );
 
 export const TOOL_DEFINITIONS: Anthropic.Beta.BetaTool[] = Object.values(TOOLS).map(
@@ -437,7 +639,7 @@ export async function runTool(
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     throw new ToolError(
-      "invalid_args",
+      tool.invalidCode ?? "invalid_args",
       `Invalid arguments for ${name}: ${issue?.path.join(".") || "input"} ${issue?.message ?? ""}`.trim(),
     );
   }
