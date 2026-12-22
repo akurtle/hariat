@@ -330,3 +330,54 @@ solver (capability B) a structured input to work from.
   at start-up would hide it; not done yet.
 - No time constraints ("arrive by 5 pm") in the plan yet. Nothing would enforce them until the
   constraint solver exists, and an unenforced constraint would look like a promise.
+
+## 24. Saved trips: a Trips tab, Start in Google Maps or in the app
+
+**Decision.** A **Trips** tab lists confirmed trips (newest first, up to 50). Opening one shows
+its stops on the map with the route recomputed now, with live traffic. A trip can be started two
+ways, or deleted:
+
+- **Start in Google Maps** opens a Google Maps directions link with every stop in order
+  (`maps/dir/?api=1&origin=…&waypoints=…&destination=…&travelmode=…`) and marks the trip
+  `active`. A trip that began at "Your location" leaves the origin out, so Maps starts from
+  where the phone is.
+- **Start here** (trip mode) follows the position (`watchPosition`, high accuracy) while it
+  runs. It shows the next stop and the time and distance left, ticks a stop off within 75 m
+  (or when the user presses "I'm at B"), re-routes from the current position every 60 s and at
+  each stop, and marks the trip `completed` at the end.
+
+New endpoints: `GET /api/trips`, `GET /api/trips/:id`, `PATCH /api/trips/:id` (only
+`{"status": "active" | "completed"}`), `DELETE /api/trips/:id`, rate-limited at 120 a minute.
+A trip is read from its latest `trip_revisions.plan` (the confirmed proposal), not rebuilt from
+`trip_stops`, because only the plan keeps the travel mode and the named origin at full
+precision.
+
+**Why both starts.** Google Maps gives real voice turn-by-turn navigation that this app can't
+match, at almost no cost. Trip mode keeps the traveller in the app, which is where re-planning
+a live trip (disruptions, "add a stop") will later happen, and it shows the stop-by-stop
+progress the planner produced.
+
+**Trade-offs.**
+
+- _No sign-in._ Anyone who can reach the API can list, start or delete the demo user's trips.
+  That's fine for a local demo and is the same limit as decision 21. Sign-in has to come
+  before this is deployed anywhere shared.
+- _Delete is a hard delete_ (trip, stops and revisions, by cascade), behind a confirmation in
+  the UI. There's no undo or soft delete: simpler, and nothing about a deleted trip lingers.
+- _Trip-mode progress lives in the browser._ Only start and finish are saved. Reloading the
+  page in the middle of a trip loses which stops were ticked off. Saving each arrival would
+  need a new endpoint and a column per stop; not worth it before re-planning exists.
+- _Location in trip mode_ goes to the API and Google Routes once a minute and at each stop,
+  only while trip mode runs, and isn't logged or stored. High-accuracy watching costs battery;
+  it stops when the trip ends or trip mode is left.
+- _Arrival is a straight-line radius (75 m)._ GPS drift or a large venue can miss it, hence the
+  "I'm at B" button. Only the next stop counts, so passing near a later stop never skips one.
+- _Re-routing once a minute_ is 60 Routes calls an hour per active trip. Cheap enough here;
+  refreshing on distance moved instead of on a timer would cut it.
+- _Google Maps links use coordinates, not place names_, so they always point at the planned
+  spot. Maps then shows coordinates rather than names for the stops.
+
+**Fixed on the way.** Saving a trip rounded "Your location" on the `trips` row but kept the
+exact device position in `trip_revisions.plan`. The saver now rounds device stops everywhere
+before writing, and the reader rounds them again for trips saved before the fix. A DB test
+checks both.

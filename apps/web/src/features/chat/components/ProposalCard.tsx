@@ -8,6 +8,8 @@ interface Props {
   state: ProposalState;
   onConfirm: () => void;
   onReject: () => void;
+  /** Opens the Trips tab, where saved trips can be started. */
+  onOpenTrips: () => void;
 }
 
 const MODE_LABEL = { drive: "Drive", walk: "Walk", bicycle: "Cycle" } as const;
@@ -17,7 +19,7 @@ const MODE_LABEL = { drive: "Drive", walk: "Walk", bicycle: "Cycle" } as const;
  * Google Routes, stop times from a fixed estimate table), never from the model.
  * Nothing is saved until Confirm.
  */
-export function ProposalCard({ proposal, state, onConfirm, onReject }: Props) {
+export function ProposalCard({ proposal, state, onConfirm, onReject, onOpenTrips }: Props) {
   const { route, stops } = proposal;
   const travelSeconds = route.durationSeconds;
   const totalSeconds = travelSeconds + proposal.dwellMinutes * 60;
@@ -85,11 +87,18 @@ export function ProposalCard({ proposal, state, onConfirm, onReject }: Props) {
         </div>
       ) : (
         <p className={`proposal__status proposal__status--${proposal.status}`}>
-          {proposal.status === "confirmed"
-            ? "Saved to your trips."
-            : proposal.status === "rejected"
-              ? "Rejected. Tell me what to change."
-              : "This plan expired or was replaced."}
+          {proposal.status === "confirmed" ? (
+            <>
+              Saved to your trips.{" "}
+              <button type="button" className="link-button" onClick={onOpenTrips}>
+                Open in Trips to start it
+              </button>
+            </>
+          ) : proposal.status === "rejected" ? (
+            "Rejected. Tell me what to change."
+          ) : (
+            "This plan expired or was replaced."
+          )}
         </p>
       )}
       {state.error && <p className="notice notice--error">{state.error}</p>}

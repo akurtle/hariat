@@ -19,6 +19,7 @@ interface Props {
   onReject: (p: TripProposal) => void;
   /** Opens the Directions form filled in with these searches. */
   onPrefill: (queries: string[]) => void;
+  onOpenTrips: () => void;
 }
 
 /** The planner's reply: a question with options, a proposed trip, or a fallback. */
@@ -52,6 +53,7 @@ export function Answer(props: Props) {
           state={proposalState(proposal.id)}
           onConfirm={() => props.onConfirm(proposal)}
           onReject={() => props.onReject(proposal)}
+          onOpenTrips={props.onOpenTrips}
         />
       )}
 

@@ -58,6 +58,7 @@ flowchart LR
 | API         | [apps/api/src](../apps/api/src)                                     | `app.ts` (routes, limits, errors), `server.ts` (wiring from config), `chat/` (parsers, geocoder, handler, traces), `db/` (pool, schema).                                  |
 | Shared      | [packages/shared](../packages/shared/src)                           | Zod schemas and types used by both sides: `ChatRequest`, `ChatResponse`, `LatLng`, `roundLatLng`.                                                                         |
 | Database    | [apps/api/drizzle](../apps/api/drizzle), [db/init](../db/init)      | 13 tables from the plan. Two roles: `hariat_migrator` runs migrations; the API runs as `hariat_app` and cannot change the schema (proved by `pnpm db:verify` and DB tests). |
+| Trips       | [trips/](../apps/api/src/trips), [features/trips](../apps/web/src/features/trips) | `GET/PATCH/DELETE /api/trips…`: saved trips read back from their confirmed plan. The Trips tab lists them, shows one with a live-traffic route, starts it in Google Maps or in trip mode (follows the position, ticks off stops, re-routes every minute), and deletes it. See DECISIONS 24. |
 | Planner     | [planner/](../apps/api/src/planner)                                 | `POST /api/plan`: Claude writes a typed plan (`draft_plan`), then fills it with six more allow-listed tools in a server-side loop; the server validates every call, retries transient failures once, and returns a question, a proposal, or a fallback. `save_trip` only proposes: `POST /api/plan/proposals/:id/confirm` saves. See [One planning turn](#one-planning-turn). |
 | AI parser   | [chat/parse.ts](../apps/api/src/chat/parse.ts)                      | Claude turns a message into at most 3 search strings and one sentence. Structured output (Zod) and server-side refusal fallback.                                          |
 | Geocoder    | [chat/geocode.ts](../apps/api/src/chat/geocode.ts)                  | Searches a box around the map centre first, then everywhere; merges same-named places within 200 m.                                                                       |
@@ -166,9 +167,9 @@ the places come from OpenStreetMap.
 
 | Data                    | Browser                    | API                          | Sent to                                   | Stored                                 |
 | ----------------------- | -------------------------- | ---------------------------- | ----------------------------------------- | -------------------------------------- |
-| Device location         | In memory, after a tap     | Sent with planner messages once shared; kept in the session's place registry (memory, gone after 1 h idle) and used to start routes | Google Routes, when a route starts there; never to Anthropic (the model sees only the ref `here`) | Only on Confirm, rounded to 3 dp, as the trip origin |
+| Device location         | In memory, after a tap; watched continuously only during trip mode | Sent with planner messages once shared; kept in the session's place registry (memory, gone after 1 h idle) and used to start routes. In trip mode, sent with a re-route request once a minute and at each stop | Google Routes, when a route starts there; never to Anthropic (the model sees only the ref `here`) | Only on Confirm, rounded to 3 dp, wherever it appears in the trip (row, stops, plan) |
 | Planner conversation    | Thread in memory           | Session in memory (≤ 1 h idle, ≤ 500 sessions) | Anthropic (messages, tool results with place names and addresses) | Never                                  |
-| Confirmed trip          | —                          | —                            | —                                         | `trips`, `trip_stops`, `trip_revisions`, owned by the demo user until sign-in exists |
+| Confirmed trip          | Trips tab, while open      | Read from the latest revision's plan | Google Routes (to refresh the route when opened); Google Maps (stop coordinates, only on "Start in Google Maps") | `trips`, `trip_stops`, `trip_revisions`, owned by the demo user until sign-in exists; deleted for good on Delete |
 | Map centre              | Rounded to 3 dp (≈110 m)   | Used for the search box      | Photon (as a bounding box)                | Never                                  |
 | Message + last 6        | In memory (page lifetime)  | Passed through               | Anthropic (only when AI is on); Photon gets the search strings | Never                                  |
 | Per-request trace       | —                          | Built from counts and enums  | —                                         | `agent_traces`: outcome, latency, parser source, fallback reason, counts, model, tokens |
@@ -185,6 +186,9 @@ would remove the second.
 | Planner: tool keeps failing      | The model recovers (retry, another match, a question); the step list marks the failure. |
 | Planner: model slow, error, refusal, step limit, 30 s deadline | A short reason and an "Open in Directions" button with the request pre-filled. |
 | Planner: database down on Confirm | "Couldn't save the trip. Try again in a moment."; the proposal stays pending.        |
+| Trips: database down             | "Saved trips aren't available right now. Try again in a moment."                       |
+| Trips: routing fails when a trip is opened | The times from when it was saved, with a note saying so.                     |
+| Trip mode: no GPS fix or location denied | "Finding your location…" and the usual location notice; "I'm at B" still works. |
 | Claude slow (> `AI_TIMEOUT_MS`)  | A basic-search answer, labelled "The AI took too long, so this used basic search."   |
 | Claude error or refusal          | A basic-search answer, labelled with the reason.                                      |
 | Geocoder down for one search     | That stop says "Search isn't responding. Try again in a moment."; others still show. |
@@ -201,8 +205,9 @@ These are in the plan but not in the code. Nothing in the app claims them.
   grounding check on the model's reply text.
 - **Constraint solver (capability B)**: deadlines, time windows and stop ordering. Today the
   model chooses the order and the server only validates it.
-- **Trip history with delete, preferences, accounts and auth.** Confirmed trips are saved to
-  a demo user; there's no screen to list or delete them yet.
+- **Preferences, accounts and auth.** Saved trips belong to one demo user, and the trips
+  endpoints have no sign-in in front of them. Trip-mode progress isn't saved (a reload loses
+  which stops were reached), and there's no re-planning of a trip in progress yet.
 - **Evaluation harness (capability I)** beyond unit and DB tests, and prompt-injection tests
   (capability J).
 - **Trace retention:** `agent_traces` has no purge job yet. Rows hold no personal data, but a

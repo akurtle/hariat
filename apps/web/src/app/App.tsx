@@ -11,11 +11,15 @@ import { LocateButton } from "@/features/location/components/LocateButton";
 import { LocationNotice } from "@/features/location/components/LocationNotice";
 import { useLocation } from "@/features/location/useLocation";
 import { MapView } from "@/features/map/components/MapView";
+import { TripsView } from "@/features/trips/components/TripsView";
+import { useTripRun } from "@/features/trips/useTripRun";
+import { useTrips } from "@/features/trips/useTrips";
 
-type View = "ask" | "directions";
+type View = "ask" | "directions" | "trips";
 const TABS: PanelTab<View>[] = [
   { key: "ask", label: "Ask" },
   { key: "directions", label: "Directions" },
+  { key: "trips", label: "Trips" },
 ];
 
 /** The map fills the screen; the panel (trip planner or directions) floats over it. */
@@ -35,6 +39,10 @@ export function App() {
   const getHere = useCallback(() => here, [here]);
   const chat = useChat(getCenter, getHere);
   const directions = useDirections();
+  const trips = useTrips(view === "trips");
+  const running = trips.screen === "running";
+  const run = useTripRun(trips.trip, running, location.position);
+  const openTrips = useCallback(() => setView("trips"), []);
 
   // The AI fallback: open the Directions form with what the user asked for.
   const openInDirections = useCallback(
@@ -48,16 +56,27 @@ export function App() {
   // The map shows whichever view is open.
   const routePins = useMemo(() => formPins(directions.form), [directions.form]);
   const onDirections = view === "directions";
+  const onTrips = view === "trips";
+  const map = onTrips
+    ? {
+        pins: trips.pins,
+        // In trip mode: the route from here; otherwise the trip's route right now.
+        route: running ? (run.route?.path ?? null) : (trips.route?.path ?? null),
+      }
+    : onDirections
+      ? { pins: routePins, route: directions.route?.path ?? null }
+      : { pins: chat.pins, route: chat.route };
 
   return (
     <div className="app">
       <MapView
         mapRef={mapRef}
         panelRef={panelRef}
-        pins={onDirections ? routePins : chat.pins}
-        route={onDirections ? (directions.route?.path ?? null) : chat.route}
-        selectedKey={onDirections ? null : chat.selectedKey}
-        onSelect={(key) => !onDirections && chat.activeId && chat.select(chat.activeId, key)}
+        pins={map.pins}
+        route={map.route}
+        selectedKey={view === "ask" ? chat.selectedKey : null}
+        onSelect={(key) => view === "ask" && chat.activeId && chat.select(chat.activeId, key)}
+        follow={onTrips && running}
         userLocation={location.position}
         controls={<LocateButton status={location.status} onClick={location.locate} />}
       />
@@ -65,7 +84,15 @@ export function App() {
         <LocationNotice message={location.message} onDismiss={location.dismiss} />
       )}
       <Panel tabs={TABS} current={view} onChange={setView} panelRef={panelRef}>
-        {onDirections ? (
+        {onTrips ? (
+          <TripsView
+            trips={trips}
+            run={run}
+            position={location.position}
+            onStartInApp={location.watch}
+            onStopFollowing={location.stopWatching}
+          />
+        ) : onDirections ? (
           <DirectionsView
             directions={directions}
             getNear={getCenter}
@@ -73,7 +100,7 @@ export function App() {
             locate={location.locate}
           />
         ) : (
-          <ChatView chat={chat} onPrefill={openInDirections} />
+          <ChatView chat={chat} onPrefill={openInDirections} onOpenTrips={openTrips} />
         )}
       </Panel>
     </div>

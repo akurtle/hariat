@@ -1,0 +1,181 @@
+import type { Route, SavedTrip, SavedTripSummary } from "@hariat/shared";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { fetchRoute } from "@/features/directions/api";
+import { pinLetter, stopColor, type Pin } from "@/features/places/pins";
+import { deleteTrip, getTrip, listTrips, setTripStatus } from "./api";
+
+export type TripsScreen = "list" | "detail" | "running";
+
+export interface TripsState {
+  screen: TripsScreen;
+  trips: SavedTripSummary[] | null;
+  listError: string | null;
+  loadingList: boolean;
+  trip: SavedTrip | null;
+  tripError: string | null;
+  /** The trip's route right now, with live traffic: refreshed when the trip is opened. */
+  route: Route | null;
+  routeError: string | null;
+  loadingRoute: boolean;
+  /** An action on the open trip is in flight (start, finish, delete). */
+  busy: boolean;
+  pins: Pin[];
+  refresh: () => void;
+  open: (id: string) => void;
+  back: () => void;
+  remove: () => Promise<void>;
+  /** Marks the trip started; `inApp` also switches to trip mode. */
+  start: (inApp: boolean) => Promise<void>;
+  finish: () => Promise<void>;
+  /** Leaves trip mode without finishing the trip. */
+  leaveTripMode: () => void;
+}
+
+const message = (err: unknown) => (err instanceof Error ? err.message : "Something went wrong.");
+
+export function useTrips(active: boolean): TripsState {
+  const [screen, setScreen] = useState<TripsScreen>("list");
+  const [trips, setTrips] = useState<SavedTripSummary[] | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
+  const [loadingList, setLoadingList] = useState(false);
+  const [trip, setTrip] = useState<SavedTrip | null>(null);
+  const [tripError, setTripError] = useState<string | null>(null);
+  const [route, setRoute] = useState<Route | null>(null);
+  const [routeError, setRouteError] = useState<string | null>(null);
+  const [loadingRoute, setLoadingRoute] = useState(false);
+  const [busy, setBusy] = useState(false);
+  // Ignore answers for a trip that's no longer the open one.
+  const openId = useRef<string | null>(null);
+
+  // Bumped by refresh(); the effect below does the loading.
+  const [reload, setReload] = useState(0);
+  const refresh = useCallback(() => {
+    setLoadingList(true);
+    setListError(null);
+    setReload((n) => n + 1);
+  }, []);
+
+  // Load the list whenever the tab is opened (so a trip saved in Ask shows up) or refreshed.
+  useEffect(() => {
+    if (!active || screen !== "list") return;
+    let cancelled = false;
+    listTrips()
+      .then((r) => {
+        if (cancelled) return;
+        setTrips(r.trips);
+        setListError(null);
+      })
+      .catch((err: unknown) => !cancelled && setListError(message(err)))
+      .finally(() => !cancelled && setLoadingList(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [active, screen, reload]);
+
+  const open = useCallback((id: string) => {
+    openId.current = id;
+    setScreen("detail");
+    setTrip(null);
+    setTripError(null);
+    setRoute(null);
+    setRouteError(null);
+    getTrip(id)
+      .then((t) => {
+        if (openId.current !== id) return;
+        setTrip(t);
+        setLoadingRoute(true);
+        return fetchRoute({ stops: t.stops.map(({ lat, lng }) => ({ lat, lng })), mode: t.mode })
+          .then((r) => openId.current === id && setRoute(r))
+          .catch((err: unknown) => openId.current === id && setRouteError(message(err)))
+          .finally(() => setLoadingRoute(false));
+      })
+      .catch((err: unknown) => openId.current === id && setTripError(message(err)));
+  }, []);
+
+  const back = useCallback(() => {
+    openId.current = null;
+    setScreen("list");
+    setTrip(null);
+    setRoute(null);
+  }, []);
+
+  /** Runs an action on the open trip; errors show on the trip, not as a crash. */
+  const act = useCallback(
+    async (run: (t: SavedTrip) => Promise<void>) => {
+      if (!trip) return;
+      setBusy(true);
+      setTripError(null);
+      try {
+        await run(trip);
+      } catch (err) {
+        setTripError(message(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [trip],
+  );
+
+  const remove = useCallback(
+    () =>
+      act(async (t) => {
+        await deleteTrip(t.id);
+        back();
+      }),
+    [act, back],
+  );
+
+  const start = useCallback(
+    (inApp: boolean) =>
+      act(async (t) => {
+        setTrip(await setTripStatus(t.id, "active"));
+        if (inApp) setScreen("running");
+      }),
+    [act],
+  );
+
+  const finish = useCallback(
+    () =>
+      act(async (t) => {
+        setTrip(await setTripStatus(t.id, "completed"));
+        setScreen("detail");
+      }),
+    [act],
+  );
+
+  const leaveTripMode = useCallback(() => setScreen("detail"), []);
+
+  const pins = useMemo(() => (trip ? tripPins(trip) : []), [trip]);
+
+  return {
+    screen,
+    trips,
+    listError,
+    loadingList,
+    trip,
+    tripError,
+    route,
+    routeError,
+    loadingRoute,
+    busy,
+    pins,
+    refresh,
+    open,
+    back,
+    remove,
+    start,
+    finish,
+    leaveTripMode,
+  };
+}
+
+/** A, B, C… in the same colours as the proposal card and the Directions form. */
+export function tripPins(trip: SavedTrip): Pin[] {
+  return trip.stops.map((s, i) => ({
+    key: `trip:${trip.id}:${i}`,
+    letter: pinLetter(i),
+    color: stopColor(i),
+    groupIndex: i,
+    place: { id: `${trip.id}:${i}`, name: s.name, address: s.address, lat: s.lat, lng: s.lng },
+  }));
+}

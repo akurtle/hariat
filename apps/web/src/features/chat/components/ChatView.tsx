@@ -10,10 +10,12 @@ interface Props {
   chat: ChatState;
   /** Opens the Directions form filled in with these searches (the AI fallback). */
   onPrefill: (queries: string[]) => void;
+  /** Opens the Trips tab (after a trip is saved). */
+  onOpenTrips: () => void;
 }
 
 /** The planner conversation: thread of messages and answers, then the message box. */
-export function ChatView({ chat, onPrefill }: Props) {
+export function ChatView({ chat, onPrefill, onOpenTrips }: Props) {
   const { turns, pending } = chat;
   const threadRef = useRef<HTMLDivElement>(null);
 
@@ -64,6 +66,7 @@ export function ChatView({ chat, onPrefill }: Props) {
                     onConfirm={(p) => void chat.confirm(p)}
                     onReject={(p) => void chat.reject(p)}
                     onPrefill={onPrefill}
+                    onOpenTrips={onOpenTrips}
                   />
                 );
             }

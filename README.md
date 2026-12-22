@@ -16,7 +16,8 @@ Built for the Hariat Technologies Associate AI Engineer assessment (see [Status]
 | Map                           | **Real**: OpenFreeMap vector tiles.                                                                                                                                                       |
 | Trip planning                 | **Claude** (`claude-opus-5-5`) when `MODEL_PROVIDER=anthropic`, calling six server-side tools. Without it, the planner says so and opens the Directions form with your request filled in. |
 | Stop durations                | **Estimates** from a fixed table (coffee 15 min, fuel 10 min, …), labelled as estimates.                                                                                                  |
-| Saved trips                   | **Real** rows in Postgres, but owned by a shared **demo user** until sign-in exists.                                                                                                      |
+| Saved trips                   | **Real** rows in Postgres, listed in the **Trips** tab, but owned by a shared **demo user** until sign-in exists.                                                                         |
+| Starting a trip               | **Google Maps** (real turn-by-turn), or **trip mode** in the app: real position and live re-routing, but arrival is judged by a 75 m radius and there's no voice guidance.                |
 | Your location                 | **Real**, from the browser, only after you tap the locate button.                                                                                                                         |
 | Routes, travel times, traffic | **Real** from the Google Routes API when `ROUTING_PROVIDER=google` (traffic-aware when driving), drawn on the map from the Directions tab. Off by default.                                |
 
@@ -113,6 +114,15 @@ planner is slow or down:
    distance and time exactly as Google returned them, and whether live traffic is included.
    Changing any stop or the travel mode hides the old route until you ask again.
 
+The **Trips** tab lists what you've saved. Open a trip to see it on the map with the route
+recomputed for current traffic, then:
+
+- **Start in Google Maps** opens Google Maps with every stop in order, for voice turn-by-turn.
+- **Start here** follows your position on this map: it shows the next stop and the time left,
+  ticks each stop off as you reach it (or when you press "I'm at B"), re-routes every minute,
+  and marks the trip done when you finish.
+- **Delete trip** removes it for good, after asking.
+
 More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams, trust boundaries, data flow)
 and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
 
@@ -121,14 +131,18 @@ and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
 - Location is asked for only on tap and held in memory. Once you've shared it, it goes to
   the server with planner messages (and with a Directions route that starts there), so routes
   can start from it. The model only ever sees the ref `here`, never the coordinates. It isn't
-  logged; it's stored only as the origin of a trip you confirm, rounded to about 100 m.
+  logged; it's stored only as part of a trip you confirm, rounded to about 100 m. In trip mode
+  your position is watched continuously and sent with a re-route request once a minute and
+  at each stop, only until the trip ends.
 - Planner conversations live in server memory for up to an hour of inactivity and are never
   written to the database. Each planning step leaves one trace row (tool name, outcome,
   timing, tokens): no text, no coordinates, no places.
 - The API connects to Postgres as a role that can't change the schema; Postgres listens on
   localhost only.
 - Requests are size-limited, schema-checked and rate-limited per IP (planner 20, chat 20,
-  place search 60 and routes 30 per minute).
+  place search 60, routes 30 and saved trips 120 per minute).
+- Saved trips have no sign-in yet: anyone who can reach the API can see or delete them. Keep it
+  local until accounts exist.
 - The Google key is sent in a request header, never in a URL, a log line or the browser
   bundle.
 - Secrets live only in `.env`, which git ignores. Only `VITE_*` settings reach the browser,
@@ -139,10 +153,11 @@ and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
 Done: the AI trip planner (capability A: a typed plan written first and enforced, tool loop,
 place registry, argument validation,
 bounded retries, fault injection, clarification, confirmation before saving, fallback to the
-Directions form), the manual Directions form with routes and ETAs on the map, Google Routes,
+Directions form), saved trips (list, live-traffic route, Start in Google Maps, trip mode,
+delete), the manual Directions form with routes and ETAs on the map, Google Routes,
 place search, location on request, Postgres with least-privilege roles, per-step traces,
-149 tests.
+174 tests (162 unit, 12 against Postgres).
 
 Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): streaming planner steps to
-the browser, the constraint solver (deadlines, stop order), trip history with delete, the
+the browser, the constraint solver (deadlines, stop order), re-planning a trip in progress, the
 evaluation harness with ≥10 planner cases, and prompt-injection tests.
