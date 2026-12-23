@@ -120,7 +120,8 @@ recomputed for current traffic, then:
 - **Start in Google Maps** opens Google Maps with every stop in order, for voice turn-by-turn.
 - **Start here** follows your position on this map: it shows the next stop and the time left,
   ticks each stop off as you reach it (or when you press "I'm at B"), re-routes every minute,
-  and marks the trip done when you finish.
+  re-routes at once when you leave the route (3 GPS fixes in a row more than 50 m off the
+  line), and marks the trip done when you finish.
 - **Delete trip** removes it for good, after asking.
 
 More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams, trust boundaries, data flow)
@@ -132,8 +133,9 @@ and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
   the server with planner messages (and with a Directions route that starts there), so routes
   can start from it. The model only ever sees the ref `here`, never the coordinates. It isn't
   logged; it's stored only as part of a trip you confirm, rounded to about 100 m. In trip mode
-  your position is watched continuously and sent with a re-route request once a minute and
-  at each stop, only until the trip ends.
+  your position is watched continuously and sent with a re-route request once a minute, at
+  each stop and when you leave the route, only until the trip ends. Off-route checks run in
+  the browser.
 - Planner conversations live in server memory for up to an hour of inactivity and are never
   written to the database. Each planning step leaves one trace row (tool name, outcome,
   timing, tokens): no text, no coordinates, no places.

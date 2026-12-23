@@ -12,6 +12,8 @@ export interface LocationState {
    * stop, shares it with the planner, or runs a trip (to re-route from it).
    */
   position: LatLng | null;
+  /** The browser's accuracy radius for `position` in metres, while watching; else null. */
+  accuracyM: number | null;
   /** A message to show, if any (errors). */
   message: string | null;
   /** Asks for the position; resolves with it, or null if it couldn't be found. */
@@ -26,6 +28,7 @@ export interface LocationState {
 export function useLocation(): LocationState {
   const [status, setStatus] = useState<LocationStatus>("idle");
   const [position, setPosition] = useState<LatLng | null>(null);
+  const [accuracyM, setAccuracyM] = useState<number | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
   const locate = useCallback(() => {
@@ -34,6 +37,7 @@ export function useLocation(): LocationState {
     return requestPosition(config.location)
       .then((p) => {
         setPosition(p);
+        setAccuracyM(null);
         setStatus("located");
         return p;
       })
@@ -61,8 +65,9 @@ export function useLocation(): LocationState {
     setMessage(null);
     setWatching(true);
     stopRef.current = watchPosition(
-      (p) => {
+      (p, accuracy) => {
         setPosition(p);
+        setAccuracyM(accuracy);
         setStatus("located");
       },
       (err) => {
@@ -87,5 +92,5 @@ export function useLocation(): LocationState {
     return () => clearTimeout(t);
   }, [message]);
 
-  return { status, position, message, locate, watch, stopWatching, watching, dismiss };
+  return { status, position, accuracyM, message, locate, watch, stopWatching, watching, dismiss };
 }

@@ -381,3 +381,40 @@ progress the planner produced.
 exact device position in `trip_revisions.plan`. The saver now rounds device stops everywhere
 before writing, and the reader rounds them again for trips saved before the fix. A DB test
 checks both.
+
+## 25. Off-route detection runs in the browser, against the route line
+
+**Decision.** Trip mode checks every GPS fix against the line of the route it is showing
+([offRoute.ts](../apps/web/src/features/trips/offRoute.ts)). A fix is a _miss_ when it's further
+from the line than `max(50 m, 1.5 × the fix's accuracy radius)`. After **3 misses in a row** the
+traveller is off the route: the app shows "You're off the route" and re-routes from the current
+position at once, without waiting for the minute timer. It doesn't look again until the new
+route arrives, so one detour asks for one re-route. Off-route re-routes are spaced at least
+**15 s** after the previous re-route. All three numbers are settings (`VITE_OFF_ROUTE_M`,
+`VITE_OFF_ROUTE_FIXES`, `VITE_OFF_ROUTE_MIN_GAP_MS`).
+
+Distance to the line is a point-to-segment distance on a flat projection centred on the fix.
+That's accurate to well under a metre at the distances that matter, and needs no geometry library.
+
+**Why in the browser, not `POST /api/trips/:id/progress` as STEP_BY_STEP 4.1 planned.** Trip
+progress already lives in the browser (decision 24), and so do the route line and the position.
+A progress endpoint would send every fix (about one a second) to the server just to get back
+"on route" or "off route", and the server would have to keep the current route per trip. In the
+browser, the position leaves only when a re-route is actually needed.
+
+**Trade-offs.**
+
+- _The line is Google's road centreline._ A wide road, a parking lot or a parallel service road
+  can sit 30–50 m from it. 50 m and 3 fixes in a row keep false alarms rare. The cost is that a
+  real detour is noticed only after about 3 fixes (a few seconds of driving) and 50 m.
+- _A vague fix needs a bigger miss._ An 80 m accuracy radius means 120 m off the line, so poor
+  GPS (tunnels, downtown) can't fake a detour, though it can delay spotting one.
+- _A failed re-route doesn't retry early._ The minute timer still retries. Until a route
+  arrives, detection waits, because there's no new line to judge against.
+- _Routes calls._ Each detour costs at most one extra call, and never sooner than 15 s after the
+  last one. A driver who keeps ignoring the route costs one call per detour plus the minute timer.
+- _Not covered:_ wrong direction on the right road (you're on the line, going the wrong way),
+  and a simulator. To demo it, override the location in Chrome DevTools (Sensors) during trip mode.
+
+**Fixed on the way.** Starting a new run kept the previous run's route until the first re-route
+came back. It mattered once off-route checks used that line, so a new run now clears the route.

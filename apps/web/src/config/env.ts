@@ -44,6 +44,15 @@ export const config = {
     arriveRadiusM: parseNumber("VITE_ARRIVE_RADIUS_M", env.VITE_ARRIVE_RADIUS_M, 75),
     /** In trip mode, how often the remaining route is refreshed from your position. */
     rerouteMs: parseNumber("VITE_REROUTE_MS", env.VITE_REROUTE_MS, 60_000),
+    /** In trip mode, when the position counts as off the route (and re-routes at once). */
+    offRoute: {
+      /** A GPS fix further than this from the route line is a miss (1.5 × accuracy if wider). */
+      thresholdM: parseNumber("VITE_OFF_ROUTE_M", env.VITE_OFF_ROUTE_M, 50),
+      /** Misses in a row before re-routing: one stray fix isn't a detour. */
+      fixes: parseNumber("VITE_OFF_ROUTE_FIXES", env.VITE_OFF_ROUTE_FIXES, 3),
+      /** Least time between a re-route and an off-route re-route (Routes calls are billed). */
+      minGapMs: parseNumber("VITE_OFF_ROUTE_MIN_GAP_MS", env.VITE_OFF_ROUTE_MIN_GAP_MS, 15_000),
+    },
   },
   /** Longer than the planner's whole-turn limit (PLAN_TURN_DEADLINE_MS, 30 s), so the API answers first. */
   chatTimeoutMs: parseNumber("VITE_CHAT_TIMEOUT_MS", env.VITE_CHAT_TIMEOUT_MS, 40_000),

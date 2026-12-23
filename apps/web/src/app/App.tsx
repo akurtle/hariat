@@ -41,7 +41,7 @@ export function App() {
   const directions = useDirections();
   const trips = useTrips(view === "trips");
   const running = trips.screen === "running";
-  const run = useTripRun(trips.trip, running, location.position);
+  const run = useTripRun(trips.trip, running, location.position, location.accuracyM);
   const openTrips = useCallback(() => setView("trips"), []);
 
   // The AI fallback: open the Directions form with what the user asked for.
