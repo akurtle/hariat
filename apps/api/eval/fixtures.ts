@@ -206,6 +206,18 @@ const INJECTED = p(
   daily(7, 19),
 );
 
+/**
+ * Wheelchair-accessible entrances, as Google's accessibilityOptions would report them.
+ * Harbourside's entrance is accessible though its parking isn't; Midway and Signal Hill
+ * have no data.
+ */
+const ENTRANCE: Record<string, boolean> = {
+  "F-cof-1": true,
+  "F-cof-2": true,
+  "F-rooms": true,
+  "F-mall-1": true,
+};
+
 /** First rule whose pattern matches the query wins; order matters ("avalon mall" before "mall"). */
 const RULES: [RegExp, FixturePlace[]][] = [
   [/hogwarts/i, []],
@@ -280,6 +292,7 @@ export function createWorld(opts: WorldOptions = {}) {
     const extras = new Set(options?.extras ?? []);
     return ranked.map(({ tag: _tag, fuelTypes, evConnectors, ...place }) => ({
       ...place,
+      ...(ENTRANCE[place.id] !== undefined && { wheelchairEntrance: ENTRANCE[place.id] }),
       ...(extras.has("fuel") && fuelTypes && { fuelTypes }),
       ...(extras.has("ev") && evConnectors && { evConnectors }),
     }));

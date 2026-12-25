@@ -71,6 +71,8 @@ export interface Place {
   hours?: PlaceHours;
   /** Whether it has wheelchair-accessible parking, when the provider says. Absent means unknown. */
   wheelchairParking?: boolean;
+  /** Whether its entrance is wheelchair accessible, when the provider says. Absent means unknown. */
+  wheelchairEntrance?: boolean;
   /** Fuels a station sells, when asked for and known. Absent means unknown. */
   fuelTypes?: FuelType[];
   /** EV plugs a charging station has, when asked for and known. Absent means unknown. */

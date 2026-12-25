@@ -10,6 +10,7 @@ import type {
 } from "@hariat/shared";
 import { budgetStatus, spendOf, type Budget } from "./budget";
 import { checkOpening } from "./hours";
+import { ACCESSIBILITY } from "./requirements";
 
 /**
  * The trip solver: picks which candidate fills each category stop, which
@@ -23,6 +24,8 @@ export interface SolverCandidate {
   hours?: PlaceHours;
   /** Wheelchair-accessible parking; absent when the provider doesn't say. */
   wheelchairParking?: boolean;
+  /** Wheelchair-accessible entrance; absent when the provider doesn't say. */
+  wheelchairEntrance?: boolean;
   /** Fuels sold and EV plugs; absent when unknown. */
   fuelTypes?: FuelType[];
   evConnectors?: EvConnector[];
@@ -30,7 +33,8 @@ export interface SolverCandidate {
   price?: PlacePrice;
 }
 
-export type RequirementId = "wheelchair_parking" | "fuel_type" | "ev_connector";
+export type RequirementId =
+  "wheelchair_parking" | "wheelchair_entrance" | "fuel_type" | "ev_connector";
 
 /** A fact a place must (or should) have, checked at the stops it applies to. */
 export interface PlaceRequirement {
@@ -250,11 +254,12 @@ export function evaluate(
     } else if (status === "maybe") penalty += PENALTY.maybeOverBudget;
     penalty += spend.unknown.length * PENALTY.maybeOverBudget;
   }
-  if (input.objective === "fastest") penalty += skipped.length * PENALTY.skippedOptional;
+  // Objectives that don't aim to drop stops keep an optional one unless it costs a lot.
+  if (input.objective !== "fewest_stops" && input.objective !== "lowest_fuel") {
+    penalty += skipped.length * PENALTY.skippedOptional;
+  }
 
   const elapsed = minutes(arriveMs - input.departMs);
-  const stopsVisited = visits.length - 2;
-  const metric = input.objective === "fewest_stops" ? stopsVisited * 1000 + elapsed : elapsed;
   return {
     visits,
     skipped,
@@ -266,8 +271,57 @@ export function evaluate(
     detourMinutes,
     mustBroken,
     penalty,
-    cost: metric + penalty,
+    cost: metricOf(input, visits, elapsed, meters) + penalty,
   };
+}
+
+/**
+ * What the objective ranks by, in minutes. The lexicographic ones (fewest stops, lowest
+ * fuel, accessible) put their own measure first, worth 1000 a unit, and time breaks ties.
+ * Balanced starts as the time and is re-scored once every option is known (solve()).
+ */
+function metricOf(input: SolveInput, visits: Visit[], elapsed: number, meters: number): number {
+  switch (input.objective) {
+    case "fewest_stops":
+      return (visits.length - 2) * 1000 + elapsed;
+    case "lowest_fuel":
+      // Distance stands in for fuel; to the nearest 100 m, so near-equal drives tie.
+      return Math.round(meters / 100) * 1000 + elapsed;
+    case "accessible":
+      return accessibilityGaps(input, visits) * 1000 + elapsed;
+    default:
+      return elapsed;
+  }
+}
+
+/**
+ * How far the visited places fall short of accessible: 2 for each feature Google says
+ * is missing (an entrance, parking), 1 for each it doesn't say. 0 is fully accessible.
+ */
+export function accessibilityGaps(input: SolveInput, visits: Visit[]): number {
+  let gaps = 0;
+  for (const req of input.requirements) {
+    if (!ACCESSIBILITY.includes(req.id)) continue;
+    for (const { has } of requirementAt(input, req, visits)) {
+      gaps += has === false ? 2 : has === undefined ? 1 : 0;
+    }
+  }
+  return gaps;
+}
+
+/**
+ * Balanced: time and distance weighted equally, each against the best any option
+ * achieves, so 10% more driving costs as much as 10% more time. In minutes.
+ */
+function balance(input: SolveInput, all: Option[]) {
+  if (all.length === 0) return;
+  const elapsed = (o: Option) => minutes(o.arriveMs - input.departMs);
+  const minTime = Math.min(...all.map(elapsed));
+  const minMeters = Math.min(...all.map((o) => o.meters));
+  for (const o of all) {
+    const distance = minMeters > 0 ? minTime * (o.meters / minMeters) : elapsed(o);
+    o.cost = (elapsed(o) + distance) / 2 + o.penalty;
+  }
 }
 
 /** Legs between consecutive visits from the travel table; null if any pair has no route. */
@@ -366,6 +420,7 @@ export function solve(input: SolveInput): SolveResult {
     }
   }
 
+  if (input.objective === "balanced") balance(input, all);
   const byCost = (a: Option, b: Option) => a.cost - b.cost || a.arriveMs - b.arriveMs;
   const feasible = all.filter((o) => o.mustBroken.length === 0).sort(byCost);
   if (feasible.length > 0) {

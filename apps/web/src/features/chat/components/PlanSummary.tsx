@@ -32,6 +32,13 @@ const PLUG: Record<EvConnector, string> = {
   nacs: "NACS (Tesla)",
 };
 
+const OBJECTIVE: Record<Exclude<PlanView["objective"], "fastest">, string> = {
+  fewest_stops: "Fewest stops",
+  lowest_fuel: "Lowest fuel (least driving)",
+  accessible: "Most accessible",
+  balanced: "Balance time and distance",
+};
+
 /** Currencies written with a plain "$", as the card's budget check writes them. */
 const DOLLARS = new Set(["CAD", "USD", "AUD", "NZD"]);
 
@@ -66,7 +73,7 @@ function constraintsOf(plan: PlanView): string[] {
     out.push(`Budget ${sum}${people > 1 ? ` for ${people}` : ""} (${strength})`);
   }
   if (plan.order === "flexible") out.push("Any order");
-  if (plan.objective === "fewest_stops") out.push("Fewest stops");
+  if (plan.objective !== "fastest") out.push(OBJECTIVE[plan.objective]);
   return out;
 }
 

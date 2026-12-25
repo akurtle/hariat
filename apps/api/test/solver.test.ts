@@ -587,3 +587,113 @@ describe("trip solver: budget", () => {
     expect(checksFor(i, r.best, TZ, { tolls: true })[0]).toMatchObject({ status: "unknown" });
   });
 });
+
+describe("trip solver: objectives", () => {
+  // SYNTHETIC: Bean There is fast but far (a highway loop); Grounds is the shortest but
+  // slow; Corner Cafe is in between. [minutes, km] per leg.
+  const ROADS: Record<string, [number, number]> = {
+    "A>B": [20, 6],
+    "A>c1": [5, 6],
+    "c1>B": [18, 10],
+    "A>c2": [12, 3],
+    "c2>B": [20, 4],
+    "A>c3": [6, 4],
+    "c3>B": [18, 4],
+  };
+  const roads = (a: string, b: string) => {
+    const r = ROADS[`${a}>${b}`];
+    return r ? { seconds: r[0] * 60, meters: r[1] * 1000 } : null;
+  };
+  const cafes = (over: Partial<SolverStop> = {}) =>
+    coffee({
+      kind: "coffee",
+      candidates: [
+        {
+          ref: "c1",
+          name: "Bean There",
+          hours: always,
+          wheelchairEntrance: true,
+          wheelchairParking: false,
+        },
+        {
+          ref: "c2",
+          name: "Grounds",
+          hours: always,
+          wheelchairEntrance: true,
+          wheelchairParking: true,
+        },
+        { ref: "c3", name: "Corner Cafe", hours: always },
+      ],
+      ...over,
+    });
+  const run = (objective: SolveInput["objective"], over: Partial<SolveInput> = {}) => {
+    const i = input({ stops: [origin, cafes(), destination], travel: roads, objective, ...over });
+    const r = solve(i);
+    if (r.status !== "solved") throw new Error("unsolved");
+    return {
+      i,
+      r,
+      name: r.best.visits[1]?.candidate.name,
+      why: reasonsFor(i, r.best, r.all, r.considered, TZ),
+    };
+  };
+
+  it("fastest takes the highway loop", () => {
+    expect(run("fastest").name).toBe("Bean There");
+  });
+
+  it("lowest fuel takes the least driving, and says what it costs in time", () => {
+    const { name, why } = run("lowest_fuel");
+    expect(name).toBe("Grounds");
+    expect(why).toEqual([
+      "Least driving of 3 options compared: 7.0 km, arrives 12:47 pm.",
+      "The fastest option arrives 9 min sooner but drives 9.0 km more.",
+      "Picked Grounds for the coffee stop: 1.0 km less driving than Corner Cafe.",
+    ]);
+  });
+
+  it("lowest fuel leaves out an optional stop that adds driving", () => {
+    const { r, why } = run("lowest_fuel", {
+      stops: [origin, cafes({ required: false }), destination],
+    });
+    expect(r.best.visits.map((v) => v.candidate.name)).toEqual(["Home", "Office"]);
+    expect(why).toContain("Left out the coffee stop: it adds 1.0 km of driving.");
+    // Fastest keeps it: it only adds a few minutes.
+    const fast = run("fastest", { stops: [origin, cafes({ required: false }), destination] });
+    expect(fast.r.best.visits).toHaveLength(3);
+  });
+
+  it("balanced weighs time and distance against the best of each", () => {
+    const { name, why } = run("balanced");
+    expect(name).toBe("Corner Cafe");
+    expect(why.slice(0, 3)).toEqual([
+      "Balances time and distance of 3 options compared: 8.0 km, arrives 12:39 pm.",
+      "1 min slower than the fastest option, with 8.0 km less driving.",
+      "8 min sooner than the shortest option, for 1.0 km more driving.",
+    ]);
+  });
+
+  it("accessible puts Google's accessibility data first, with a check for each feature", () => {
+    const plan = { objective: "accessible" as const, mode: "drive" as const };
+    const { i, r, name, why } = run("accessible", {
+      requirements: requirementsOf(NONE, plan),
+    });
+    expect(name).toBe("Grounds");
+    expect(why).toContain(
+      "The fastest option arrives 9 min sooner, at places Google lists as less accessible.",
+    );
+    expect(why).toContain("Passed over Bean There: no wheelchair-accessible parking.");
+    expect(why).toContain(
+      "Picked Grounds for the coffee stop: Google lists more wheelchair access there than at Corner Cafe.",
+    );
+    expect(checksFor(i, r.best, TZ).map((c) => [c.label, c.strength, c.status])).toEqual([
+      // The Office has no data, so neither check can be met.
+      ["Wheelchair-accessible entrance", "prefer", "unknown"],
+      ["Wheelchair-accessible parking", "prefer", "unknown"],
+    ]);
+    // Walking: only the entrance counts.
+    expect(
+      requirementsOf(NONE, { objective: "accessible", mode: "walk" }).map((q) => q.id),
+    ).toEqual(["wheelchair_entrance"]);
+  });
+});

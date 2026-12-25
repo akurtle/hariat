@@ -43,6 +43,9 @@ export class PlaceRegistry {
       provider: place.provider ?? "photon",
       ...(place.hours ? { hours: place.hours } : {}),
       ...(place.wheelchairParking !== undefined && { wheelchairParking: place.wheelchairParking }),
+      ...(place.wheelchairEntrance !== undefined && {
+        wheelchairEntrance: place.wheelchairEntrance,
+      }),
       ...(place.fuelTypes && { fuelTypes: place.fuelTypes }),
       ...(place.evConnectors && { evConnectors: place.evConnectors }),
       ...(place.price && { price: place.price }),

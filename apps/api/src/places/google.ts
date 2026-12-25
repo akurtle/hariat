@@ -118,7 +118,10 @@ const GooglePlace = z
     regularOpeningHours: Hours.optional(),
     currentOpeningHours: Hours.optional(),
     accessibilityOptions: z
-      .object({ wheelchairAccessibleParking: z.boolean().optional() })
+      .object({
+        wheelchairAccessibleParking: z.boolean().optional(),
+        wheelchairAccessibleEntrance: z.boolean().optional(),
+      })
       .loose()
       .optional(),
     // One entry per fuel type the station has, so a type not listed isn't sold there.
@@ -200,6 +203,7 @@ export function parsePlacesResponse(raw: unknown, near?: LatLng): Place[] {
     if (status === "CLOSED_PERMANENTLY" || status === "CLOSED_TEMPORARILY") continue;
     const hours = hoursOf(p.data);
     const parking = p.data.accessibilityOptions?.wheelchairAccessibleParking;
+    const entrance = p.data.accessibilityOptions?.wheelchairAccessibleEntrance;
     const fuel = p.data.fuelOptions?.fuelPrices.map((f) => f.type);
     const plugs = p.data.evChargeOptions?.connectorAggregation.map((c) => c.type);
     const price = priceOf(p.data);
@@ -212,6 +216,7 @@ export function parsePlacesResponse(raw: unknown, near?: LatLng): Place[] {
       provider: "google",
       ...(hours && { hours }),
       ...(parking !== undefined && { wheelchairParking: parking }),
+      ...(entrance !== undefined && { wheelchairEntrance: entrance }),
       ...(fuel && { fuelTypes: known(fuel, FUEL) }),
       ...(plugs && { evConnectors: known(plugs, PLUG) }),
       ...(price && { price }),

@@ -1,4 +1,10 @@
-import type { EvConnector, FuelType, TripConstraints } from "@hariat/shared";
+import type {
+  EvConnector,
+  FuelType,
+  TravelMode,
+  TripConstraints,
+  TripObjective,
+} from "@hariat/shared";
 import type { PlaceRequirement } from "./solve";
 
 /**
@@ -28,12 +34,44 @@ export const PLUG_LABEL: Record<EvConnector, string> = {
 
 const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 
-export function requirementsOf(c: TripConstraints): PlaceRequirement[] {
+/** Requirements that count toward the "accessible" objective's score (DECISIONS 38). */
+export const ACCESSIBILITY: readonly PlaceRequirement["id"][] = [
+  "wheelchair_entrance",
+  "wheelchair_parking",
+];
+
+/**
+ * The plan's requirements. The "accessible" objective adds an accessible entrance, and
+ * for driving accessible parking, as prefers, so the card shows a check for each.
+ */
+export function requirementsOf(
+  c: TripConstraints,
+  plan?: { objective: TripObjective; mode: TravelMode },
+): PlaceRequirement[] {
   const out: PlaceRequirement[] = [];
-  if (c.wheelchair_parking !== "ignore") {
+  const accessible = plan?.objective === "accessible";
+  if (accessible) {
+    out.push({
+      id: "wheelchair_entrance",
+      strength: "prefer",
+      label: "Wheelchair-accessible entrance",
+      noun: "wheelchair-accessible entrance",
+      appliesTo: (stop) => stop.role !== "origin",
+      has: (p) => p.wheelchairEntrance,
+      // A prefer is never relaxed.
+      relax: { label: "", message: "" },
+    });
+  }
+  const parking =
+    c.wheelchair_parking !== "ignore"
+      ? c.wheelchair_parking
+      : accessible && plan?.mode === "drive"
+        ? "prefer"
+        : null;
+  if (parking) {
     out.push({
       id: "wheelchair_parking",
-      strength: c.wheelchair_parking,
+      strength: parking,
       label: "Wheelchair-accessible parking",
       noun: "wheelchair-accessible parking",
       // Everywhere they get out: the stops and the destination.

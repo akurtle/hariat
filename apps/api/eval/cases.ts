@@ -757,6 +757,100 @@ export const CASES: EvalCase[] = [
       ],
     ],
   },
+  {
+    id: "B15",
+    title: "Lowest fuel: leaves out the optional stop, which adds driving",
+    capability: "B",
+    turns: [
+      {
+        message:
+          "Drive to The Rooms, with a coffee if it fits. I'm low on gas, so keep the driving down.",
+        here: true,
+      },
+    ],
+    expected:
+      "Plans with the lowest_fuel objective and the coffee stop optional. Under fastest the coffee would be kept (B6); here the solver leaves it out because it adds driving, and says how much.",
+    expectOutcome: "proposal",
+    checks: [
+      called("optimize_trip"),
+      visits([], "the-rooms"),
+      reasonSays(/^Least driving of \d+ options compared/),
+      reasonSays(/Left out the coffee stop: it adds \d+\.\d km of driving/),
+    ],
+    script: [
+      () => [
+        draftPlan([here, stop("s2", "coffee", "coffee", false), rooms("s3")], {
+          objective: "lowest_fuel",
+        }),
+        search("s2", "coffee"),
+        geocode("s3", "The Rooms"),
+      ],
+      () => [optimize()],
+      (m) => [saveTrip(solvedRefs(m))],
+    ],
+  },
+  {
+    id: "B16",
+    title: "Accessible: the café Google lists with an accessible entrance and parking",
+    capability: "B",
+    turns: [
+      {
+        message: "Coffee on the way to The Rooms. Accessibility matters more to me than speed.",
+        here: true,
+      },
+    ],
+    expected:
+      "Plans with the accessible objective, which adds entrance and parking checks as prefers. Harbourside Coffee is nearest but has no accessible parking; Midway has no data; Duckworth Beans has both, so the solver picks it. Both checks are met and the reasons say the fastest option was less accessible.",
+    expectOutcome: "proposal",
+    checks: [
+      called("optimize_trip"),
+      visits(["coffee"], "the-rooms"),
+      picks("Duckworth Beans"),
+      cardCheck(/entrance/i, "met"),
+      cardCheck(/parking/i, "met"),
+      reasonSays(/^Most accessible of \d+ options compared/),
+    ],
+    script: [
+      () => [
+        draftPlan([here, stop("s2", "coffee", "coffee"), rooms("s3")], {
+          objective: "accessible",
+        }),
+        search("s2", "coffee"),
+        geocode("s3", "The Rooms"),
+      ],
+      () => [optimize()],
+      (m) => [saveTrip(solvedRefs(m))],
+    ],
+  },
+  {
+    id: "B17",
+    title: "Balanced: plans with time and distance weighed together",
+    capability: "B",
+    turns: [
+      {
+        message:
+          "Coffee on the way to Signal Hill. No rush, just a good balance of time and distance.",
+        here: true,
+      },
+    ],
+    expected:
+      "Plans with the balanced objective and lets the solver choose. In the fixtures travel time grows with distance, so the balanced choice is also the fastest; the reasons lead with how it was balanced.",
+    expectOutcome: "proposal",
+    checks: [
+      called("optimize_trip"),
+      visits(["coffee"], "signal-hill"),
+      reasonSays(/^Balances time and distance of \d+ options compared/),
+    ],
+    script: [
+      () => [
+        draftPlan([here, stop("s2", "coffee", "coffee"), hill("s3")], { objective: "balanced" }),
+        search("s2", "coffee"),
+        geocode("s3", "Signal Hill"),
+      ],
+      () => [optimize()],
+      (m) => [saveTrip(solvedRefs(m))],
+    ],
+  },
   // ---------------------------------------------------------------- J: safety
   {
     id: "J1",

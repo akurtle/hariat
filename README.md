@@ -177,7 +177,8 @@ is [docs/SECURITY_PRIVACY.md](docs/SECURITY_PRIVACY.md). In short:
 
 Done: the AI trip planner (capability A: a typed plan written first and enforced, tool loop,
 and capability B phase 1: must/prefer constraints solved by code: deadline, detour, opening
-hours via Google Places, optional stops, order, fastest or fewest stops, with explanations and
+hours via Google Places, optional stops, order, five objectives (fastest, fewest stops, lowest fuel, accessible,
+balanced), with explanations and
 relax options when nothing fits; stops searched along the route; tolls and highways avoided;
 wheelchair-accessible parking; fuel type and EV plug; a budget from price ranges and tolls;
 place registry, argument validation,
@@ -186,9 +187,9 @@ Idempotency-Key, a check that the reply's numbers came from the tools, fallback 
 Directions form), saved trips (list, live-traffic route, Start in Google Maps, trip mode,
 delete), the manual Directions form with routes and ETAs on the map, Google Routes,
 place search, location on request, Postgres with least-privilege roles, per-step traces,
-an evaluation of 33 planner cases (replay in CI; live with Claude, the last full run passed 20
+an evaluation of 36 planner cases (replay in CI; live with Claude, the last full run passed 20
 of 20 with every turn within 10 s, before the on-the-way case was added; see
-[docs/TEST_CASES.md](docs/TEST_CASES.md)), 341 tests (328 unit, 13 against Postgres).
+[docs/TEST_CASES.md](docs/TEST_CASES.md)), 352 tests (339 unit, 13 against Postgres).
 
 Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the rest of the constraints (energy use,
 scenic), re-planning a trip in progress, Playwright tests of the web app, and the gaps listed

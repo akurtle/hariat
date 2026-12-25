@@ -103,7 +103,7 @@ export interface PlanOpts {
   rules?: { before: string; after: string }[];
   arriveBy?: string;
   openOnArrival?: "must" | "prefer" | "ignore";
-  objective?: "fastest" | "fewest_stops";
+  objective?: "fastest" | "fewest_stops" | "lowest_fuel" | "accessible" | "balanced";
   avoid?: ("tolls" | "highways")[];
   wheelchairParking?: "must" | "prefer" | "ignore";
   fuel?: string;
