@@ -290,7 +290,7 @@ export const NODES: ArchNode[] = [
     y: 460,
     w: CHIP.w,
     h: CHIP.h,
-    what: "optimize_trip: picks the places, optional stops and order that meet every must at the least cost, from Route Matrix times and opening hours. It explains the choice, or says why nothing fits and what to relax.",
+    what: "optimize_trip: picks the places, optional stops and order that meet every must at the least cost, from Route Matrix times and Google's place data: opening hours, wheelchair-accessible parking, fuel types, EV plugs and price ranges (plus the route's tolls for a budget). It explains the choice, or says why nothing fits and what to relax.",
     where: ["apps/api/src/solver"],
   },
   {
