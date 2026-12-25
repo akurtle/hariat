@@ -27,6 +27,7 @@ const PLACES: Record<string, Place[]> = {
       lng: -52.71,
       provider: "google",
       hours: never,
+      wheelchairParking: true,
     },
     {
       id: "G2",
@@ -36,6 +37,7 @@ const PLACES: Record<string, Place[]> = {
       lng: -52.7,
       provider: "google",
       hours: always,
+      wheelchairParking: false,
     },
   ],
   "signal hill": [
@@ -46,6 +48,7 @@ const PLACES: Record<string, Place[]> = {
       lat: 47.5701,
       lng: -52.6819,
       provider: "google",
+      wheelchairParking: true,
     },
   ],
 };
@@ -183,6 +186,34 @@ function setup(...steps: Step[]) {
 }
 
 describe("planner: optimize_trip", () => {
+  it("passes wheelchair parking to the solver: a must skips the café without it", async () => {
+    const planner = setup(
+      (m) => [coffeeTrip({ wheelchair_parking: "must" }), ...SEARCH(m)],
+      () => [toolUse("optimize_trip", { choices: [] })],
+      (m) => [
+        toolUse("save_trip", {
+          title: "Coffee, then the hill",
+          stop_refs: lastResult(m).body.stop_refs,
+          mode: "drive",
+        }),
+      ],
+    );
+    const res = await planner.turn({
+      message: "Coffee on the way to Signal Hill; I need accessible parking",
+      here: HERE,
+      utcOffsetMinutes: 0,
+    });
+    const p = res.proposal!;
+    expect(p.stops.map((s) => s.name)).toEqual(["Your location", "Closed Cafe", "Signal Hill"]);
+    expect(p.solution!.checks).toContainEqual(
+      expect.objectContaining({ label: "Wheelchair-accessible parking", status: "met" }),
+    );
+    expect(p.solution!.reasons).toContain(
+      "Passed over Open Cafe: no wheelchair-accessible parking.",
+    );
+    expect(res.plan!.constraints.wheelchair_parking).toBe("must");
+  });
+
   it("lets the solver choose the stop, then proposes its answer with checks and reasons", async () => {
     const planner = setup(
       (m) => [

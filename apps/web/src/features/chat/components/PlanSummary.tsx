@@ -32,6 +32,7 @@ function constraintsOf(plan: PlanView): string[] {
     );
   if (c.open_on_arrival !== "ignore") out.push(`Stops open on arrival (${c.open_on_arrival})`);
   for (const a of c.avoid) out.push(a === "tolls" ? "No tolls" : "No highways");
+  if (c.wheelchair_parking !== "ignore") out.push(`Wheelchair parking (${c.wheelchair_parking})`);
   if (plan.order === "flexible") out.push("Any order");
   if (plan.objective === "fewest_stops") out.push("Fewest stops");
   return out;

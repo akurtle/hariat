@@ -77,6 +77,7 @@ const input = (over: Partial<SolveInput> = {}): SolveInput => ({
   arriveBy: null,
   maxDetour: null,
   openOnArrival: "ignore",
+  wheelchairParking: "ignore",
   objective: "fastest",
   departMs: NOON,
   maxWaitMinutes: 30,
@@ -290,6 +291,70 @@ describe("trip solver", () => {
     );
     expect(r.considered).toBe(100);
     expect(r.truncated).toBe(true);
+  });
+});
+
+describe("trip solver: wheelchair parking", () => {
+  const stopsWith = (c1?: boolean, c2?: boolean, office?: boolean): SolverStop[] => [
+    origin,
+    coffee({
+      candidates: [
+        { ref: "c1", name: "Bean There", hours: always, wheelchairParking: c1 },
+        { ref: "c2", name: "Grounds", hours: always, wheelchairParking: c2 },
+      ],
+    }),
+    { ...destination, candidates: [{ ref: "B", name: "Office", wheelchairParking: office }] },
+  ];
+
+  it("a must skips the faster place that has none, says why, and checks every place", () => {
+    const i = input({ stops: stopsWith(false, true, true), wheelchairParking: "must" });
+    const r = solve(i);
+    expect(refs(r)).toEqual(["A", "c2", "B"]);
+    if (r.status !== "solved") throw new Error("unsolved");
+    expect(reasonsFor(i, r.best, r.all, r.considered, TZ)).toContain(
+      "Passed over Bean There: no wheelchair-accessible parking.",
+    );
+    expect(checksFor(i, r.best, TZ)).toEqual([
+      {
+        label: "Wheelchair-accessible parking",
+        strength: "must",
+        status: "met",
+        detail: "Accessible parking at all 2 places you stop",
+      },
+    ]);
+  });
+
+  it("unknown parking isn't a broken must, but the check says it couldn't tell", () => {
+    const i = input({ stops: stopsWith(undefined, undefined, true), wheelchairParking: "must" });
+    const r = solve(i);
+    expect(refs(r)).toEqual(["A", "c1", "B"]);
+    if (r.status !== "solved") throw new Error("unsolved");
+    expect(checksFor(i, r.best, TZ)[0]).toMatchObject({
+      status: "unknown",
+      detail: "No parking information for Bean There",
+    });
+  });
+
+  it("prefer weighs it against time; ignore doesn't look", () => {
+    const prefer = solve(input({ stops: stopsWith(false, true), wheelchairParking: "prefer" }));
+    expect(refs(prefer)).toEqual(["A", "c2", "B"]);
+    const ignore = solve(input({ stops: stopsWith(false, true), wheelchairParking: "ignore" }));
+    expect(refs(ignore)).toEqual(["A", "c1", "B"]);
+  });
+
+  it("when no place has it, explains and offers to go anyway", () => {
+    const i = input({ stops: stopsWith(false, false, true), wheelchairParking: "must" });
+    const r = solve(i);
+    expect(r.status).toBe("infeasible");
+    if (r.status !== "infeasible") throw new Error("solved");
+    const out = infeasibleOf(i, r.nearest, r.all, TZ);
+    expect(out.reasons).toEqual(["Bean There has no wheelchair-accessible parking."]);
+    expect(out.options.map((o) => o.label)).toContain("Go even without accessible parking");
+  });
+
+  it("a destination without it breaks the must too", () => {
+    const r = solve(input({ stops: stopsWith(true, true, false), wheelchairParking: "must" }));
+    expect(r.status).toBe("infeasible");
   });
 });
 

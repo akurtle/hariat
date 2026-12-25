@@ -100,6 +100,8 @@ export const TripConstraints = z
     open_on_arrival: z.enum(["must", "prefer", "ignore"]),
     /** Roads to stay off when driving ("no tolls", "avoid the highway"); empty if not asked. */
     avoid: z.array(RouteAvoid).max(2).default([]),
+    /** Wheelchair-accessible parking at each place they get out (stops and destination). */
+    wheelchair_parking: z.enum(["must", "prefer", "ignore"]).default("ignore"),
   })
   .strict();
 export type TripConstraints = z.infer<typeof TripConstraints>;
@@ -189,6 +191,8 @@ export interface PlanPlace {
   provider: "google" | "photon" | "device";
   /** Opening hours, when the provider knows them. */
   hours?: PlaceHours;
+  /** Wheelchair-accessible parking, when the provider says. Absent means unknown. */
+  wheelchairParking?: boolean;
   /** The geocoder's own id (OpenStreetMap), or "device" for "Your location". */
   providerId: string;
   name: string;

@@ -34,6 +34,7 @@ export class PlaceRegistry {
       lng: place.lng,
       provider: place.provider ?? "photon",
       ...(place.hours ? { hours: place.hours } : {}),
+      ...(place.wheelchairParking !== undefined && { wheelchairParking: place.wheelchairParking }),
     };
     this.byRef.set(entry.ref, entry);
     this.byProviderId.set(place.id, entry.ref);
