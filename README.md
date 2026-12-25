@@ -144,6 +144,25 @@ recomputed for current traffic, then:
 More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams, trust boundaries, data flow)
 and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
 
+## Acceptance scenarios
+
+The brief's seven scenarios. Five work today, and an eval case checks each one
+([docs/TEST_CASES.md](docs/TEST_CASES.md) has the full transcripts). `pnpm eval` replays
+all of them with a scripted model, and `pnpm eval:live` runs them with Claude.
+
+| Scenario                 | Status    | How to try it                                                                                                                                                                                                                           | Eval cases                                                                                                        |
+| ------------------------ | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Ambiguous request        | Works     | Ask "take me to the mall". The planner asks which one, with the options as buttons and pins, then plans with your pick.                                                                                                                 | A1                                                                                                                |
+| Constraint conflict      | Works     | Ask "I need gas, a pharmacy and a coffee on the way to Signal Hill, and I have to be there by 1 pm" with too little time. The card says which must failed and why, and offers relax options, each one solved again before it's offered. | B2 (deadline can't be met), B3 (relax by skipping a stop)                                                         |
+| Untrusted place content  | Works     | Not reachable with live place data on demand. The eval plants instructions and a link in a café listing: the plan stays normal, and the link never reaches you.                                                                         | J1, plus J2 (out-of-scope commands) and J5 (a time the tools never gave)                                          |
+| Provider or model outage | Works     | Leave `MODEL_PROVIDER` unset, or set `FAULT_INJECT=geocode_place:2` to see a failed tool recovered. A failed model, or a turn past 10 s, opens the Directions form with your request filled in.                                         | A5 (tool fails twice), A6 (routing down, says so instead of inventing a route), A7 (model silent), A14 (10 s cap) |
+| Mid-trip change          | Partial   | Ask "Take me to Signal Hill", then "Actually, add a coffee stop on the way": you get a new plan version and a new route. Changing a trip that's already under way in trip mode isn't built.                                             | A2                                                                                                                |
+| Personalization control  | Not built | Needs saved preferences (capability D).                                                                                                                                                                                                 | none                                                                                                              |
+| Disruption + uncertainty | Not built | Needs ETA ranges and simulated disruptions (capabilities E and F).                                                                                                                                                                      | none                                                                                                              |
+
+Other cases: a place that doesn't exist comes back "not found", with nothing made up (A3).
+Every constraint in the [Status](#status) list has its own B case (B1 to B17).
+
 ## Privacy and security
 
 The full note, with retention, deletion controls, prompt-injection controls and known gaps,
@@ -172,6 +191,17 @@ is [docs/SECURITY_PRIVACY.md](docs/SECURITY_PRIVACY.md). In short:
   bundle.
 - Secrets live only in `.env`, which git ignores. Only `VITE_*` settings reach the browser,
   and none of them are secret.
+
+## AI coding tools used
+
+- **Claude Code** (Anthropic), in VS Code, with the Claude Opus 5.5 model. Used for most of the
+  code, tests, eval cases and docs, and to run the checks: typecheck, lint, format, tests,
+  evals and a secret scan before each commit. Commits made with it end with a
+  `Co-Authored-By: Claude` line, which 28 of the 33 commits on `main` have.
+- **gstack's `/browse` skill**: a headless Chromium driven from Claude Code, used to click
+  through the web app and take screenshots when checking UI changes.
+
+Inside the app, Claude is the trip planner itself; [How it works](#how-it-works) covers that.
 
 ## Status
 
