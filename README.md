@@ -18,7 +18,7 @@ Built for the Hariat Technologies Associate AI Engineer assessment (see [Status]
 | Stop durations                                       | **Estimates** from a fixed table (coffee 15 min, fuel 10 min, …), labelled as estimates.                                                                                                    |
 | Saved trips                                          | **Real** rows in Postgres, listed in the **Trips** tab, but owned by a shared **demo user** until sign-in exists.                                                                           |
 | Starting a trip                                      | **Google Maps** (real turn-by-turn), or **trip mode** in the app: real position and live re-routing, but arrival is judged by a 75 m radius and there's no voice guidance.                  |
-| Your location                                        | **Real**, from the browser, only after you tap the locate button.                                                                                                                           |
+| Your location                                        | **Real**, from the browser, after you tap the locate button or **Use my location**. Used without asking only if you allowed it before and a trip needs a start.                             |
 | Routes, travel times, traffic                        | **Real** from the Google Routes API when `ROUTING_PROVIDER=google` (traffic-aware when driving), drawn on the map from the Directions tab. Off by default.                                  |
 | Constraints (deadline, detour, opening hours, order) | **Computed** by a deterministic solver on Google Route Matrix times; Claude only reads them from your message. Traffic is a snapshot at departure.                                          |
 
@@ -137,7 +137,10 @@ and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
 
 ## Privacy and security
 
-- Location is asked for only on tap and held in memory. Once you've shared it, it goes to
+- Location is asked for only when you tap the locate button or **Use my location** (offered
+  when you ask for a trip without saying where from). If you allowed it on an earlier visit,
+  that offer uses it without asking; if you blocked it, the app doesn't ask. It's held in
+  memory. Once you've shared it, it goes to
   the server with planner messages (and with a Directions route that starts there), so routes
   can start from it. The model only ever sees the ref `here`, never the coordinates. It isn't
   logged; it's stored only as part of a trip you confirm, rounded to about 100 m. In trip mode

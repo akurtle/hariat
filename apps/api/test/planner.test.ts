@@ -448,6 +448,48 @@ describe("planner: the backend validates every tool call", () => {
   });
 });
 
+describe("planner: offering to share the location", () => {
+  const askStart = (offer: boolean) => () => [
+    toolUse("ask_clarification", {
+      question: "Where will you be starting from?",
+      option_refs: [],
+      offer_location: offer,
+    }),
+  ];
+
+  it('offers it when a plan needed "here" and none was shared', async () => {
+    const model = scripted(() => [HILL_PLAN()], askStart(false));
+    const res = await setup(model).planner.turn({ message: "Take me to Signal Hill" });
+    expect(res.clarification?.question).toMatch(/starting from/);
+    expect(res.askLocation).toBe(true);
+  });
+
+  it("offers it when the model asks for the start before drafting", async () => {
+    const res = await setup(scripted(askStart(true))).planner.turn({ message: "Signal Hill" });
+    expect(res.askLocation).toBe(true);
+  });
+
+  it("offers it when the model answers in plain text after the plan was refused", async () => {
+    const model = scripted(
+      () => [HILL_PLAN()],
+      () => [text("Where are you starting from?")],
+    );
+    const res = await setup(model).planner.turn({ message: "Take me to Signal Hill" });
+    expect(res.askLocation).toBe(true);
+  });
+
+  it("doesn't offer it for other questions, or once a location is shared", async () => {
+    const other = await setup(scripted(askStart(false))).planner.turn({ message: "x" });
+    expect(other.askLocation).toBeUndefined();
+
+    const shared = await setup(scripted(askStart(true))).planner.turn({
+      message: "x",
+      here: HERE,
+    });
+    expect(shared.askLocation).toBeUndefined();
+  });
+});
+
 describe("planner: the typed plan comes first", () => {
   /** Runs one batch of calls as the model's first step and returns their results. */
   async function firstResults(calls: Block[], here = true) {
@@ -507,7 +549,7 @@ describe("planner: the typed plan comes first", () => {
 
   it('rejects "here" when the traveller hasn\'t shared their location', async () => {
     const [r] = await firstResults([HILL_PLAN()], false);
-    expect(r).toMatchObject({ isError: true, body: { error: "invalid_plan" } });
+    expect(r).toMatchObject({ isError: true, body: { error: "needs_location" } });
     expect(r!.body.message).toMatch(/hasn't shared their location/);
   });
 

@@ -322,6 +322,13 @@ export function createPlanner(deps: PlannerDeps): Planner {
           (b): b is Anthropic.Beta.BetaToolUseBlock => b.type === "tool_use",
         );
 
+        // Offer to share the location only while none is shared, and only when a plan
+        // needed it or the model asked for the start (never on the model's say alone
+        // once a location exists).
+        const askLocation = (asked = false) =>
+          !session.registry.has("here") &&
+          (asked || steps.some((s) => s.errorCode === "needs_location"));
+
         if (toolUses.length === 0) {
           session.notes = [];
           const plan = planView(session);
@@ -338,6 +345,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
             source: "ai",
             steps: steps.map(publicStep),
             ...(plan && { plan }),
+            ...(askLocation() && { askLocation: true }),
           };
         }
 
@@ -383,6 +391,8 @@ export function createPlanner(deps: PlannerDeps): Planner {
             source: "ai",
             steps: steps.map(publicStep),
             ...(plan && { plan }),
+            ...(clarification &&
+              askLocation(outcomes.some((o) => o.success?.askLocation)) && { askLocation: true }),
             ...(clarification
               ? { clarification }
               : proposal

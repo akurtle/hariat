@@ -30,14 +30,35 @@ export function kindFromCode(code: number): LocationErrorKind {
   return "unavailable";
 }
 
+/**
+ * What the browser will do if asked for the position: answer straight away
+ * (granted), show its prompt (prompt), or refuse (denied). "unknown" when the
+ * browser can't say (no Permissions API, e.g. older Safari): treat it like prompt.
+ * Never shows a prompt itself.
+ */
+export type LocationPermission = "granted" | "prompt" | "denied" | "unknown";
+
+export async function locationPermission(
+  permissions: Pick<Permissions, "query"> | undefined = globalThis.navigator?.permissions,
+): Promise<LocationPermission> {
+  if (!permissions) return "unknown";
+  try {
+    const { state } = await permissions.query({ name: "geolocation" });
+    return state === "granted" || state === "denied" ? state : "prompt";
+  } catch {
+    return "unknown";
+  }
+}
+
 interface Options {
   timeoutMs: number;
   maxAgeMs: number;
 }
 
 /**
- * Ask the browser for the current position once. Call this only from a user
- * action: browsers show the permission prompt at that moment.
+ * Ask the browser for the current position once. Call it only when the user has
+ * asked for something that needs it (the locate button, or a trip request with no
+ * start): the browser shows its permission prompt at that moment.
  */
 export function requestPosition({ timeoutMs, maxAgeMs }: Options): Promise<LatLng> {
   if (!window.isSecureContext || !("geolocation" in navigator)) {

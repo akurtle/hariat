@@ -288,6 +288,11 @@ export interface PlanResponse {
   reply: string;
   source: PlanSource;
   fallbackReason?: FallbackReason | "deadline" | "step_limit";
+  /**
+   * The planner needs a starting point and the traveller hasn't shared their location:
+   * the app offers to share it. Set by the server only while no location is shared.
+   */
+  askLocation?: boolean;
   steps: PlanStep[];
   /** The typed plan the model is working to, when it has written one. */
   plan?: PlanView;

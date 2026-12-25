@@ -503,3 +503,47 @@ doesn't have Places enabled yet). An optional coffee stop with a late deadline i
 café is picked. A deadline 18 minutes away with a required coffee comes back infeasible with
 "arrive by 9:45 pm instead" and "skip the coffee stop (arrive 9:26 pm)". Choosing the skip
 revises the plan, and the new trip meets the deadline. About 10 s and 4 model calls per turn.
+
+## 27. When the planner needs a start, the app offers the location, by permission state
+
+**Decision.** If a request has no starting point and no location has been shared ("take me to
+Signal Hill"), the planner's answer carries `askLocation: true`. The app then checks the
+browser's location permission (Permissions API, which never prompts) and acts on it:
+
+- **granted** (allowed before): it gets the position without asking and sends "Start from my
+  location." with it, so planning carries on by itself.
+- **prompt**, or **unknown** (the browser can't say): nothing happens on its own. The answer
+  shows **Use my location**. Only pressing it makes the browser ask, and the message is sent
+  only once the traveller accepts and a position comes back.
+- **denied**: no button and no prompt; the answer says location is blocked, to type a start or
+  allow it in the browser settings.
+
+If the prompt is refused after pressing the button, the permission is checked again, so the
+button gives way to the "blocked" text. Typing a start works in every case.
+
+The server decides `askLocation`, not the model alone. It's set only while no location is
+shared in the session, and only when either `draft_plan` was refused with the new
+`needs_location` error (the plan started at "here"), or the model asked for the start with
+`ask_clarification` and `offer_location: true` (the prompt tells it to). The first is
+deterministic. The second covers the model asking before drafting, which the prompt also
+allows. Prompt version `planner-v4`.
+
+**Why.** Before this, the planner asked "Where will you be starting from?" as a plain question.
+Unless you knew to tap the locate button on the map, you had to type an address for a place you
+were standing in.
+
+**Trade-offs.**
+
+- _Location can now be used without a tap,_ but only when the browser already has permission
+  from an earlier visit, and only after a trip request that needs a start. A prompt still only
+  ever follows a press of a button. README, ARCHITECTURE and `.env.example` say so now.
+- _"unknown" waits for a press,_ like "prompt". Assuming it's allowed could show a prompt the
+  traveller didn't ask for.
+- _One extra turn._ Sharing sends a second message, so it costs a second planning turn (model
+  calls, about 3–10 s). Re-sending the original request with the location would save little,
+  because the session already has the request and the model picks up from it.
+- _The permission is read when the question arrives,_ not watched. Unblocking location in the
+  settings while the question is open doesn't bring the button back until the next question.
+- _`offer_location` relies on the model for one path._ A model that forgets it on a
+  "where from?" question only loses the shortcut, because typing a start still works. A model
+  that sets it on another question can't cause a prompt once a location is shared.

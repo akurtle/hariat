@@ -31,6 +31,8 @@ export type ToolErrorCode =
   | "invalid_args"
   | "unknown_ref"
   | "invalid_plan"
+  /** The plan starts or ends at "here", but no location has been shared. */
+  | "needs_location"
   | "plan_required"
   | "plan_mismatch"
   | "not_found"
@@ -57,6 +59,8 @@ export interface ToolSuccess {
   detail: string;
   /** Tools that end the turn: the user has to answer or confirm before planning goes on. */
   clarification?: PlanClarification;
+  /** The question asks where the traveller is starting from: offer to share their location. */
+  askLocation?: boolean;
   proposal?: TripProposal;
   /** The plan's musts can't all be met: the traveller picks what to relax. */
   infeasible?: PlanInfeasible;
@@ -463,8 +467,9 @@ const draftPlan: ToolSpec<TripDraft> = {
   async run(draft, ctx) {
     if (draft.slots.some((s) => s.source === "here") && !ctx.session.registry.has("here")) {
       throw new ToolError(
-        "invalid_plan",
-        "The traveller hasn't shared their location, so \"here\" can't be used. Ask where they're starting from.",
+        "needs_location",
+        "The traveller hasn't shared their location, so \"here\" can't be used. Ask where they're " +
+          "starting from with ask_clarification and offer_location true; the app offers to share it.",
       );
     }
     // Slots that didn't change keep the places already found for them.
@@ -827,7 +832,11 @@ const optimizeTrip: ToolSpec<{ choices: { slot: string; ref: string }[] }> = {
   },
 };
 
-const askClarification: ToolSpec<{ question: string; option_refs: string[] }> = {
+const askClarification: ToolSpec<{
+  question: string;
+  option_refs: string[];
+  offer_location: boolean;
+}> = {
   definition: {
     name: "ask_clarification",
     description:
@@ -844,20 +853,30 @@ const askClarification: ToolSpec<{ question: string; option_refs: string[] }> = 
           items: { type: "string" },
           description: "Up to 5 refs to offer as choices; empty for an open question.",
         },
+        offer_location: {
+          type: "boolean",
+          description:
+            "true when you're asking where the traveller is starting from: the app offers to share their location.",
+        },
       },
-      required: ["question", "option_refs"],
+      required: ["question", "option_refs", "offer_location"],
       additionalProperties: false,
     },
   },
   args: z
-    .object({ question: z.string().trim().min(3).max(300), option_refs: z.array(Ref).max(5) })
+    .object({
+      question: z.string().trim().min(3).max(300),
+      option_refs: z.array(Ref).max(5),
+      offer_location: z.boolean().default(false),
+    })
     .strict(),
-  async run({ question, option_refs }, ctx) {
+  async run({ question, option_refs, offer_location }, ctx) {
     const options = option_refs.map((ref) => place(ctx, ref));
     return {
       content: { status: "shown_to_traveller", note: "Wait for their answer." },
       detail: `${options.length} option${options.length === 1 ? "" : "s"}`,
       clarification: { question, options },
+      askLocation: offer_location,
     };
   },
 };
