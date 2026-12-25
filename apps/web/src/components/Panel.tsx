@@ -34,6 +34,9 @@ export function Panel<K extends string>({ tabs, current, onChange, panelRef, chi
     <aside ref={panelRef} className="panel" aria-label="Trip assistant">
       <header className="panel__header">
         <Brand />
+        <a className="panel__about" href="/architecture">
+          How it works
+        </a>
       </header>
       <div className="tabs" role="tablist" aria-label="Mode" onKeyDown={onKeyDown}>
         {tabs.map((tab) => (

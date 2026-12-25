@@ -16,7 +16,7 @@ They are baked into the browser bundle, so never put secrets in them.
 
 ```
 src/
-  main.tsx              entry: global styles, then <App/>
+  main.tsx              entry: global styles, then <App/>, or the architecture page at /architecture
   app/App.tsx           composes the features; owns the map and panel refs
   config/
     env.ts              typed settings from VITE_* variables (defaults live here)
@@ -51,6 +51,12 @@ src/
       components/       LocateButton (a map control), LocationNotice
       location.css
     places/pins.ts      search results to lettered, coloured pins (chat and map share it)
+    architecture/       /architecture: the system map, each flow played step by step, background work
+      data.ts           every part, connection and flow step (keep in step with docs/ARCHITECTURE.md)
+      layout.ts         edge paths and how a step crosses the map (tested)
+      tripTimeline.ts   a made-up drive through trip mode, played by config.trips (tested)
+      components/       SystemMap (SVG), FlowPanel (step lanes), Background
+      architecture.css
   styles/
     tokens.css          design tokens: colours, type, radii, shadow
     base.css            element defaults, app shell, reduced motion
