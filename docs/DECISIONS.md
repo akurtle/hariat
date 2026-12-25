@@ -1069,3 +1069,74 @@ run live yet (API credit).
   Energy use is a separate item.
 - _TESLA = NACS holds in North America only._ Elsewhere Google's TESLA connector can be
   something else. The app is built for St. John's.
+
+## 37. A budget adds up Google's price ranges and the route's tolls, and says what it couldn't count
+
+**Decision.**
+
+- **One more constraint.** `budget` is `{amount, currency, people, strength}` or null. It's an
+  amount the trip should stay under ("under $30", "$50 for the two of us"). A plain "$" means
+  the local currency (CAD here). "Cheap" with no number is not a budget; the reply says it
+  couldn't check it, as before.
+- **What's counted.**
+  - _Places._ Google Places' `priceRange` (`startPrice`, and `endPrice` when the range has a
+    top), times `people`. Google Maps shows these ranges per person; the API reference doesn't
+    say. `priceLevel` alone has no amounts, so only `PRICE_LEVEL_FREE` is used (as $0).
+  - _Tolls._ For a driving trip with a budget, the final route asks Google Routes for tolls
+    (`extraComputations: ["TOLLS"]`, no toll passes, so cash prices). The price in the
+    budget's currency is added once, not per person.
+- **What isn't, and the card says so.**
+  - A café, fast-food or restaurant stop with no price range (or one in another currency) is
+    "no prices for …", and the check is unknown, never met.
+  - What they buy at a fuel, charging, grocery, pharmacy or shopping stop isn't counted: "not
+    counting what you buy at …". The amount isn't known, so fuel prices (DECISIONS 36) aren't
+    used.
+  - Anywhere else with no price (a park, a lookout) is taken as free to visit, without a note.
+  - Tolls Google can't price: "tolls with no price", unknown.
+- **In the solver** (`solver/budget.ts`). Each option's total is a range, low to high.
+  - Low over the budget: breaks a must, or costs 45 min under prefer.
+  - High over it ("could go over") or a place with no price: costs 10 min each and never
+    breaks a must, like unknown opening hours.
+  - The relax option is the smallest raise that fits some option breaking nothing else,
+    rounded up to $5 and solved again before it's offered ("Raise the budget to $10").
+  - Reasons: "Passed over X: more than your $10 budget by itself." and "Picked X: with Y the
+    trip would go over your budget."
+- **Cost.** `priceRange` and `priceLevel` are Text Search Enterprise fields, the tier opening
+  hours already put every search in, so every search asks for them. Toll computation is billed
+  higher, so only a driving route for a plan with a budget asks for it. The along-route search
+  line (DECISIONS 32) never does.
+
+**Why.**
+
+- _The brief: flag it as unverifiable when there's no data._ Most of what a trip costs isn't in
+  any API, so the check is built around saying which parts it counted. A range that could go
+  over is never shown as met.
+- _Ranges, not guesses._ A midpoint would make up a number. Low and high come straight from
+  Google, and the card shows both.
+- _A total, not a place fact._ Unlike parking or fuel (DECISIONS 36), a budget is a sum over the
+  whole trip, so two cheap-enough places can still go over together. It lives next to the
+  requirements, not in their list.
+
+**Measured.** Replay eval: 33 of 33 passed.
+
+- B13 ("Grab a coffee on the way to The Rooms. Keep it under $10.") passes only if the solver
+  skipped the nearest café, whose range starts at $12. It has to pick the $4–$8 one, and the
+  card has to say "Duckworth Beans; no tolls" with the check met.
+- B14 ("Coffee for the four of us on the way to The Rooms, $15 max.") passes only if the check
+  is unknown and names the café with no price. For four, both priced cafés are over.
+
+Not run live yet (API credit).
+
+**Trade-offs.**
+
+- _"No price" can be picked under a must._ In B14 the solver chooses the one café with no
+  price, because unknown never breaks a must. The check says so, and the reply has to. Making
+  unknown break a must would make almost every budget infeasible, since most places have no
+  range.
+- _Tolls only on the final route._ The Route Matrix that ranks options has no tolls, so the
+  solver can't trade a toll road for a dearer café. In St. John's there are no toll roads.
+- _Per-person is Google Maps' wording, not the API's._ If a range turns out to be per table,
+  totals for a party are overstated, which errs on the side of "over".
+- _One currency, no conversion._ A price in another currency counts as unknown.
+- _One more field in `draft_plan`._ A nullable object like `fuel_type`, required for the same
+  grammar-latency reason (DECISIONS 32).

@@ -28,6 +28,7 @@ const PLACES: Record<string, Place[]> = {
       provider: "google",
       hours: never,
       wheelchairParking: true,
+      price: { low: 3, high: 6, currency: "CAD" },
     },
     {
       id: "G2",
@@ -38,6 +39,7 @@ const PLACES: Record<string, Place[]> = {
       provider: "google",
       hours: always,
       wheelchairParking: false,
+      price: { low: 20, high: 30, currency: "CAD" },
     },
   ],
   "signal hill": [
@@ -186,6 +188,53 @@ function setup(...steps: Step[]) {
 }
 
 describe("planner: optimize_trip", () => {
+  it("passes the budget to the solver and prices the final route's tolls", async () => {
+    const routes: RouteRequest[] = [];
+    const planner = createPlanner({
+      model: scripted(
+        (m) => [
+          coffeeTrip({ budget: { amount: 10, currency: "CAD", people: 1, strength: "must" } }),
+          ...SEARCH(m),
+        ],
+        () => [toolUse("optimize_trip", { choices: [] })],
+        (m) => [
+          toolUse("save_trip", {
+            title: "Coffee, then the hill",
+            stop_refs: lastResult(m).body.stop_refs,
+            mode: "drive",
+          }),
+        ],
+      ),
+      sessions: new SessionStore({ ttlMs: 60_000, maxSessions: 10 }),
+      geocode,
+      route: vi.fn(async (req: RouteRequest) => {
+        routes.push(req);
+        return { ...route(req), tolls: true, tollPrice: [{ currency: "CAD", amount: 2 }] };
+      }),
+      matrix,
+      options: OPTIONS,
+      now: () => NOON,
+    });
+    const res = await planner.turn({
+      message: "Coffee on the way to Signal Hill, under $10",
+      here: HERE,
+      utcOffsetMinutes: 0,
+    });
+    const p = res.proposal!;
+    // Open Cafe is sooner, but $20 at the least.
+    expect(p.stops.map((s) => s.name)).toEqual(["Your location", "Closed Cafe", "Signal Hill"]);
+    expect(routes.map((r) => r.tollPrices)).toEqual([true]);
+    expect(p.solution!.checks).toContainEqual({
+      label: "Spend at most $10",
+      strength: "must",
+      status: "met",
+      detail: "$5–$8 at Closed Cafe; includes $2 in tolls",
+    });
+    expect(p.solution!.reasons).toContain(
+      "Passed over Open Cafe: more than your $10 budget by itself.",
+    );
+  });
+
   it("passes wheelchair parking to the solver: a must skips the café without it", async () => {
     const planner = setup(
       (m) => [coffeeTrip({ wheelchair_parking: "must" }), ...SEARCH(m)],

@@ -32,6 +32,9 @@ const PLUG: Record<EvConnector, string> = {
   nacs: "NACS (Tesla)",
 };
 
+/** Currencies written with a plain "$", as the card's budget check writes them. */
+const DOLLARS = new Set(["CAD", "USD", "AUD", "NZD"]);
+
 /** Leaves out a detail that only repeats what was searched for ("pharmacy · pharmacy"). */
 const differs = (a: string | null | undefined, b: string | null) =>
   !!a && a.trim().toLowerCase() !== (b ?? "").trim().toLowerCase();
@@ -57,6 +60,11 @@ function constraintsOf(plan: PlanView): string[] {
   if (c.fuel_type) out.push(`Sells ${FUEL[c.fuel_type.type]} (${c.fuel_type.strength})`);
   if (c.ev_connector)
     out.push(`${PLUG[c.ev_connector.type]} charging (${c.ev_connector.strength})`);
+  if (c.budget) {
+    const { amount, currency, people, strength } = c.budget;
+    const sum = DOLLARS.has(currency) ? `$${amount}` : `${amount} ${currency}`;
+    out.push(`Budget ${sum}${people > 1 ? ` for ${people}` : ""} (${strength})`);
+  }
   if (plan.order === "flexible") out.push("Any order");
   if (plan.objective === "fewest_stops") out.push("Fewest stops");
   return out;

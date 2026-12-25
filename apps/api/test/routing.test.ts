@@ -160,6 +160,29 @@ describe("avoiding tolls and highways", () => {
     );
   });
 
+  it("asks for toll prices for a budget, driving only, and reads them per currency", () => {
+    const priced: RouteRequest = { ...drive(A, B), tollPrices: true };
+    expect(buildRequestBody(priced, OPTS)).toMatchObject({ extraComputations: ["TOLLS"] });
+    expect(buildRequestBody(priced, OPTS)).not.toHaveProperty("routeModifiers");
+    expect(fieldMaskFor(priced)).toBe(`${FIELD_MASK},routes.travelAdvisory.tollInfo`);
+    const walk: RouteRequest = { stops: [A, B], mode: "walk", tollPrices: true };
+    expect(fieldMaskFor(walk)).toBe(FIELD_MASK);
+
+    const route = (tollInfo: object) => ({
+      routes: [{ ...SYNTHETIC_RESPONSE.routes[0]!, travelAdvisory: { tollInfo } }],
+    });
+    const cash = route({ estimatedPrice: [{ currencyCode: "CAD", units: "4", nanos: 500000000 }] });
+    expect(parseRoutesResponse(cash, priced, "TRAFFIC_AWARE")).toMatchObject({
+      tolls: true,
+      tollPrice: [{ currency: "CAD", amount: 4.5 }],
+    });
+    // A toll Google can't price: there are tolls, at an unknown fee.
+    const unpriced = parseRoutesResponse(route({}), priced, "TRAFFIC_AWARE");
+    expect(unpriced.tolls).toBe(true);
+    expect(unpriced).not.toHaveProperty("tollPrice");
+    expect(parseRoutesResponse(SYNTHETIC_RESPONSE, priced, "TRAFFIC_AWARE").tolls).toBe(false);
+  });
+
   it("sends the toll field mask in the header", async () => {
     const fetch = vi.fn(async () => jsonResponse(SYNTHETIC_RESPONSE));
     await createGoogleRouter({ ...OPTS, fetch })(avoiding("tolls"));

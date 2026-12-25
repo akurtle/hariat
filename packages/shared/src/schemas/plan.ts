@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { FallbackReason, PlaceHours } from "./chat";
 import { CHAT_LIMITS, EV_CONNECTORS, FUEL_TYPES } from "./chat";
-import type { EvConnector, FuelType } from "./chat";
+import type { EvConnector, FuelType, PlacePrice } from "./chat";
 import { LatLng } from "./geo";
 import { RouteAvoid, TravelMode, type RouteLeg } from "./route";
 
@@ -116,6 +116,21 @@ export const TripConstraints = z
       .strict()
       .nullable()
       .default(null),
+    /**
+     * Most the trip should cost the party, in whole units ("under $40 for the two of us");
+     * null if they didn't say. Counts places' price ranges and the route's tolls.
+     */
+    budget: z
+      .object({
+        amount: z.number().int().min(1).max(100_000),
+        currency: z.string().regex(/^[A-Z]{3}$/, "an ISO 4217 code such as CAD"),
+        /** How many people the price ranges are multiplied by. */
+        people: z.number().int().min(1).max(20),
+        strength: Strength,
+      })
+      .strict()
+      .nullable()
+      .default(null),
   })
   .strict();
 export type TripConstraints = z.infer<typeof TripConstraints>;
@@ -220,6 +235,8 @@ export interface PlanPlace {
   fuelTypes?: FuelType[];
   /** EV plugs, when asked for and known. */
   evConnectors?: EvConnector[];
+  /** Price range, when the provider has one. */
+  price?: PlacePrice;
   /** The geocoder's own id (OpenStreetMap), or "device" for "Your location". */
   providerId: string;
   name: string;

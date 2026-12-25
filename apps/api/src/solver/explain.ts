@@ -1,5 +1,13 @@
 import type { ConstraintCheck, PlanInfeasible, TimelineStop, TripSolution } from "@hariat/shared";
-import { requirementAt, solve, type MustBroken, type Option, type SolveInput } from "./solve";
+import { budgetStatus, isShopping, money, moneyRange, spendOf, type RouteTolls } from "./budget";
+import {
+  requirementAt,
+  solve,
+  type MustBroken,
+  type Option,
+  type SolveInput,
+  type SolverCandidate,
+} from "./solve";
 
 /**
  * Turns solver numbers into what the traveller reads: the timeline, a check per
@@ -27,6 +35,7 @@ export function nextClock(hhmm: string, nowMs: number, utcOffsetMinutes: number)
 }
 
 const minutes = (ms: number) => ms / 60_000;
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const list = (xs: string[]) =>
   xs.length <= 1 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`;
 
@@ -40,7 +49,53 @@ export function timelineOf(o: Option): TimelineStop[] {
   }));
 }
 
-export function checksFor(input: SolveInput, o: Option, tz: number): ConstraintCheck[] {
+/** The budget check: what the price ranges and tolls add up to, and what couldn't be counted. */
+function budgetCheck(input: SolveInput, o: Option, route?: RouteTolls): ConstraintCheck | null {
+  const budget = input.budget;
+  const spend = spendOf(input, o.visits, route);
+  if (!budget || !spend) return null;
+  const cur = budget.currency;
+  const limit = money(budget.amount, cur);
+  const party = budget.people > 1 ? ` for ${budget.people}` : "";
+  const status = budgetStatus(budget, spend);
+  const total = moneyRange(spend.low, spend.high, cur);
+  const priced = spend.counted.length
+    ? `${total}${party} at ${list(spend.counted)}`
+    : spend.tolls?.kind === "priced"
+      ? `${total} in tolls`
+      : null;
+  const parts: string[] = [];
+  // "over" and "maybe" need something priced, so `priced` is set for them.
+  if (priced)
+    parts.push(
+      status === "over"
+        ? `${priced}, over ${limit}`
+        : status === "maybe"
+          ? `${priced}: could go over ${limit}`
+          : priced,
+    );
+  if (spend.unknown.length) parts.push(`no prices for ${list(spend.unknown)}`);
+  if (parts.length === 0) parts.push("nothing with a price on this trip");
+  if (spend.tolls?.kind === "none") parts.push("no tolls");
+  if (spend.tolls?.kind === "priced" && spend.counted.length)
+    parts.push(`includes ${money(spend.tolls.amount, cur)} in tolls`);
+  if (spend.tolls?.kind === "unpriced") parts.push("tolls with no price");
+  if (spend.notCounted.length) parts.push(`not counting what you buy at ${list(spend.notCounted)}`);
+  return {
+    label: `Spend at most ${limit}${party}`,
+    strength: budget.strength,
+    // A total that could go over, or has parts with no price, is never reported as met.
+    status: status === "over" ? "missed" : status === "within" ? "met" : "unknown",
+    detail: cap(parts.join("; ")),
+  };
+}
+
+export function checksFor(
+  input: SolveInput,
+  o: Option,
+  tz: number,
+  route?: RouteTolls,
+): ConstraintCheck[] {
   const checks: ConstraintCheck[] = [];
   if (input.arriveBy) {
     const late = minutes(o.arriveMs - input.arriveBy.atMs);
@@ -123,6 +178,8 @@ export function checksFor(input: SolveInput, o: Option, tz: number): ConstraintC
             : `At ${list(names(true))}`,
     });
   }
+  const budget = budgetCheck(input, o, route);
+  if (budget) checks.push(budget);
   return checks;
 }
 
@@ -130,6 +187,7 @@ const BROKEN_PHRASE: Partial<Record<MustBroken, string>> = {
   arrive_by: "arrive late",
   max_detour: "go over your detour limit",
   open_on_arrival: "reach a stop while it's closed",
+  budget: "go over your budget",
 };
 
 /** "With it you'd …": the constraint a must broke, in words. */
@@ -198,6 +256,23 @@ export function reasonsFor(
           .map((c) => c.name);
         if (without.length) reasons.push(`Passed over ${list(without)}: no ${req.noun}.`);
       }
+      // Places whose price alone is over the budget, when the one picked isn't.
+      const b = input.budget;
+      if (b && !isShopping(stop.kind)) {
+        const minimum = (c: SolverCandidate) =>
+          c.price && (c.price.currency === null || c.price.currency === b.currency)
+            ? c.price.low * b.people
+            : 0;
+        if (minimum(mine.visit.candidate) <= b.amount) {
+          const pricey = stop.candidates.filter(
+            (c) => c.ref !== mine.visit.candidate.ref && minimum(c) > b.amount,
+          );
+          if (pricey.length)
+            reasons.push(
+              `Passed over ${list(pricey.map((c) => c.name))}: more than your ${money(b.amount, b.currency)} budget by itself.`,
+            );
+        }
+      }
       const rival = all
         .filter((o) => {
           const v = stopVisit(o, stopIndex);
@@ -210,7 +285,15 @@ export function reasonsFor(
       const closed =
         rivalAt.entry.opening === "closed" || rivalAt.entry.opening === "closes_during_visit";
       const sooner = Math.round(minutes(rival.arriveMs - best.arriveMs));
-      if (closed && mine.entry.opening !== "closed")
+      const overWith = (o: Option) => {
+        const s = input.budget && spendOf(input, o.visits);
+        return !!s && budgetStatus(input.budget!, s) === "over";
+      };
+      if (overWith(rival) && !overWith(best))
+        reasons.push(
+          `Picked ${name} for ${stop.label}: with ${other} the trip would go over your budget.`,
+        );
+      else if (closed && mine.entry.opening !== "closed")
         reasons.push(
           `Picked ${name} for ${stop.label}: ${other} would be closed when you got there.`,
         );
@@ -252,11 +335,13 @@ export function solutionOf(
   reasons: string[],
   considered: number,
   tz: number,
+  /** The final route's tolls, for the budget; absent before the route is computed. */
+  route?: RouteTolls,
 ): TripSolution {
   return {
     objective: input.objective,
     timeline: timelineOf(final),
-    checks: checksFor(input, final, tz),
+    checks: checksFor(input, final, tz, route),
     reasons,
     skipped: final.skipped.map((i) => input.stops[i]!.label),
     considered,
@@ -299,6 +384,13 @@ export function infeasibleOf(
         .filter((e) => e.opening === "closed" || e.opening === "closes_during_visit")
         .map((e) => e.name);
       reasons.push(`${list(closed)} wouldn't be open when you got there.`);
+    }
+    if (broken === "budget" && input.budget) {
+      const b = input.budget;
+      const cheapest = Math.min(...all.map((o) => spendOf(input, o.visits)?.low ?? Infinity));
+      reasons.push(
+        `Even the cheapest choice of places comes to ${money(Math.round(cheapest), b.currency)}${b.people > 1 ? ` for ${b.people}` : ""}, over your ${money(b.amount, b.currency)}.`,
+      );
     }
     const req = input.requirements.find((r) => r.id === broken);
     if (req) {
@@ -347,6 +439,30 @@ export function infeasibleOf(
       r === req ? { ...r, strength: "prefer" as const } : r,
     );
     if (attempt({ requirements: relaxed })) options.push(req.relax);
+  }
+  if (input.budget?.strength === "must") {
+    const budget = input.budget;
+    // The smallest raise that fits some option breaking nothing else: enough for its whole
+    // range when it has a top, else for its low end, rounded up to 5.
+    const need = Math.min(
+      ...all
+        .filter((o) => o.mustBroken.every((b) => b === "budget"))
+        .map((o) => {
+          const s = spendOf(input, o.visits)!;
+          return Math.ceil((s.high === Infinity ? s.low : s.high) / 5) * 5;
+        }),
+    );
+    if (Number.isFinite(need)) {
+      const amount = Math.max(budget.amount + 1, need);
+      if (attempt({ budget: { ...budget, amount } })) {
+        const party = budget.people > 1 ? ` for ${budget.people}` : "";
+        const at = money(amount, budget.currency);
+        options.push({
+          label: `Raise the budget to ${at}${party}`,
+          message: `My budget can go up to ${at}${party}.`,
+        });
+      }
+    }
   }
   input.stops.forEach((stop, i) => {
     if (stop.role !== "stop" || !stop.required) return;

@@ -80,6 +80,7 @@ const input = (over: Partial<SolveInput> = {}): SolveInput => ({
   maxDetour: null,
   openOnArrival: "ignore",
   requirements: [],
+  budget: null,
   objective: "fastest",
   departMs: NOON,
   maxWaitMinutes: 30,
@@ -305,6 +306,7 @@ const NONE: TripConstraints = {
   wheelchair_parking: "ignore",
   fuel_type: null,
   ev_connector: null,
+  budget: null,
 };
 const needs = (c: Partial<TripConstraints>) => ({
   requirements: requirementsOf({ ...NONE, ...c }),
@@ -461,5 +463,127 @@ describe("times", () => {
     const now = Date.UTC(2026, 11, 22, 18, 0); // 2:30 pm in St. John's
     expect(nextClock("17:00", now, -210)).toBe(Date.UTC(2026, 11, 22, 20, 30));
     expect(nextClock("09:00", now, -210)).toBe(Date.UTC(2026, 11, 23, 12, 30)); // tomorrow
+  });
+});
+
+describe("trip solver: budget", () => {
+  const CAD = (low: number, high: number | null) => ({ low, high, currency: "CAD" });
+  /** Bean There is on the way but dear; Grounds is out of the way and cheap. */
+  const priced = (a?: ReturnType<typeof CAD>, b?: ReturnType<typeof CAD>) =>
+    coffee({
+      kind: "coffee",
+      candidates: [
+        { ref: "c1", name: "Bean There", hours: always, ...(a && { price: a }) },
+        { ref: "c2", name: "Grounds", hours: always, ...(b && { price: b }) },
+      ],
+    });
+  const budget = (amount: number, strength: "must" | "prefer" = "must", people = 1) => ({
+    budget: { amount, currency: "CAD", people, strength },
+  });
+
+  it("skips a place over budget by itself and says why", () => {
+    const i = input({
+      stops: [origin, priced(CAD(20, 30), CAD(5, 10)), destination],
+      ...budget(15),
+    });
+    const r = solve(i);
+    if (r.status !== "solved") throw new Error("unsolved");
+    expect(r.best.visits[1]!.candidate.name).toBe("Grounds");
+    expect(checksFor(i, r.best, TZ)).toEqual([
+      { label: "Spend at most $15", strength: "must", status: "met", detail: "$5–$10 at Grounds" },
+    ]);
+    expect(reasonsFor(i, r.best, r.all, r.considered, TZ)).toContain(
+      "Passed over Bean There: more than your $15 budget by itself.",
+    );
+  });
+
+  it("multiplies by the party, and a total that could go over is unknown, not met", () => {
+    const i = input({
+      stops: [origin, priced(CAD(20, 30), CAD(5, 10)), destination],
+      ...budget(15, "must", 2),
+    });
+    const r = solve(i);
+    if (r.status !== "solved") throw new Error("unsolved");
+    expect(checksFor(i, r.best, TZ)[0]).toEqual({
+      label: "Spend at most $15 for 2",
+      strength: "must",
+      status: "unknown",
+      detail: "$10–$20 for 2 at Grounds: could go over $15",
+    });
+  });
+
+  it("nothing in budget: infeasible, with a raise that was solved again", () => {
+    const i = input({
+      stops: [origin, priced(CAD(20, 30), CAD(5, 10)), destination],
+      ...budget(4),
+    });
+    const r = solve(i);
+    if (r.status !== "infeasible") throw new Error("solved");
+    const out = infeasibleOf(i, r.nearest, r.all, TZ);
+    expect(out.reasons).toEqual(["Even the cheapest choice of places comes to $5, over your $4."]);
+    expect(out.options).toContainEqual({
+      label: "Raise the budget to $10",
+      message: "My budget can go up to $10.",
+    });
+  });
+
+  it("a prefer budget is a cost, not a wall", () => {
+    const i = input({
+      stops: [origin, priced(CAD(20, 30), CAD(18, 25)), destination],
+      ...budget(15, "prefer"),
+    });
+    const r = solve(i);
+    if (r.status !== "solved") throw new Error("unsolved");
+    // Both are over, so the sooner one wins; the check says it's missed.
+    expect(r.best.visits[1]!.candidate.name).toBe("Bean There");
+    expect(checksFor(i, r.best, TZ)[0]).toMatchObject({
+      status: "missed",
+      detail: "$20–$30 at Bean There, over $15",
+    });
+  });
+
+  it("a café with no price, or a price in another currency, can't be checked", () => {
+    const usd = { low: 3, high: 6, currency: "USD" };
+    const stops = [
+      origin,
+      coffee({
+        kind: "coffee",
+        candidates: [{ ref: "c1", name: "Bean There", hours: always, price: usd }],
+      }),
+      destination,
+    ];
+    const i = input({ stops, ...budget(15) });
+    const r = solve(i);
+    if (r.status !== "solved") throw new Error("unsolved");
+    expect(checksFor(i, r.best, TZ)[0]).toMatchObject({
+      status: "unknown",
+      detail: "No prices for Bean There",
+    });
+    const j = input({ stops: [origin, priced(), destination], ...budget(15) });
+    const s = solve(j);
+    if (s.status !== "solved") throw new Error("unsolved");
+    expect(checksFor(j, s.best, TZ)[0]).toMatchObject({ status: "unknown" });
+  });
+
+  it("doesn't count fuel bought, and adds the route's tolls once the route is known", () => {
+    const stops = [
+      origin,
+      priced(CAD(5, 10)),
+      fuel({ kind: "fuel" }),
+      { ...destination, candidates: [{ ref: "B", name: "Office" }] },
+    ];
+    const i = input({ stops, ...budget(30) });
+    const r = solve(i);
+    if (r.status !== "solved") throw new Error("unsolved");
+    const priceRoute = { tolls: true, tollPrice: [{ currency: "CAD", amount: 4.5 }] };
+    expect(checksFor(i, r.best, TZ, priceRoute)[0]).toMatchObject({
+      status: "met",
+      detail:
+        "$10–$15 at Bean There; includes $4.50 in tolls; not counting what you buy at Gas Bar",
+    });
+    expect(checksFor(i, r.best, TZ, { tolls: false })[0]!.detail).toBe(
+      "$5–$10 at Bean There; no tolls; not counting what you buy at Gas Bar",
+    );
+    expect(checksFor(i, r.best, TZ, { tolls: true })[0]).toMatchObject({ status: "unknown" });
   });
 });

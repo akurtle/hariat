@@ -108,6 +108,8 @@ export interface PlanOpts {
   wheelchairParking?: "must" | "prefer" | "ignore";
   fuel?: string;
   plug?: string;
+  /** A must budget in CAD. */
+  budget?: { amount: number; people?: number };
 }
 
 export const draftPlan = (slots: ReturnType<typeof slot>[], o: PlanOpts = {}) =>
@@ -125,6 +127,14 @@ export const draftPlan = (slots: ReturnType<typeof slot>[], o: PlanOpts = {}) =>
       wheelchair_parking: o.wheelchairParking ?? "ignore",
       fuel_type: o.fuel ? { type: o.fuel, strength: "must" } : null,
       ev_connector: o.plug ? { type: o.plug, strength: "must" } : null,
+      budget: o.budget
+        ? {
+            amount: o.budget.amount,
+            currency: "CAD",
+            people: o.budget.people ?? 1,
+            strength: "must",
+          }
+        : null,
     },
     objective: o.objective ?? "fastest",
   });

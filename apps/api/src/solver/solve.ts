@@ -3,10 +3,12 @@ import type {
   FuelType,
   OpeningStatus,
   PlaceHours,
+  PlacePrice,
   StopKind,
   Strength,
   TripObjective,
 } from "@hariat/shared";
+import { budgetStatus, spendOf, type Budget } from "./budget";
 import { checkOpening } from "./hours";
 
 /**
@@ -24,6 +26,8 @@ export interface SolverCandidate {
   /** Fuels sold and EV plugs; absent when unknown. */
   fuelTypes?: FuelType[];
   evConnectors?: EvConnector[];
+  /** Price range per person; absent when unknown. */
+  price?: PlacePrice;
 }
 
 export type RequirementId = "wheelchair_parking" | "fuel_type" | "ev_connector";
@@ -71,6 +75,8 @@ export interface SolveInput {
   openOnArrival: "must" | "prefer" | "ignore";
   /** Facts places must or should have: accessible parking, a fuel, an EV plug. */
   requirements: PlaceRequirement[];
+  /** Most the trip should cost; null when they didn't say. */
+  budget: Budget | null;
   objective: TripObjective;
   departMs: number;
   maxWaitMinutes: number;
@@ -94,6 +100,10 @@ export const PENALTY = {
   missingRequirement: 45,
   /** The provider doesn't say: a place known to have it wins a near tie. */
   unknownRequirement: 10,
+  /** Even the low end of the price ranges is over a "prefer" budget. */
+  overBudget: 45,
+  /** The high end is over the budget, or a place has no price: a sure fit wins a near tie. */
+  maybeOverBudget: 10,
 } as const;
 
 export interface Visit {
@@ -109,7 +119,7 @@ export interface TimelineEntry {
   opening: OpeningStatus | null;
 }
 
-export type MustBroken = "arrive_by" | "max_detour" | "open_on_arrival" | RequirementId;
+export type MustBroken = "arrive_by" | "max_detour" | "open_on_arrival" | "budget" | RequirementId;
 
 /** The visits a requirement applies to, with what the place data says. */
 export function requirementAt(input: SolveInput, req: PlaceRequirement, visits: Visit[]) {
@@ -229,6 +239,16 @@ export function evaluate(
         else if (!mustBroken.includes(req.id)) mustBroken.push(req.id);
       }
     }
+  }
+  const spend = spendOf(input, visits);
+  if (input.budget && spend) {
+    // Like unknown hours: "might go over" or "no price" is never a broken must.
+    const status = budgetStatus(input.budget, spend);
+    if (status === "over") {
+      if (input.budget.strength === "must") mustBroken.push("budget");
+      else penalty += PENALTY.overBudget;
+    } else if (status === "maybe") penalty += PENALTY.maybeOverBudget;
+    penalty += spend.unknown.length * PENALTY.maybeOverBudget;
   }
   if (input.objective === "fastest") penalty += skipped.length * PENALTY.skippedOptional;
 

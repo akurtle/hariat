@@ -150,6 +150,42 @@ describe("Google Places text search", () => {
     expect(PLACES_FIELD_MASK).toContain("places.accessibilityOptions");
   });
 
+  it("reads price ranges in whole units, free places, and leaves out what it can't read", () => {
+    const money = (units: string, nanos = 0, currencyCode = "CAD") => ({
+      currencyCode,
+      units,
+      nanos,
+    });
+    const places = parsePlacesResponse({
+      places: [
+        cafe("range", 47.56, { priceRange: { startPrice: money("10"), endPrice: money("20") } }),
+        cafe("open-top", 47.561, { priceRange: { startPrice: money("100") } }),
+        cafe("cents", 47.562, {
+          priceRange: { startPrice: money("4", 500000000), endPrice: money("9") },
+        }),
+        cafe("free", 47.563, { priceLevel: "PRICE_LEVEL_FREE" }),
+        cafe("level-only", 47.564, { priceLevel: "PRICE_LEVEL_MODERATE" }),
+        cafe("two-currencies", 47.565, {
+          priceRange: { startPrice: money("10"), endPrice: money("20", 0, "USD") },
+        }),
+        cafe("garbled", 47.566, { priceRange: { startPrice: { currencyCode: 5 } } }),
+      ],
+    });
+    expect(places.map((p) => [p.id, p.price])).toEqual([
+      ["range", { low: 10, high: 20, currency: "CAD" }],
+      ["open-top", { low: 100, high: null, currency: "CAD" }],
+      ["cents", { low: 4.5, high: 9, currency: "CAD" }],
+      ["free", { low: 0, high: 0, currency: null }],
+      // A price level alone has no amounts.
+      ["level-only", undefined],
+      ["two-currencies", undefined],
+      // A bad range costs the place its price, not its place in the results.
+      ["garbled", undefined],
+    ]);
+    expect(PLACES_FIELD_MASK).toContain("places.priceRange");
+    expect(PLACES_FIELD_MASK).toContain("places.priceLevel");
+  });
+
   it("leaves out closed businesses and malformed results, and has no hours without an offset", () => {
     const places = parsePlacesResponse({
       places: [

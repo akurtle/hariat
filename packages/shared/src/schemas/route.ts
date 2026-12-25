@@ -22,9 +22,17 @@ export const RouteRequest = z
     mode: TravelMode.default("drive"),
     /** Driving only; ignored for walking and cycling. */
     avoid: z.array(RouteAvoid).max(ROUTE_AVOIDS.length).optional(),
+    /** Driving only: also ask what the tolls cost, for a budget. Google bills this higher. */
+    tollPrices: z.boolean().optional(),
   })
   .strict();
 export type RouteRequest = z.infer<typeof RouteRequest>;
+
+/** An amount of money, in units of the currency (2.5 is two and a half dollars). */
+export interface Money {
+  currency: string;
+  amount: number;
+}
 
 export interface RouteLeg {
   distanceMeters: number;
@@ -52,8 +60,13 @@ export interface Route {
   /** Notices to show with the route (from the provider, plus beta-mode warnings). */
   warnings: string[];
   /**
-   * Set only when tolls were avoided: true if the route still has them (Google found
-   * no reasonable way around), false if it has none.
+   * Set only when tolls were avoided or priced: true if the route has them (when
+   * avoided: Google found no reasonable way around), false if it has none.
    */
   tolls?: boolean;
+  /**
+   * What the tolls cost, one amount per currency, cash price (no toll passes). Set
+   * only when prices were asked for and Google has them; tolls with no price leave it out.
+   */
+  tollPrice?: Money[];
 }
