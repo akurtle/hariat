@@ -550,8 +550,8 @@ were standing in.
 
 ## 28. The evaluation runs the real planner against fixtures, in two modes
 
-**Decision.** `apps/api/eval/` holds 25 planner cases (23 at first; J4 and J5 came with
-DECISIONS 30). Each one sends one or more messages
+**Decision.** `apps/api/eval/` holds 26 planner cases (23 at first; J4 and J5 came with
+DECISIONS 30, A14 with DECISIONS 31). Each one sends one or more messages
 through the real `createPlanner`: the same tools, argument checks, solver, bounded retries,
 fallbacks and confirmation step as the app. Only the outside world is swapped out, for
 synthetic fixtures. Those are invented St. John's businesses with made-up opening hours (one
@@ -750,3 +750,66 @@ and wrote only its new 100.
   of the reply, but can leave text that refers to it ("That's quicker."). The safe replies are
   short, and the card still shows the real numbers, so the loss is small. Replacements are
   logged as a count, so a rise shows up in traces and in the eval's "Replies replaced" row.
+
+## 31. A planning turn gets 10 s in total, and its steps are streamed to the browser
+
+**Decision.**
+
+- **10 s per turn.** `PLAN_TURN_DEADLINE_MS` now defaults to 10,000 (was 30,000), and the
+  deadline covers tool calls, not just model calls. Each model call gets the time left (whole
+  milliseconds, at most `AI_TIMEOUT_MS`). A model call isn't started with under a second left,
+  because none finishes that fast. Tool calls in a batch are raced against the time left. At
+  the deadline the turn falls back to the Directions form, with the request pre-filled, as
+  every other planner failure does. A tool still running then finishes in the background: it
+  keeps the session busy until it ends (so the next message can't interleave with it), and a
+  proposal it makes is expired, because nobody saw it. The web client's own timeout drops to
+  20 s (`VITE_CHAT_TIMEOUT_MS`), still above the server's, so the server answers first.
+- **Streamed steps.** `POST /api/plan` with `Accept: application/x-ndjson` answers with
+  newline-delimited JSON events: a `start` event when each model or tool call begins, a `step`
+  event when it ends (the same step the final response lists), then one `done` with the normal
+  response, or one `error` with the status the JSON endpoint would have used. The browser reads
+  the stream with `fetch` and shows the call in flight under the typing dots ("Searching nearby
+  places… · 3 steps done"). If the client goes away (New trip, closing the tab), the server
+  aborts the turn and its model call and keeps nothing. Without that `Accept` header the
+  endpoint answers with plain JSON, as before.
+
+**Why.**
+
+- _The brief's 10 s budget is for the answer, not for one model call._ With a 30 s turn, a
+  three-call plan could take 25 s and still count as working. Now the user gets an answer or
+  the fallback within 10 s, whatever the model or the providers do.
+- _Waiting is easier when you can see work happening._ A 7 s turn behind three dots feels
+  stuck. The first event arrives as soon as the first model call starts, and a step lands
+  every second or two after that.
+
+**Measured** (live eval, 20 cases, planner-v5, 10 s deadline): 20 of 20 passed. Turn latency
+p50 7.0 s. p95 10.0 s, which is the two cases built to hit the limit: A7 (the model never
+answers) and the new A14 (routing hangs for 15 s). Both fell back at 10.0 s. Every other turn
+finished under 8.5 s. The eval now checks "every turn within 10.5 s" on every case: 10 s, plus
+what the harness adds around a turn. Through the Vite proxy against real Google Places and
+Routes, with fault injection on, a four-call plan streamed its 19 events over 9.2 s.
+
+**Trade-offs.**
+
+- _Fixtures are faster than real providers._ The eval's tools answer instantly. Real Places,
+  Route Matrix and Routes calls add a few hundred milliseconds each, so constrained trips with
+  several searches sit closer to the limit than the eval shows. Over the limit means the
+  fallback, which the brief accepts, but it's a worse answer. If traces show deadline
+  fallbacks rising, the levers are fewer model calls (the prompt already asks for calls in
+  parallel) and the first call's latency, not a longer deadline.
+- _A late tool keeps the session busy._ After a deadline fallback, a message sent before the
+  slow call ends gets "Still working on your last message." That lasts no longer than the
+  provider's own timeout, and it's better than two turns writing to the same place registry.
+- _NDJSON over fetch, not Server-Sent Events._ `EventSource` can only send a GET, and the
+  planner request is a POST with a JSON body, so the browser would read the stream with `fetch`
+  either way. A line of JSON per event needs no SSE framing or parser. Nothing here needs SSE's
+  reconnect: a dropped stream cancels the turn, and the user sends again.
+- _Proxies can buffer streams._ The response sets `Cache-Control: no-transform` and
+  `X-Accel-Buffering: no`, and the API uses no compression middleware. A proxy in front that
+  buffers anyway would deliver every event at the end: slower to show, but still correct.
+- _Steps, not tokens._ The reply text isn't streamed token by token. It's one or two sentences,
+  and it has to pass the numeric grounding check (DECISIONS 30) before anyone sees it.
+- _The status code arrives first._ A streamed turn always answers 200, so an error found after
+  that (the session is busy, say) comes as an `error` event with the status the JSON endpoint
+  would have used. Bad input, a missing planner and rate limits are refused before the stream
+  starts, with real statuses.

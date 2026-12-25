@@ -104,8 +104,9 @@ The **Ask** tab is the planner. The model proposes; the server validates and exe
    place a tool found. Distances and times come from Google Routes; stop durations from a fixed
    table.
 5. A tool that fails is retried once; if it still fails, Claude gets the error and recovers
-   (another try, another match, or a question). Each model call gets 10 s and the whole turn
-   30 s; past that, the Directions form opens with your request filled in.
+   (another try, another match, or a question). The whole turn gets 10 s, model and tool calls
+   together; past that, the Directions form opens with your request filled in. While it works,
+   the chat shows what it's doing ("Searching nearby places…"), streamed from the server.
 6. The turn ends with a question (place options as buttons and pins), or a proposed trip:
    stops, route on the map, per-leg times, estimated stop times and totals, and, when the solver
    chose the trip, arrival times, a met / missed / couldn't-check line per constraint and "why
@@ -176,10 +177,10 @@ Idempotency-Key, a check that the reply's numbers came from the tools, fallback 
 Directions form), saved trips (list, live-traffic route, Start in Google Maps, trip mode,
 delete), the manual Directions form with routes and ETAs on the map, Google Routes,
 place search, location on request, Postgres with least-privilege roles, per-step traces,
-an evaluation of 25 planner cases (replay in CI, live with Claude: 19 of 19 passed, see
-[docs/TEST_CASES.md](docs/TEST_CASES.md)), 273 tests (260 unit, 13 against Postgres).
+an evaluation of 26 planner cases (replay in CI, live with Claude: 20 of 20 passed, every turn
+within 10 s, see [docs/TEST_CASES.md](docs/TEST_CASES.md)), 290 tests (277 unit, 13 against
+Postgres).
 
-Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): streaming planner steps to
-the browser, the rest of the constraints (budget, accessibility, fuel/charging type, energy use,
+Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the rest of the constraints (budget, accessibility, fuel/charging type, energy use,
 scenic), re-planning a trip in progress, Playwright tests of the web app, and the security
 and privacy write-up.

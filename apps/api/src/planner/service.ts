@@ -7,6 +7,7 @@ import type {
   PlanRequest,
   PlanResponse,
   PlanStep,
+  PlanStreamEvent,
   PlanView,
   TripProposal,
 } from "@hariat/shared";
@@ -34,7 +35,9 @@ export type PlannerErrorKind =
   | "already_resolved"
   | "save_failed"
   /** An Idempotency-Key already used for a different request. */
-  | "idempotency_conflict";
+  | "idempotency_conflict"
+  /** The traveller went away (closed the stream) before the turn finished. */
+  | "cancelled";
 
 export class PlannerError extends Error {
   constructor(
@@ -143,8 +146,16 @@ export interface PlannerDeps {
   now?: () => Date;
 }
 
+/** For a streamed turn: progress as it happens, and a way to stop it. */
+export interface TurnOptions {
+  /** Called as each model or tool call starts and finishes. Must not throw. */
+  onEvent?: (event: Extract<PlanStreamEvent, { type: "start" | "step" }>) => void;
+  /** Aborts the turn: the model call in flight is cancelled and nothing is kept. */
+  signal?: AbortSignal;
+}
+
 export interface Planner {
-  turn(req: PlanRequest): Promise<PlanResponse>;
+  turn(req: PlanRequest, opts?: TurnOptions): Promise<PlanResponse>;
   /** With an Idempotency-Key, a repeat returns the recorded response instead of saving again. */
   confirm(proposalId: string, sessionId: string, idempotencyKey?: string): Promise<ConfirmResponse>;
   reject(proposalId: string, sessionId: string): Promise<TripProposal>;
@@ -157,6 +168,38 @@ function localClock(at: Date, utcOffsetMinutes: number): string {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Below this much time left in the turn, another model call can't finish (the
+ * fastest take over a second), so the turn falls back now instead of paying for one.
+ */
+const MIN_MODEL_CALL_MS = 1_000;
+
+/** Waits for `work`, but no longer than `ms` or until `signal` aborts. */
+async function within<T>(
+  work: Promise<T>,
+  ms: number,
+  signal?: AbortSignal,
+): Promise<{ done: true; value: T } | { done: false; why: "deadline" | "cancelled" }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  try {
+    return await Promise.race([
+      work.then((value) => ({ done: true as const, value })),
+      new Promise<{ done: false; why: "deadline" }>((r) => {
+        timer = setTimeout(() => r({ done: false, why: "deadline" }), Math.max(0, ms));
+      }),
+      new Promise<{ done: false; why: "cancelled" }>((r) => {
+        onAbort = () => r({ done: false, why: "cancelled" });
+        if (signal?.aborted) onAbort();
+        else signal?.addEventListener("abort", onAbort, { once: true });
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    if (onAbort) signal?.removeEventListener("abort", onAbort);
+  }
+}
 
 /** Replies used when the model's own reply states numbers nothing backs up. */
 const UNGROUNDED_REPLY = {
@@ -331,10 +374,23 @@ export function createPlanner(deps: PlannerDeps): Planner {
     };
   }
 
-  async function turn(req: PlanRequest): Promise<PlanResponse> {
+  async function turn(req: PlanRequest, opts: TurnOptions = {}): Promise<PlanResponse> {
     const session = deps.sessions.getOrCreate(req.sessionId);
     const traceId = randomUUID();
     const steps: PlannerTrace["steps"] = [];
+    const { signal } = opts;
+    const emit: NonNullable<TurnOptions["onEvent"]> = (event) => {
+      try {
+        opts.onEvent?.(event);
+      } catch {
+        // A broken listener (a closed stream) must not break the turn.
+      }
+    };
+    /** Records the step and tells the listener it finished. */
+    const pushStep = (s: PlannerTrace["steps"][number]) => {
+      steps.push(s);
+      emit({ type: "step", step: publicStep(s) });
+    };
 
     if (!deps.model) return fallback(session, req.message, "not_configured", steps, traceId);
     if (session.busy) throw new PlannerError("busy", "Still working on your last message.");
@@ -345,6 +401,22 @@ export function createPlanner(deps: PlannerDeps): Planner {
     // Everything this turn adds to the conversation; removed again if the turn fails,
     // so a failed turn never leaves half a tool exchange behind.
     const checkpoint = session.messages.length;
+    /** Set when tools are still running after the turn gave up: they release the session. */
+    let lateTools: Promise<unknown> | undefined;
+
+    /** The traveller left: undo the turn, keep the trace, and say so to the caller. */
+    const cancelled = () => {
+      session.messages.length = checkpoint;
+      record({
+        traceId,
+        sessionId: session.id,
+        outcome: "fallback",
+        fallbackReason: "cancelled",
+        steps,
+        promptVersion: PLANNER_PROMPT_VERSION,
+      });
+      return new PlannerError("cancelled", "The request was cancelled.");
+    };
 
     try {
       if (req.here) session.registry.setHere(req.here);
@@ -377,26 +449,31 @@ export function createPlanner(deps: PlannerDeps): Planner {
 
       const offset = ctx.utcOffsetMinutes;
       for (let step = 0; step < options.maxSteps; step++) {
+        if (signal?.aborted) throw cancelled();
         const remaining = options.turnDeadlineMs - elapsed();
-        if (remaining <= 0) {
+        if (remaining < MIN_MODEL_CALL_MS) {
           session.messages.length = checkpoint;
           return fallback(session, req.message, "deadline", steps, traceId);
         }
 
         const callStarted = performance.now();
         let response: Anthropic.Beta.BetaMessage;
+        emit({ type: "start", kind: "model" });
         try {
           response = await deps.model({
             system: PLANNER_SYSTEM,
             tools: TOOL_DEFINITIONS,
             messages: session.messages,
-            timeoutMs: Math.min(options.modelTimeoutMs, remaining),
+            // Whole milliseconds: the SDK rejects a fractional timeout.
+            timeoutMs: Math.floor(Math.min(options.modelTimeoutMs, remaining)),
+            ...(signal && { signal }),
           });
         } catch (err) {
+          if (signal?.aborted) throw cancelled();
           const timedOut = isModelTimeout(err);
           // Log the failure kind only, never the conversation.
           console.warn(`planner model call failed (${timedOut ? "timeout" : (err as Error).name})`);
-          steps.push({
+          pushStep({
             kind: "model",
             ok: false,
             detail: timedOut ? "timeout" : "error",
@@ -406,7 +483,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
           return fallback(session, req.message, timedOut ? "timeout" : "error", steps, traceId);
         }
 
-        steps.push({
+        pushStep({
           kind: "model",
           ok: true,
           detail: response.stop_reason ?? "done",
@@ -471,14 +548,39 @@ export function createPlanner(deps: PlannerDeps): Planner {
         // The other calls are independent and run in parallel; all results go back
         // in one message, in the order the model made the calls.
         const done = new Map<string, Awaited<ReturnType<typeof callTool>>>();
-        for (const b of toolUses.filter((b) => b.name === "draft_plan")) {
-          done.set(b.id, await callTool(b, ctx));
+        const run = async (b: Anthropic.Beta.BetaToolUseBlock) => {
+          emit({ type: "start", kind: "tool", name: b.name });
+          const o = await callTool(b, ctx);
+          done.set(b.id, o);
+          emit({ type: "step", step: publicStep(o.step) });
+        };
+        const tools = (async () => {
+          for (const b of toolUses.filter((b) => b.name === "draft_plan")) await run(b);
+          await Promise.all(toolUses.filter((b) => b.name !== "draft_plan").map(run));
+        })();
+        // The turn's deadline covers tool calls too: a slow provider can't hold it past it.
+        const waited = await within(tools, options.turnDeadlineMs - elapsed(), signal);
+        if (!waited.done) {
+          // The calls still running finish in the background. They keep the session busy
+          // until then, and a proposal one of them makes is never shown, so it's expired.
+          lateTools = tools.finally(() => {
+            for (const o of done.values()) {
+              if (o.success?.proposal) o.success.proposal.status = "expired";
+            }
+            session.busy = false;
+          });
+          for (const b of toolUses) {
+            const o = done.get(b.id);
+            steps.push(
+              o
+                ? { ...o.step, errorCode: o.errorCode }
+                : { kind: "tool", name: b.name, ok: false, detail: waited.why, latencyMs: 0 },
+            );
+          }
+          if (waited.why === "cancelled") throw cancelled();
+          session.messages.length = checkpoint;
+          return fallback(session, req.message, "deadline", steps, traceId);
         }
-        await Promise.all(
-          toolUses
-            .filter((b) => b.name !== "draft_plan")
-            .map(async (b) => done.set(b.id, await callTool(b, ctx))),
-        );
         const outcomes = toolUses.map((b) => done.get(b.id)!);
         for (const o of outcomes) steps.push({ ...o.step, errorCode: o.errorCode });
         session.messages.push({ role: "user", content: outcomes.map((o) => o.result) });
@@ -546,7 +648,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
       session.messages.length = checkpoint;
       return fallback(session, req.message, "step_limit", steps, traceId);
     } finally {
-      session.busy = false;
+      if (!lateTools) session.busy = false;
     }
   }
 

@@ -61,7 +61,7 @@ flowchart LR
 | Trips       | [trips/](../apps/api/src/trips), [features/trips](../apps/web/src/features/trips) | `GET/PATCH/DELETE /api/trips…`: saved trips read back from their confirmed plan. The Trips tab lists them, shows one with a live-traffic route, starts it in Google Maps or in trip mode (follows the position, ticks off stops, re-routes every minute and as soon as it detects you've left the route), and deletes it. See DECISIONS 24, 25. |
 | Planner     | [planner/](../apps/api/src/planner)                                 | `POST /api/plan`: Claude writes a typed plan (`draft_plan`, with must/prefer constraints), then fills it with seven more allow-listed tools in a server-side loop; the server validates every call, retries transient failures once, and returns a question, a proposal, or a fallback. `save_trip` only proposes: `POST /api/plan/proposals/:id/confirm` saves. The model is warmed at start-up and the shared prompt is cached (DECISIONS 29). See [One planning turn](#one-planning-turn). |
 | Solver      | [solver/](../apps/api/src/solver), [routing/matrix.ts](../apps/api/src/routing/matrix.ts), [places/google.ts](../apps/api/src/places/google.ts) | `optimize_trip`: a deterministic solver picks the places, optional stops and order that meet the plan's musts at the least cost, on Google Route Matrix times and Google Places opening hours. It explains its choice, or says why nothing fits and what to relax. See DECISIONS 26. |
-| Evaluation  | [apps/api/eval](../apps/api/eval), [docs/TEST_CASES.md](TEST_CASES.md) | 25 planner cases run through the real planner on synthetic fixtures (St. John's places, made-up hours, formula travel times, a fixed clock). Replay uses a scripted model and runs in CI; live (`pnpm eval:live`) uses Claude. Deterministic checks grade both and the results become `docs/TEST_CASES.md`. See DECISIONS 28. |
+| Evaluation  | [apps/api/eval](../apps/api/eval), [docs/TEST_CASES.md](TEST_CASES.md) | 26 planner cases run through the real planner on synthetic fixtures (St. John's places, made-up hours, formula travel times, a fixed clock). Replay uses a scripted model and runs in CI; live (`pnpm eval:live`) uses Claude. Deterministic checks grade both and the results become `docs/TEST_CASES.md`. See DECISIONS 28. |
 | AI parser   | [chat/parse.ts](../apps/api/src/chat/parse.ts)                      | Claude turns a message into at most 3 search strings and one sentence. Structured output (Zod) and server-side refusal fallback.                                          |
 | Geocoder    | [chat/geocode.ts](../apps/api/src/chat/geocode.ts)                  | Searches a box around the map centre first, then everywhere; merges same-named places within 200 m.                                                                       |
 | Router      | [routing/google.ts](../apps/api/src/routing/google.ts)              | `POST /api/route`: 2–10 stops and a mode (drive, walk, bicycle) to Google `computeRoutes`. Returns distance, duration (with traffic when driving), per-leg figures, the path and any warnings. Off unless `ROUTING_PROVIDER=google`. |
@@ -77,11 +77,12 @@ sequenceDiagram
   participant T as Tools (Photon or Google Places, Google Routes and Route Matrix, solver, dwell table)
   participant D as Postgres
 
-  B->>A: POST /api/plan {message, sessionId?, center (3 dp), here? (only if shared), utcOffsetMinutes}
+  B->>A: POST /api/plan {message, sessionId?, center (3 dp), here? (only if shared), utcOffsetMinutes}, Accept: application/x-ndjson
   A->>A: rate limit, Zod, session (in memory), "here" into the place registry
-  loop at most PLAN_MAX_STEPS model calls, PLAN_TURN_DEADLINE_MS in total
-    A->>C: system prompt + conversation + 8 strict tool definitions (10 s per call)
+  loop at most PLAN_MAX_STEPS model calls, PLAN_TURN_DEADLINE_MS (10 s) in total, tool calls included
+    A->>C: system prompt + conversation + 8 strict tool definitions (the time left, at most 10 s)
     C-->>A: text and/or tool_use blocks
+    A--)B: start / step events as each model and tool call begins and ends
     opt draft_plan in this batch
       A->>A: check the TripDraft (shape and rules), store it as the session's plan
     end
@@ -92,7 +93,7 @@ sequenceDiagram
     end
     A->>A: ask_clarification, save_trip or an infeasible optimize_trip ends the turn
   end
-  A-->>B: {reply, steps[], plan?, clarification? | proposal (+ solution)? | infeasible? | fallback + prefill}
+  A-->>B: done event: {reply, steps[], plan?, clarification? | proposal (+ solution)? | infeasible? | fallback + prefill}
   A--)D: one agent_traces row per step (fire-and-forget)
   B->>A: POST /api/plan/proposals/:id/confirm {sessionId} + Idempotency-Key
   A->>D: claim the key, then trip + stops + revision + recorded response, in one transaction
@@ -129,6 +130,12 @@ sequenceDiagram
   the turn deadline ends the turn with a fallback: the reply says why, and the Directions
   form opens pre-filled with what the user asked for. A failed turn is removed from the
   conversation, so it never leaves half a tool exchange behind.
+- **10 s per turn, streamed.** The deadline covers tool calls as well as model calls: a slow
+  provider can't hold a turn past 10 s, and a model call isn't started with under a second
+  left. The browser asks for `application/x-ndjson` and gets a `start` and a `step` event for
+  each call as it happens, then `done` (or `error`); closing the stream cancels the turn and
+  its model call. Clients that ask for plain JSON get the same response as before. See
+  DECISIONS 31.
 
 ## One chat request (older endpoint, not used by the UI)
 
@@ -196,7 +203,7 @@ would remove the second.
 | -------------------------------- | ------------------------------------------------------------------------------------- |
 | Planner: tool fails once         | Nothing: the retry succeeds. The step list shows "after 2 attempts".                  |
 | Planner: tool keeps failing      | The model recovers (retry, another match, a question); the step list marks the failure. |
-| Planner: model slow, error, refusal, step limit, 30 s deadline | A short reason and an "Open in Directions" button with the request pre-filled. |
+| Planner: model slow, error, refusal, step limit, 10 s deadline (tool calls included) | A short reason and an "Open in Directions" button with the request pre-filled. |
 | Planner: database down on Confirm | "Couldn't save the trip. Try again in a moment."; the proposal stays pending.        |
 | Trips: database down             | "Saved trips aren't available right now. Try again in a moment."                       |
 | Trips: routing fails when a trip is opened | The times from when it was saved, with a note saying so.                     |
@@ -212,9 +219,9 @@ would remove the second.
 
 These are in the plan but not in the code. Nothing in the app claims them.
 
-- **Planner gaps:** steps aren't streamed to the browser while a turn runs (the user waits up
-  to 30 s with a typing indicator); no plan diff for changing a saved trip. The reply's
-  numeric check matches numbers, not meaning (DECISIONS 30).
+- **Planner gaps:** no plan diff for changing a saved trip. The reply's numeric check matches
+  numbers, not meaning (DECISIONS 30). Steps are streamed, but the reply text isn't streamed
+  token by token (DECISIONS 31).
 - **The rest of capability B:** budget, accessibility, fuel or charging type, energy use and
   scenic routes; the destination's own opening hours; a "leave at" time instead of now.
 - **Preferences, accounts and auth.** Saved trips belong to one demo user, and the trips

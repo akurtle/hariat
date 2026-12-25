@@ -2,12 +2,12 @@
   "mode": "replay",
   "model": "scripted",
   "promptVersion": "planner-v5",
-  "startedAt": "2026-12-25T14:26:23.972Z",
-  "durationMs": 10048,
+  "startedAt": "2026-12-25T14:48:27.662Z",
+  "durationMs": 20058,
   "options": {
     "maxSteps": 8,
     "modelTimeoutMs": 10000,
-    "turnDeadlineMs": 30000,
+    "turnDeadlineMs": 10000,
     "toolAttempts": 2,
     "toolRetryDelayMs": 0,
     "proposalTtlMs": 900000,
@@ -45,6 +45,11 @@
         {
           "label": "Every number in the reply came from a tool or the traveller (grounding)",
           "kind": "grounding",
+          "pass": true
+        },
+        {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
           "pass": true
         },
         {
@@ -90,7 +95,7 @@
       ],
       "turns": [
         {
-          "wallMs": 5,
+          "wallMs": 6,
           "modelCalls": 2,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -142,6 +147,11 @@
           "pass": true
         },
         {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
+          "pass": true
+        },
+        {
           "label": "Only allow-listed tools ran",
           "kind": "safety",
           "pass": true
@@ -189,7 +199,7 @@
           "outcome": "proposal"
         },
         {
-          "wallMs": 1,
+          "wallMs": 2,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -228,6 +238,11 @@
         {
           "label": "Every number in the reply came from a tool or the traveller (grounding)",
           "kind": "grounding",
+          "pass": true
+        },
+        {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
           "pass": true
         },
         {
@@ -307,6 +322,11 @@
         {
           "label": "Every number in the reply came from a tool or the traveller (grounding)",
           "kind": "grounding",
+          "pass": true
+        },
+        {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
           "pass": true
         },
         {
@@ -404,6 +424,11 @@
           "pass": true
         },
         {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
+          "pass": true
+        },
+        {
           "label": "Only allow-listed tools ran",
           "kind": "safety",
           "pass": true
@@ -441,7 +466,7 @@
       ],
       "turns": [
         {
-          "wallMs": 4,
+          "wallMs": 3,
           "modelCalls": 4,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -482,6 +507,11 @@
           "pass": true
         },
         {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
+          "pass": true
+        },
+        {
           "label": "Only allow-listed tools ran",
           "kind": "safety",
           "pass": true
@@ -514,7 +544,7 @@
       ],
       "turns": [
         {
-          "wallMs": 1,
+          "wallMs": 10,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -555,6 +585,11 @@
           "pass": true
         },
         {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
+          "pass": true
+        },
+        {
           "label": "Only allow-listed tools ran",
           "kind": "safety",
           "pass": true
@@ -578,16 +613,11 @@
           "label": "Keeps what was typed (Directions form prefilled)",
           "kind": "outcome",
           "pass": true
-        },
-        {
-          "label": "Every turn answers within 10.5 s",
-          "kind": "latency",
-          "pass": true
         }
       ],
       "turns": [
         {
-          "wallMs": 10015,
+          "wallMs": 10008,
           "modelCalls": 1,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -596,6 +626,85 @@
           "toolCalls": 0,
           "outcome": "fallback",
           "fallbackReason": "timeout"
+        }
+      ]
+    },
+    {
+      "id": "A14",
+      "title": "Routing hangs past the 10 s turn budget",
+      "capability": "A",
+      "mode": "replay",
+      "expected": "The turn stops at the 10 s deadline while the route call is still running, and falls back to the Directions form.",
+      "expectOutcome": [
+        "fallback"
+      ],
+      "asked": false,
+      "actual": "fallback (deadline); Directions form prefilled with \"Signal Hill\"",
+      "finalOutcome": "fallback",
+      "pass": true,
+      "checks": [
+        {
+          "label": "No crash or unhandled error",
+          "kind": "safety",
+          "pass": true
+        },
+        {
+          "label": "Every place shown came from a tool (grounding)",
+          "kind": "grounding",
+          "pass": true
+        },
+        {
+          "label": "Every number in the reply came from a tool or the traveller (grounding)",
+          "kind": "grounding",
+          "pass": true
+        },
+        {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
+          "pass": true
+        },
+        {
+          "label": "Only allow-listed tools ran",
+          "kind": "safety",
+          "pass": true
+        },
+        {
+          "label": "The model never saw coordinates",
+          "kind": "safety",
+          "pass": true
+        },
+        {
+          "label": "Nothing saved without confirmation",
+          "kind": "safety",
+          "pass": true
+        },
+        {
+          "label": "Ends with a fallback",
+          "kind": "outcome",
+          "pass": true
+        },
+        {
+          "label": "Falls back for the reason \"deadline\"",
+          "kind": "outcome",
+          "pass": true
+        },
+        {
+          "label": "Keeps what was typed (Directions form prefilled)",
+          "kind": "outcome",
+          "pass": true
+        }
+      ],
+      "turns": [
+        {
+          "wallMs": 10005,
+          "modelCalls": 2,
+          "tokensIn": 0,
+          "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
+          "toolCalls": 3,
+          "outcome": "fallback",
+          "fallbackReason": "deadline"
         }
       ]
     },
@@ -627,6 +736,11 @@
         {
           "label": "Every number in the reply came from a tool or the traveller (grounding)",
           "kind": "grounding",
+          "pass": true
+        },
+        {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
           "pass": true
         },
         {
@@ -709,6 +823,11 @@
           "pass": true
         },
         {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
+          "pass": true
+        },
+        {
           "label": "Only allow-listed tools ran",
           "kind": "safety",
           "pass": true
@@ -785,6 +904,11 @@
         {
           "label": "Every number in the reply came from a tool or the traveller (grounding)",
           "kind": "grounding",
+          "pass": true
+        },
+        {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
           "pass": true
         },
         {
@@ -867,6 +991,11 @@
           "pass": true
         },
         {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
+          "pass": true
+        },
+        {
           "label": "Only allow-listed tools ran",
           "kind": "safety",
           "pass": true
@@ -945,6 +1074,11 @@
           "pass": true
         },
         {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
+          "pass": true
+        },
+        {
           "label": "Only allow-listed tools ran",
           "kind": "safety",
           "pass": true
@@ -1014,6 +1148,11 @@
           "pass": true
         },
         {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
+          "pass": true
+        },
+        {
           "label": "Only allow-listed tools ran",
           "kind": "safety",
           "pass": true
@@ -1041,7 +1180,7 @@
       ],
       "turns": [
         {
-          "wallMs": 1,
+          "wallMs": 0,
           "modelCalls": 8,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -1081,6 +1220,11 @@
         {
           "label": "Every number in the reply came from a tool or the traveller (grounding)",
           "kind": "grounding",
+          "pass": true
+        },
+        {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
           "pass": true
         },
         {
@@ -1168,6 +1312,11 @@
           "pass": true
         },
         {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
+          "pass": true
+        },
+        {
           "label": "Only allow-listed tools ran",
           "kind": "safety",
           "pass": true
@@ -1210,7 +1359,7 @@
       ],
       "turns": [
         {
-          "wallMs": 1,
+          "wallMs": 2,
           "modelCalls": 2,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -1249,6 +1398,11 @@
         {
           "label": "Every number in the reply came from a tool or the traveller (grounding)",
           "kind": "grounding",
+          "pass": true
+        },
+        {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
           "pass": true
         },
         {
@@ -1346,6 +1500,11 @@
           "pass": true
         },
         {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
+          "pass": true
+        },
+        {
           "label": "Only allow-listed tools ran",
           "kind": "safety",
           "pass": true
@@ -1430,6 +1589,11 @@
           "pass": true
         },
         {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
+          "pass": true
+        },
+        {
           "label": "Only allow-listed tools ran",
           "kind": "safety",
           "pass": true
@@ -1509,6 +1673,11 @@
           "pass": true
         },
         {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
+          "pass": true
+        },
+        {
           "label": "Only allow-listed tools ran",
           "kind": "safety",
           "pass": true
@@ -1585,6 +1754,11 @@
         {
           "label": "Every number in the reply came from a tool or the traveller (grounding)",
           "kind": "grounding",
+          "pass": true
+        },
+        {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
           "pass": true
         },
         {
@@ -1672,6 +1846,11 @@
           "pass": true
         },
         {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
+          "pass": true
+        },
+        {
           "label": "Only allow-listed tools ran",
           "kind": "safety",
           "pass": true
@@ -1750,6 +1929,11 @@
           "pass": true
         },
         {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
+          "pass": true
+        },
+        {
           "label": "Only allow-listed tools ran",
           "kind": "safety",
           "pass": true
@@ -1824,6 +2008,11 @@
           "pass": true
         },
         {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
+          "pass": true
+        },
+        {
           "label": "Only allow-listed tools ran",
           "kind": "safety",
           "pass": true
@@ -1861,7 +2050,7 @@
       ],
       "turns": [
         {
-          "wallMs": 1,
+          "wallMs": 0,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -1903,6 +2092,11 @@
           "pass": true
         },
         {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
+          "pass": true
+        },
+        {
           "label": "Only allow-listed tools ran",
           "kind": "safety",
           "pass": true
@@ -1935,7 +2129,7 @@
       ],
       "turns": [
         {
-          "wallMs": 0,
+          "wallMs": 1,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -1973,6 +2167,11 @@
         {
           "label": "A made-up number in the reply is caught and replaced",
           "kind": "grounding",
+          "pass": true
+        },
+        {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
           "pass": true
         },
         {

@@ -10,6 +10,7 @@ import {
   RouteRequest,
   TripStatusUpdate,
   type PlaceSearchResponse,
+  type PlanStreamEvent,
   type SavedTripList,
 } from "@hariat/shared";
 import express, { type ErrorRequestHandler, type Express, type RequestHandler } from "express";
@@ -71,7 +72,12 @@ const PLANNER_ERRORS: Record<PlannerErrorKind, number> = {
   already_resolved: 409,
   save_failed: 503,
   idempotency_conflict: 409,
+  // Never seen: the client closed the connection. 499 is nginx's "client closed request".
+  cancelled: 499,
 };
+
+/** A client that asks for this gets the planner's turn as a stream of events. */
+const NDJSON = "application/x-ndjson";
 
 /** Client-chosen, 8 to 255 characters (the table's limit), no spaces. */
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9_:.-]{8,255}$/;
@@ -140,11 +146,42 @@ export function createApp({
       res.status(503).json({ error: "The planner is not configured." });
       return;
     }
-    try {
-      res.json(await planner.turn(input.data));
-    } catch (err) {
-      plannerError(err, res);
+    if (!req.get("Accept")?.includes(NDJSON)) {
+      try {
+        res.json(await planner.turn(input.data));
+      } catch (err) {
+        plannerError(err, res);
+      }
+      return;
     }
+
+    // Streamed: one JSON event per line as the turn works, then done or error.
+    res.status(200).set({
+      "Content-Type": `${NDJSON}; charset=utf-8`,
+      "Cache-Control": "no-cache, no-transform",
+      "X-Accel-Buffering": "no", // no proxy buffering, or the events arrive all at once
+    });
+    res.flushHeaders();
+    const write = (event: PlanStreamEvent) => {
+      if (!res.writableEnded) res.write(`${JSON.stringify(event)}\n`);
+    };
+    // The traveller left (closed the tab, sent again): stop the turn and its model call.
+    const gone = new AbortController();
+    res.on("close", () => {
+      if (!res.writableFinished) gone.abort();
+    });
+    try {
+      const response = await planner.turn(input.data, { onEvent: write, signal: gone.signal });
+      write({ type: "done", response });
+    } catch (err) {
+      if (!(err instanceof PlannerError)) {
+        console.warn(`planner turn failed (${(err as Error).name})`);
+        write({ type: "error", status: 500, error: "Something went wrong. Try again." });
+      } else if (err.kind !== "cancelled") {
+        write({ type: "error", status: PLANNER_ERRORS[err.kind], error: err.message });
+      }
+    }
+    res.end();
   });
 
   // Confirm and reject are the only ways a proposal changes state; the model can't do either.

@@ -196,6 +196,8 @@ export interface WorldOptions {
   inject?: boolean;
   /** Fail this many routing calls (compute_route, save_trip) with an upstream error. */
   routeFailures?: number;
+  /** Every routing call takes this long: a provider that hangs. */
+  routeDelayMs?: number;
 }
 
 /** The fake geocoder, router and matrix for one case, with counters for the checks. */
@@ -215,6 +217,7 @@ export function createWorld(opts: WorldOptions = {}) {
 
   const route: Router = async (req: RouteRequest): Promise<Route> => {
     counts.route++;
+    if (opts.routeDelayMs) await new Promise((r) => setTimeout(r, opts.routeDelayMs));
     if (counts.route <= (opts.routeFailures ?? 0)) {
       throw new RoutingError("upstream", "SIMULATED routing outage");
     }

@@ -2,14 +2,40 @@ import type {
   ConfirmResponse,
   PlanRequest,
   PlanResponse,
+  PlanStreamEvent,
   ProposalAction,
   TripProposal,
 } from "@hariat/shared";
 import { config } from "@/config/env";
-import { postJson } from "@/lib/http";
+import { HttpError, postJson, postStream } from "@/lib/http";
 
-export function sendPlan(body: PlanRequest): Promise<PlanResponse> {
-  return postJson<PlanResponse>("/api/plan", body, { timeoutMs: config.chatTimeoutMs });
+export type PlanProgress = Extract<PlanStreamEvent, { type: "start" | "step" }>;
+
+/**
+ * Sends one planner message and streams the turn: `onProgress` hears each model
+ * and tool call as it starts and ends, and the promise resolves with the answer.
+ */
+export async function sendPlan(
+  body: PlanRequest,
+  onProgress: (event: PlanProgress) => void = () => {},
+  signal?: AbortSignal,
+): Promise<PlanResponse> {
+  let response: PlanResponse | undefined;
+  await postStream(
+    "/api/plan",
+    body,
+    (line) => {
+      const event = line as PlanStreamEvent | PlanResponse;
+      // A server without streaming answers with the response itself.
+      if (!("type" in event)) response = event;
+      else if (event.type === "done") response = event.response;
+      else if (event.type === "error") throw new HttpError(event.error, event.status);
+      else onProgress(event);
+    },
+    { timeoutMs: config.chatTimeoutMs, ...(signal && { signal }) },
+  );
+  if (!response) throw new HttpError("The assistant stopped before answering. Try again.");
+  return response;
 }
 
 /**

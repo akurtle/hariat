@@ -54,6 +54,6 @@ export const config = {
       minGapMs: parseNumber("VITE_OFF_ROUTE_MIN_GAP_MS", env.VITE_OFF_ROUTE_MIN_GAP_MS, 15_000),
     },
   },
-  /** Longer than the planner's whole-turn limit (PLAN_TURN_DEADLINE_MS, 30 s), so the API answers first. */
-  chatTimeoutMs: parseNumber("VITE_CHAT_TIMEOUT_MS", env.VITE_CHAT_TIMEOUT_MS, 40_000),
+  /** Longer than the planner's whole-turn limit (PLAN_TURN_DEADLINE_MS, 10 s), so the API answers first. */
+  chatTimeoutMs: parseNumber("VITE_CHAT_TIMEOUT_MS", env.VITE_CHAT_TIMEOUT_MS, 20_000),
 } as const;

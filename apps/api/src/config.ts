@@ -87,7 +87,9 @@ const EnvSchema = z
 
     // AI trip planner. AI_TIMEOUT_MS bounds each model call; these bound the whole turn.
     PLAN_MAX_STEPS: positiveInt.default(8),
-    PLAN_TURN_DEADLINE_MS: positiveInt.default(30_000),
+    // The brief's 10 s AI budget, for the whole turn: model calls and tool calls together.
+    // Past it, the turn falls back to the Directions form.
+    PLAN_TURN_DEADLINE_MS: positiveInt.default(10_000),
     PLAN_MAX_TOKENS: positiveInt.default(8_000),
     // Warm the model at start-up (compiles the tools' grammar, writes the prompt cache) so the
     // first request isn't slow. Optionally again every PLAN_WARMUP_INTERVAL_MS (0 = only at start).

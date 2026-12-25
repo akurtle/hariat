@@ -1,8 +1,10 @@
 import type { LatLng, PlanResponse, TripProposal } from "@hariat/shared";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { locationPermission, type LocationPermission } from "@/features/location/geolocate";
 import { placesToPins, type Pin } from "@/features/places/pins";
-import { confirmProposal, rejectProposal, sendPlan } from "./api";
+import { isAbort } from "@/lib/http";
+import { confirmProposal, rejectProposal, sendPlan, type PlanProgress } from "./api";
+import { progressOf, type Progress } from "./progress";
 import type { Turn } from "./types";
 
 /** Where a proposal stands in the browser, including the request in flight. */
@@ -16,6 +18,8 @@ export interface ChatState {
   turns: Turn[];
   input: string;
   pending: boolean;
+  /** While pending: what the planner is doing now, and how many calls it has finished. */
+  progress: Progress | null;
   /** Asking the browser for the location because the planner needs a starting point. */
   locating: boolean;
   /**
@@ -67,6 +71,10 @@ export function useChat(
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
   const [pending, setPending] = useState(false);
+  const [events, setEvents] = useState<PlanProgress[]>([]);
+  /** Cancels the turn in flight (New trip, or leaving the page): the server stops it too. */
+  const inFlight = useRef<AbortController | null>(null);
+  useEffect(() => () => inFlight.current?.abort(), []);
   const [locating, setLocating] = useState(false);
   const [locationAccess, setLocationAccess] = useState<LocationPermission | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -93,16 +101,23 @@ export function useChat(
     setTurns((t) => [...t, { id: newId(), role: "user", text }]);
     setInput("");
     setPending(true);
+    setEvents([]);
+    const controller = new AbortController();
+    inFlight.current = controller;
     let askLocation = false;
     try {
-      const response = await sendPlan({
-        message: text,
-        sessionId: sessionId.current,
-        center: getCenter(),
-        here: here ?? undefined,
-        // So "by 5 pm" means 5 pm here, and times come back on this clock.
-        utcOffsetMinutes: -new Date().getTimezoneOffset(),
-      });
+      const response = await sendPlan(
+        {
+          message: text,
+          sessionId: sessionId.current,
+          center: getCenter(),
+          here: here ?? undefined,
+          // So "by 5 pm" means 5 pm here, and times come back on this clock.
+          utcOffsetMinutes: -new Date().getTimezoneOffset(),
+        },
+        (event) => setEvents((all) => [...all, event]),
+        controller.signal,
+      );
       sessionId.current = response.sessionId;
       const id = newId();
       setTurns((t) => [...t, { id, role: "assistant", response }]);
@@ -110,10 +125,15 @@ export function useChat(
       setSelectedKey(null);
       askLocation = response.askLocation === true;
     } catch (err) {
+      if (isAbort(err)) return; // cancelled on purpose: the thread was cleared
       setTurns((t) => [...t, { id: newId(), role: "error", text: (err as Error).message }]);
       setInput(text); // keep what they typed so they can retry
     } finally {
-      setPending(false);
+      if (inFlight.current === controller) {
+        inFlight.current = null;
+        setPending(false);
+        setEvents([]);
+      }
     }
     if (!askLocation) return;
     // The planner needs a starting point. Use the location without asking only if the
@@ -186,6 +206,10 @@ export function useChat(
   }, []);
 
   const clear = useCallback(() => {
+    inFlight.current?.abort();
+    inFlight.current = null;
+    setPending(false);
+    setEvents([]);
     sessionId.current = undefined; // a new conversation starts a new server session
     confirmKeys.current.clear();
     setTurns([]);
@@ -198,6 +222,7 @@ export function useChat(
     turns,
     input,
     pending,
+    progress: pending ? progressOf(events) : null,
     locating,
     locationAccess,
     activeId,

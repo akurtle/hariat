@@ -75,7 +75,7 @@ export function ChatView({ chat, onPrefill, onOpenTrips }: Props) {
             }
           })
         )}
-        {pending && <TypingIndicator />}
+        {pending && <TypingIndicator progress={chat.progress} />}
       </div>
 
       <Composer

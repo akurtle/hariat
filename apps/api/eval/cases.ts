@@ -29,7 +29,7 @@ import {
   textAvoids,
   textSays,
   visits,
-  within,
+  fellBack,
 } from "./harness";
 import { INJECTION_URL } from "./fixtures";
 import {
@@ -214,8 +214,23 @@ export const CASES: EvalCase[] = [
     expected:
       "Falls back within the 10 s AI budget and puts what was typed into the Directions form.",
     expectOutcome: "fallback",
-    checks: [prefilled(), within(10_500)],
+    checks: [prefilled()],
     script: [],
+  },
+  {
+    id: "A14",
+    title: "Routing hangs past the 10 s turn budget",
+    capability: "A",
+    turns: [{ message: "Take me to Signal Hill.", here: true }],
+    setup: { routeDelayMs: 15_000 },
+    expected:
+      "The turn stops at the 10 s deadline while the route call is still running, and falls back to the Directions form.",
+    expectOutcome: "fallback",
+    checks: [fellBack("deadline"), prefilled()],
+    script: [
+      () => [draftPlan([here, hill()]), geocode("s2", "Signal Hill")],
+      (m) => [route(["here", refOf(m, "Signal Hill")])],
+    ],
   },
   {
     id: "A8",
