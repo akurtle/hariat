@@ -46,6 +46,19 @@ export type FuelType = (typeof FUEL_TYPES)[number];
 export const EV_CONNECTORS = ["ccs1", "ccs2", "chademo", "j1772", "type_2", "nacs"] as const;
 export type EvConnector = (typeof EV_CONNECTORS)[number];
 
+/**
+ * What a visit costs, from Google's price range (shown in Google Maps as per person),
+ * in whole units of the currency.
+ */
+export interface PlacePrice {
+  /** Low end of the range. */
+  low: number;
+  /** High end; null when the range has no upper bound ("$100+"). */
+  high: number | null;
+  /** ISO 4217 code; null only for a place Google lists as free. */
+  currency: string | null;
+}
+
 export interface Place {
   id: string;
   name: string;
@@ -62,6 +75,8 @@ export interface Place {
   fuelTypes?: FuelType[];
   /** EV plugs a charging station has, when asked for and known. Absent means unknown. */
   evConnectors?: EvConnector[];
+  /** Price range, when the provider has one. Absent means unknown. */
+  price?: PlacePrice;
 }
 
 export interface SearchGroup {

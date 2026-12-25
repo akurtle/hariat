@@ -35,8 +35,8 @@ export const FIELD_MASK = [
 ].join(",");
 
 /**
- * Whether tolls can still be on the route: asked only when the traveller avoids them,
- * because toll computation is billed at a higher rate.
+ * Whether the route has tolls, and their price: asked only when the traveller avoids
+ * tolls or has a budget, because toll computation is billed at a higher rate.
  */
 const TOLL_FIELDS = "routes.travelAdvisory.tollInfo";
 
@@ -46,8 +46,12 @@ export function avoidsOf(req: RouteRequest) {
   return { tolls: avoid.includes("tolls"), highways: avoid.includes("highways") };
 }
 
+/** Ask Google about tolls: to check they were avoided, or to price them for a budget. */
+export const wantsTolls = (req: RouteRequest) =>
+  req.mode === "drive" && (avoidsOf(req).tolls || req.tollPrices === true);
+
 export function fieldMaskFor(req: RouteRequest): string {
-  return avoidsOf(req).tolls ? `${FIELD_MASK},${TOLL_FIELDS}` : FIELD_MASK;
+  return wantsTolls(req) ? `${FIELD_MASK},${TOLL_FIELDS}` : FIELD_MASK;
 }
 
 const TRAVEL_MODE: Record<TravelMode, string> = {
@@ -85,8 +89,8 @@ export function buildRequestBody(req: RouteRequest, opts: GoogleRoutesOptions) {
         ...(avoid.highways && { avoidHighways: true }),
       },
     }),
-    // Without it, Google doesn't say whether the route still has tolls.
-    ...(avoid.tolls && { extraComputations: ["TOLLS"] }),
+    // Without it, Google doesn't say whether the route has tolls. No toll passes: cash prices.
+    ...(wantsTolls(req) && { extraComputations: ["TOLLS"] }),
     polylineQuality: "OVERVIEW",
     polylineEncoding: "ENCODED_POLYLINE",
     languageCode: opts.languageCode,
@@ -116,9 +120,28 @@ const GoogleRoute = z
     polyline: z.object({ encodedPolyline: z.string() }).loose(),
     legs: z.array(GoogleLeg).default([]),
     warnings: z.array(z.string()).default([]),
-    // tollInfo is present only when tolls are expected on the route.
+    // tollInfo is present only when tolls are expected on the route; without
+    // estimatedPrice, the toll's fee is unknown.
     travelAdvisory: z
-      .object({ tollInfo: z.object({}).loose().optional() })
+      .object({
+        tollInfo: z
+          .object({
+            estimatedPrice: z
+              .array(
+                z
+                  .object({
+                    currencyCode: z.string().regex(/^[A-Z]{3}$/),
+                    units: z.coerce.number().default(0),
+                    nanos: z.number().default(0),
+                  })
+                  .loose(),
+              )
+              .optional()
+              .catch(undefined),
+          })
+          .loose()
+          .optional(),
+      })
       .loose()
       .optional(),
   })
@@ -145,6 +168,11 @@ export function parseRoutesResponse(
   }
 
   const betaWarning = BETA_WARNING[req.mode];
+  const tollInfo = route.travelAdvisory?.tollInfo;
+  const tollPrice = tollInfo?.estimatedPrice?.map((m) => ({
+    currency: m.currencyCode,
+    amount: m.units + m.nanos / 1e9,
+  }));
   return {
     provider: "google",
     mode: req.mode,
@@ -159,7 +187,8 @@ export function parseRoutesResponse(
     })),
     path,
     warnings: [...(betaWarning ? [betaWarning] : []), ...route.warnings],
-    ...(avoidsOf(req).tolls && { tolls: route.travelAdvisory?.tollInfo !== undefined }),
+    ...(wantsTolls(req) && { tolls: tollInfo !== undefined }),
+    ...(wantsTolls(req) && tollPrice?.length && { tollPrice }),
   };
 }
 

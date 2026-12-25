@@ -5,6 +5,7 @@ import type {
   OpeningPeriod,
   Place,
   PlaceHours,
+  PlacePrice,
 } from "@hariat/shared";
 import { z } from "zod";
 import type { Geocoder } from "../chat/geocode";
@@ -42,6 +43,9 @@ export const PLACES_FIELD_MASK = [
   "places.currentOpeningHours",
   // A Pro field; opening hours already bill the request as Enterprise, so no extra cost.
   "places.accessibilityOptions",
+  // Enterprise fields, the same tier as opening hours (DECISIONS 37).
+  "places.priceLevel",
+  "places.priceRange",
 ].join(",");
 
 /** Enterprise + Atmosphere fields: asked for only by searches that need them. */
@@ -91,6 +95,18 @@ const Hours = z
   })
   .loose();
 
+/** Google's Money: units is an int64 as a string, nanos the fraction. */
+const Money = z
+  .object({
+    currencyCode: z.string().regex(/^[A-Z]{3}$/),
+    units: z.coerce.number().default(0),
+    nanos: z.number().default(0),
+  })
+  .loose();
+
+/** units + nanos as one number of whole currency units. */
+export const moneyAmount = (m: { units: number; nanos: number }) => m.units + m.nanos / 1e9;
+
 const GooglePlace = z
   .object({
     id: z.string().min(1),
@@ -120,6 +136,13 @@ const GooglePlace = z
       })
       .loose()
       .optional(),
+    priceLevel: z.string().optional(),
+    // endPrice unset: no upper bound ("More than $100"). A bad range means no price, not no place.
+    priceRange: z
+      .object({ startPrice: Money.optional(), endPrice: Money.optional() })
+      .loose()
+      .optional()
+      .catch(undefined),
   })
   .loose();
 
@@ -137,6 +160,24 @@ function hoursOf(p: z.infer<typeof GooglePlace>): PlaceHours | undefined {
   const periods = p.currentOpeningHours?.periods ?? p.regularOpeningHours?.periods;
   if (!periods) return undefined;
   return { periods: toPeriod(periods), utcOffsetMinutes: p.utcOffsetMinutes };
+}
+
+/**
+ * The price range in one currency, or free. A malformed range (two currencies, the end
+ * below the start) is left out rather than guessed at. priceLevel alone has no amounts,
+ * so only "free" is used from it.
+ */
+function priceOf(p: z.infer<typeof GooglePlace>): PlacePrice | undefined {
+  const { startPrice: start, endPrice: end } = p.priceRange ?? {};
+  if (start) {
+    if (end && end.currencyCode !== start.currencyCode) return undefined;
+    const low = moneyAmount(start);
+    const high = end ? moneyAmount(end) : null;
+    if (high !== null && high < low) return undefined;
+    return { low, high, currency: start.currencyCode };
+  }
+  if (p.priceLevel === "PRICE_LEVEL_FREE") return { low: 0, high: 0, currency: null };
+  return undefined;
 }
 
 const metres = (a: LatLng, b: LatLng) => {
@@ -161,6 +202,7 @@ export function parsePlacesResponse(raw: unknown, near?: LatLng): Place[] {
     const parking = p.data.accessibilityOptions?.wheelchairAccessibleParking;
     const fuel = p.data.fuelOptions?.fuelPrices.map((f) => f.type);
     const plugs = p.data.evChargeOptions?.connectorAggregation.map((c) => c.type);
+    const price = priceOf(p.data);
     places.push({
       id: p.data.id,
       name: p.data.displayName?.text || p.data.formattedAddress || "Unnamed place",
@@ -172,6 +214,7 @@ export function parsePlacesResponse(raw: unknown, near?: LatLng): Place[] {
       ...(parking !== undefined && { wheelchairParking: parking }),
       ...(fuel && { fuelTypes: known(fuel, FUEL) }),
       ...(plugs && { evConnectors: known(plugs, PLUG) }),
+      ...(price && { price }),
     });
   }
   if (near) places.sort((a, b) => metres(near, a) - metres(near, b));

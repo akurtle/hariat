@@ -122,6 +122,11 @@ sequenceDiagram
   `evChargeOptions`. Those fields are in Google's top price tier, so only a search for such a
   stop asks for them. Parking, fuel and plugs share one list of place requirements in the
   solver (DECISIONS 36).
+- **A budget adds up what the data can price.** "Under $30" sets `budget`. The solver totals
+  Google Places' price ranges (per person, times the party) and, for a driving trip, the
+  final route's tolls from Google Routes. A café with no price makes the check "couldn't
+  check", never met. What's bought at fuel or shopping stops isn't counted, and the card says
+  so. See DECISIONS 37.
 - **Roads to avoid go to Google.** "No tolls" or "avoid the highway" goes into the plan's
   `avoid` (driving only), and every route for the plan asks Google Routes to avoid those
   roads. Google reports whether a route still has tolls, so the card checks that; it says
@@ -245,7 +250,7 @@ These are in the plan but not in the code. Nothing in the app claims them.
 - **Planner gaps:** no plan diff for changing a saved trip. The reply's numeric check matches
   numbers, not meaning (DECISIONS 30). Steps are streamed, but the reply text isn't streamed
   token by token (DECISIONS 31).
-- **The rest of capability B:** budget, energy use (charging time is a fixed 30 min) and
+- **The rest of capability B:** energy use (charging time is a fixed 30 min) and
   scenic routes; avoiding ferries, and an avoid toggle in the Directions form; accessible
   entrances, restrooms and seating, and an "accessible" objective; the destination's own opening hours; a "leave at" time instead of now.
 - **Preferences, accounts and auth.** Saved trips belong to one demo user, and the trips

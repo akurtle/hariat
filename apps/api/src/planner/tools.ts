@@ -140,18 +140,34 @@ async function geocodeOrFail(
   }
 }
 
-/** The same route for the same stops, mode and avoided roads is computed once per session. */
+/** What the route has to be asked for: roads to avoid, and toll prices for a budget. */
+interface RouteNeeds {
+  avoid: RouteAvoid[];
+  tollPrices: boolean;
+}
+
+/** Toll prices only matter to a driving trip with a budget, and Google bills them higher. */
+function routeNeeds(plan: SessionPlan, mode: TravelMode): RouteNeeds {
+  const c = plan.draft.constraints;
+  return { avoid: c.avoid, tollPrices: c.budget !== null && mode === "drive" };
+}
+
+/**
+ * The same route for the same stops, mode and avoided roads is computed once per
+ * session; one that was priced also serves a request that doesn't need prices.
+ */
 async function routeFor(
   ctx: ToolContext,
   refs: string[],
   mode: TravelMode,
-  avoid: RouteAvoid[],
+  { avoid, tollPrices }: RouteNeeds,
 ): Promise<Route> {
   const avoidKey = [...avoid].sort().join(",");
   const cached = ctx.session.routes.find(
     (r) =>
       r.mode === mode &&
       r.avoid === avoidKey &&
+      (r.tollPrices || !tollPrices) &&
       r.refs.length === refs.length &&
       r.refs.every((x, i) => x === refs[i]),
   );
@@ -164,8 +180,13 @@ async function routeFor(
     return { lat: p.lat, lng: p.lng };
   });
   try {
-    const route = await ctx.route({ stops, mode, ...(avoid.length > 0 && { avoid }) });
-    ctx.session.routes.push({ refs, mode, avoid: avoidKey, route });
+    const route = await ctx.route({
+      stops,
+      mode,
+      ...(avoid.length > 0 && { avoid }),
+      ...(tollPrices && { tollPrices }),
+    });
+    ctx.session.routes.push({ refs, mode, avoid: avoidKey, tollPrices, route });
     return route;
   } catch (err) {
     throw routingToolError(err, "Routing");
@@ -282,7 +303,7 @@ function matchPlan(plan: SessionPlan, refs: string[], mode: TravelMode) {
 
 /**
  * Plans with a choice to make (a flexible order, an optional stop, a deadline,
- * a detour limit, opening hours, wheelchair parking, a fuel or EV plug, fewest stops) go
+ * a detour limit, opening hours, wheelchair parking, a fuel or EV plug, a budget, fewest stops) go
  * through the solver.
  */
 export function needsSolver(draft: TripDraft): boolean {
@@ -296,6 +317,7 @@ export function needsSolver(draft: TripDraft): boolean {
     c.wheelchair_parking !== "ignore" ||
     c.fuel_type !== null ||
     c.ev_connector !== null ||
+    c.budget !== null ||
     draft.objective !== "fastest"
   );
 }
@@ -325,7 +347,7 @@ function matchRoute(ctx: ToolContext, plan: SessionPlan, refs: string[], mode: T
   if (needsSolver(plan.draft)) {
     throw new ToolError(
       "plan_mismatch",
-      `Plan v${plan.version} has constraints or choices (order, optional stops, deadline, detour, opening hours, wheelchair parking, fuel, EV plug or objective), so the solver picks the stops and order. Call optimize_trip first, then use its stop_refs.`,
+      `Plan v${plan.version} has constraints or choices (order, optional stops, deadline, detour, opening hours, wheelchair parking, fuel, EV plug, budget or objective), so the solver picks the stops and order. Call optimize_trip first, then use its stop_refs.`,
     );
   }
   matchPlan(plan, refs, mode);
@@ -558,6 +580,31 @@ const draftPlan: ToolSpec<TripDraft> = {
               description:
                 'The plug an "ev_charging" stop needs; in North America "CCS" is ccs1 and "Tesla" is nacs. Null if they didn\'t say.',
             },
+            budget: {
+              anyOf: [
+                {
+                  type: "object",
+                  properties: {
+                    amount: { type: "integer", description: "Whole units, 1-100000." },
+                    currency: {
+                      type: "string",
+                      description:
+                        'ISO 4217 code. A plain "$" means the local currency where the trip is (CAD in Canada).',
+                    },
+                    people: {
+                      type: "integer",
+                      description: "How many people the amount is for (1-20); 1 unless they said.",
+                    },
+                    strength: { type: "string", enum: ["must", "prefer"] },
+                  },
+                  required: ["amount", "currency", "people", "strength"],
+                  additionalProperties: false,
+                },
+                { type: "null" },
+              ],
+              description:
+                'Most the trip should cost them, with a number ("under $30", "$50 for the two of us"); null if they gave no amount ("cheap" alone is not a budget).',
+            },
           },
           required: [
             "arrive_by",
@@ -567,6 +614,7 @@ const draftPlan: ToolSpec<TripDraft> = {
             "wheelchair_parking",
             "fuel_type",
             "ev_connector",
+            "budget",
           ],
           additionalProperties: false,
         },
@@ -750,7 +798,9 @@ const searchNearby: ToolSpec<{
     let path: LatLng[];
     let along = "route";
     try {
-      path = (await routeFor(ctx, ends, plan.draft.mode, plan.draft.constraints.avoid)).path;
+      // Only for its line: no toll prices needed.
+      const needs = { avoid: plan.draft.constraints.avoid, tollPrices: false };
+      path = (await routeFor(ctx, ends, plan.draft.mode, needs)).path;
     } catch (err) {
       if (!(err instanceof ToolError)) throw err;
       path = ends.map((ref) => {
@@ -806,7 +856,7 @@ const computeRoute: ToolSpec<{ stop_refs: string[]; mode: TravelMode }> = {
     noConsecutiveRepeats(stop_refs);
     matchRoute(ctx, plan, stop_refs, mode);
     const { avoid } = plan.draft.constraints;
-    const route = await routeFor(ctx, stop_refs, mode, avoid);
+    const route = await routeFor(ctx, stop_refs, mode, routeNeeds(plan, mode));
     return {
       content: {
         stop_refs,
@@ -952,6 +1002,7 @@ const optimizeTrip: ToolSpec<{ choices: { slot: string; ref: string }[] }> = {
           ...(p.wheelchairParking !== undefined && { wheelchairParking: p.wheelchairParking }),
           ...(p.fuelTypes && { fuelTypes: p.fuelTypes }),
           ...(p.evConnectors && { evConnectors: p.evConnectors }),
+          ...(p.price && { price: p.price }),
         };
       });
       const label =
@@ -999,6 +1050,7 @@ const optimizeTrip: ToolSpec<{ choices: { slot: string; ref: string }[] }> = {
       maxDetour: c.max_detour_minutes,
       openOnArrival: c.open_on_arrival,
       requirements: requirementsOf(c),
+      budget: c.budget,
       objective: draft.objective,
       departMs: nowMs,
       maxWaitMinutes: ctx.maxWaitMinutes,
@@ -1146,7 +1198,7 @@ const saveTrip: ToolSpec<{
     // Recomputed (or reused from the cache) here, so the proposal's numbers always
     // match its stops: the model can't pair a route with different stops.
     const { avoid } = plan.draft.constraints;
-    const route = await routeFor(ctx, stop_refs, mode, avoid);
+    const route = await routeFor(ctx, stop_refs, mode, routeNeeds(plan, mode));
     const sol = currentSolution(ctx, plan);
 
     const stops = places.map((p, i) => {
@@ -1175,6 +1227,7 @@ const saveTrip: ToolSpec<{
         sol.reasons,
         sol.considered,
         ctx.utcOffsetMinutes,
+        { tolls: route.tolls, tollPrice: route.tollPrice },
       );
     // A new proposal replaces any earlier one still waiting.
     for (const p of ctx.session.proposals.values()) {

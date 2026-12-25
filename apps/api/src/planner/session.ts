@@ -45,6 +45,7 @@ export class PlaceRegistry {
       ...(place.wheelchairParking !== undefined && { wheelchairParking: place.wheelchairParking }),
       ...(place.fuelTypes && { fuelTypes: place.fuelTypes }),
       ...(place.evConnectors && { evConnectors: place.evConnectors }),
+      ...(place.price && { price: place.price }),
     };
     this.byRef.set(entry.ref, entry);
     this.byProviderId.set(place.id, entry.ref);
@@ -84,6 +85,8 @@ export interface CachedRoute {
   mode: TravelMode;
   /** Roads avoided, sorted: a route avoiding tolls is a different route. */
   avoid: string;
+  /** Whether toll prices were asked for (a budget): a route without them can't price one. */
+  tollPrices: boolean;
   route: Route;
 }
 

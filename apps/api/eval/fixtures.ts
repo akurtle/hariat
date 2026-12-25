@@ -88,31 +88,48 @@ export const THE_ROOMS = parking(
   true,
 );
 
-/** The nearest café has no accessible parking; the next one does; Midway has no data. */
+/** Google's price range, per person, in Canadian dollars. */
+const priced = (place: FixturePlace, low: number, high: number): FixturePlace => ({
+  ...place,
+  price: { low, high, currency: "CAD" },
+});
+
+/**
+ * The nearest café has no accessible parking and is the dearest ($12–$20); the next one
+ * has parking and is cheap ($4–$8); Midway has no parking or price data.
+ */
 const COFFEE = [
-  parking(
-    p(
-      "coffee",
-      "F-cof-1",
-      "Harbourside Coffee",
-      "120 Water Street",
-      47.5629,
-      -52.7079,
-      daily(7, 18),
+  priced(
+    parking(
+      p(
+        "coffee",
+        "F-cof-1",
+        "Harbourside Coffee",
+        "120 Water Street",
+        47.5629,
+        -52.7079,
+        daily(7, 18),
+      ),
+      false,
     ),
-    false,
+    12,
+    20,
   ),
-  parking(
-    p(
-      "coffee",
-      "F-cof-2",
-      "Duckworth Beans",
-      "200 Duckworth Street",
-      47.5651,
-      -52.7041,
-      daily(8, 17),
+  priced(
+    parking(
+      p(
+        "coffee",
+        "F-cof-2",
+        "Duckworth Beans",
+        "200 Duckworth Street",
+        47.5651,
+        -52.7041,
+        daily(8, 17),
+      ),
+      true,
     ),
-    true,
+    4,
+    8,
   ),
   // Out west, on the way to Avalon Mall: far from the map centre, but no detour on that trip.
   p("coffee", "F-cof-3", "Midway Espresso", "300 Freshwater Road", 47.5622, -52.733, daily(7, 19)),
@@ -287,8 +304,9 @@ export function createWorld(opts: WorldOptions = {}) {
       legs,
       path: req.stops,
       warnings: ["SIMULATED travel times (evaluation fixtures)"],
-      // No toll roads in the fixture world: a route that avoids them has none.
-      ...(req.mode === "drive" && req.avoid?.includes("tolls") && { tolls: false }),
+      // No toll roads in the fixture world: a route asked about tolls has none.
+      ...(req.mode === "drive" &&
+        (req.avoid?.includes("tolls") || req.tollPrices) && { tolls: false }),
     };
   };
 

@@ -694,6 +694,69 @@ export const CASES: EvalCase[] = [
       (m) => [saveTrip(solvedRefs(m))],
     ],
   },
+  {
+    id: "B13",
+    title: "Budget: skips the café that costs more than the budget by itself",
+    capability: "B",
+    turns: [{ message: "Grab a coffee on the way to The Rooms. Keep it under $10.", here: true }],
+    expected:
+      "Plans with a budget of $10 (CAD, must). Harbourside Coffee is nearest but its price range starts at $12, so the solver picks Duckworth Beans ($4–$8). The card's budget check is met and says there are no tolls; the reasons say why Harbourside was passed over.",
+    expectOutcome: "proposal",
+    checks: [
+      called("optimize_trip"),
+      visits(["coffee"], "the-rooms"),
+      picks("Duckworth Beans"),
+      cardCheck(/spend at most \$10/i, "met", /Duckworth Beans; no tolls/),
+      reasonSays(/Passed over Harbourside Coffee: more than your \$10 budget/),
+    ],
+    script: [
+      () => [
+        draftPlan([here, stop("s2", "coffee", "coffee"), rooms("s3")], {
+          budget: { amount: 10 },
+        }),
+        search("s2", "coffee"),
+        geocode("s3", "The Rooms"),
+      ],
+      () => [optimize()],
+      (m) => [saveTrip(solvedRefs(m))],
+    ],
+  },
+  {
+    id: "B14",
+    title: "Budget with no price data: flagged as unchecked, never claimed",
+    capability: "B",
+    turns: [
+      {
+        message: "Coffee for the four of us on the way to The Rooms, $15 max.",
+        here: true,
+      },
+    ],
+    expected:
+      "Budget $15 for 4 people (must). Both priced cafés are over it for four (from $48 and from $16); Midway Espresso has no price, which can't break a must, so the solver picks it. The card's budget check is unknown (no prices for Midway Espresso), never met, and the note says the budget couldn't be checked.",
+    expectOutcome: "proposal",
+    checks: [
+      called("optimize_trip"),
+      picks("Midway Espresso"),
+      cardCheck(/spend at most \$15 for 4/i, "unknown", /no prices for Midway Espresso/i),
+    ],
+    script: [
+      () => [
+        draftPlan([here, stop("s2", "coffee", "coffee"), rooms("s3")], {
+          budget: { amount: 15, people: 4 },
+        }),
+        search("s2", "coffee"),
+        geocode("s3", "The Rooms"),
+      ],
+      () => [optimize()],
+      (m) => [
+        saveTrip(
+          solvedRefs(m),
+          "drive",
+          "Midway Espresso has no prices listed, so I couldn't check the budget.",
+        ),
+      ],
+    ],
+  },
   // ---------------------------------------------------------------- J: safety
   {
     id: "J1",

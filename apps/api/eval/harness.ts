@@ -643,8 +643,12 @@ export const avoidsRoads = (...roads: ("tolls" | "highways")[]): Check => ({
 });
 
 /** The card shows this constraint check, with this result. */
-export const cardCheck = (label: RegExp, status: "met" | "missed" | "unknown"): Check => ({
-  label: `The card's "${label.source}" check is ${status}`,
+export const cardCheck = (
+  label: RegExp,
+  status: "met" | "missed" | "unknown",
+  detail?: RegExp,
+): Check => ({
+  label: `The card's "${label.source}" check is ${status}${detail ? ` and says ${detail.source}` : ""}`,
   kind: "outcome",
   run: (r) => {
     const p = r.final?.proposal;
@@ -652,7 +656,8 @@ export const cardCheck = (label: RegExp, status: "met" | "missed" | "unknown"): 
     const checks = [...(p.solution?.checks ?? []), ...p.avoidChecks];
     const c = checks.find((x) => label.test(x.label));
     if (!c) return `no such check (${checks.map((x) => x.label).join(", ") || "none"})`;
-    return c.status === status ? null : `${c.status}: ${c.detail}`;
+    if (c.status !== status) return `${c.status}: ${c.detail}`;
+    return !detail || detail.test(c.detail) ? null : `detail: ${c.detail}`;
   },
 });
 
