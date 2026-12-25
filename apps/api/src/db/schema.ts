@@ -6,7 +6,9 @@
  *    Stops are public places, so they keep 5 decimals (~1 m).
  *  - No GPS breadcrumb table: live positions are processed in memory and never persisted.
  *  - Preferences are explicit-only (source = 'explicit' is enforced by a CHECK).
- *  - Traces store a salted user hash, not a user FK, and are purged after 14 days.
+ *  - Traces have no user FK and hold no text, places or coordinates. `user_hash` is reserved
+ *    for a salted hash once accounts exist; nothing writes it yet. A 14-day purge is planned,
+ *    not built (docs/SECURITY_PRIVACY.md, "Known gaps").
  *  - Every user-owned row cascades on user deletion.
  */
 import { sql } from "drizzle-orm";
@@ -147,7 +149,7 @@ export const trips = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
     completedAt: tz("completed_at"),
-    /** Retention: purged by the cleanup job after 90 days. */
+    /** Retention target: 90 days. No cleanup job reads it yet (docs/SECURITY_PRIVACY.md). */
     purgeAfter: tz("purge_after")
       .notNull()
       .default(sql`now() + interval '90 days'`),
@@ -303,7 +305,7 @@ export const agentTraces = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     traceId: uuid("trace_id").notNull(),
-    /** Salted hash: traces can't be joined back to a user after account deletion. */
+    /** Reserved for a salted user hash once accounts exist (never a user FK); unused today. */
     userHash: text("user_hash"),
     sessionId: uuid("session_id"),
     step: integer("step").notNull(),

@@ -6,11 +6,11 @@ import {
   type SavedTripSummary,
   type TripStatus,
 } from "@hariat/shared";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client";
 import { findDemoUserId } from "../db/demoUser";
-import { tripRevisions, trips } from "../db/schema";
+import { idempotencyKeys, tripRevisions, trips } from "../db/schema";
 
 /** Saved trips for the Trips tab. Postgres in the app; a fake in tests. */
 export interface TripStore {
@@ -142,12 +142,25 @@ export function createDbTripStore(db: Db): TripStore {
     async remove(id) {
       const owner = await findDemoUserId(db);
       if (!owner) return false;
-      // Stops and revisions go with it (ON DELETE CASCADE).
-      const deleted = await db
-        .delete(trips)
-        .where(and(eq(trips.userId, owner), eq(trips.id, id)))
-        .returning({ id: trips.id });
-      return deleted.length > 0;
+      return db.transaction(async (tx) => {
+        // Stops and revisions go with it (ON DELETE CASCADE).
+        const deleted = await tx
+          .delete(trips)
+          .where(and(eq(trips.userId, owner), eq(trips.id, id)))
+          .returning({ id: trips.id });
+        if (deleted.length === 0) return false;
+        // The confirm that saved it kept its response for Idempotency-Key replays: the stops'
+        // names and addresses. It goes too, or deleting a trip would leave its places behind.
+        await tx
+          .delete(idempotencyKeys)
+          .where(
+            and(
+              eq(idempotencyKeys.userId, owner),
+              sql`${idempotencyKeys.response} ->> 'tripId' = ${id}`,
+            ),
+          );
+        return true;
+      });
     },
   };
 }

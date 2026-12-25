@@ -135,7 +135,18 @@ export const TripConstraints = z
   .strict();
 export type TripConstraints = z.infer<typeof TripConstraints>;
 
-export const TRIP_OBJECTIVES = ["fastest", "fewest_stops"] as const;
+/**
+ * What the solver optimises: fastest; fewest stops; lowest fuel (least driving, the
+ * distance first); accessible (most places known to be wheelchair accessible first);
+ * balanced (time and distance weighted equally). DECISIONS 38.
+ */
+export const TRIP_OBJECTIVES = [
+  "fastest",
+  "fewest_stops",
+  "lowest_fuel",
+  "accessible",
+  "balanced",
+] as const;
 export type TripObjective = (typeof TRIP_OBJECTIVES)[number];
 
 export const TripDraft = z
@@ -193,6 +204,9 @@ export const TripDraft = z
       issue("constraints.avoid applies to driving only; leave it empty for this mode");
     }
     const hasKind = (k: StopKind) => slots.some((s) => s.role === "stop" && s.kind === k);
+    if (draft.objective === "lowest_fuel" && draft.mode !== "drive") {
+      issue('objective "lowest_fuel" is for driving; use "fastest" or "balanced" for this mode');
+    }
     if (draft.constraints.fuel_type && !hasKind("fuel")) {
       issue('constraints.fuel_type needs a stop of kind "fuel"; add one or set it to null');
     }
@@ -231,6 +245,8 @@ export interface PlanPlace {
   hours?: PlaceHours;
   /** Wheelchair-accessible parking, when the provider says. Absent means unknown. */
   wheelchairParking?: boolean;
+  /** A wheelchair-accessible entrance, when the provider says. Absent means unknown. */
+  wheelchairEntrance?: boolean;
   /** Fuels sold, when asked for and known. */
   fuelTypes?: FuelType[];
   /** EV plugs, when asked for and known. */

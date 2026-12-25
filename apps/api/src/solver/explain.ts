@@ -1,6 +1,7 @@
 import type { ConstraintCheck, PlanInfeasible, TimelineStop, TripSolution } from "@hariat/shared";
 import { budgetStatus, isShopping, money, moneyRange, spendOf, type RouteTolls } from "./budget";
 import {
+  accessibilityGaps,
   requirementAt,
   solve,
   type MustBroken,
@@ -203,6 +204,67 @@ const stopVisit = (o: Option, stopIndex: number) => {
 const better = (a: Option, b: Option) =>
   a.mustBroken.length - b.mustBroken.length || a.cost - b.cost || a.arriveMs - b.arriveMs;
 
+/** "2.1 km", to a tenth. */
+const km = (m: number) => `${(Math.round(m / 100) / 10).toFixed(1)} km`;
+
+/**
+ * The first reasons: what the objective chose, and what it cost against the fastest
+ * option (and, for balanced, the shortest), so a slower route says why it's slower.
+ */
+function objectiveReasons(
+  input: SolveInput,
+  best: Option,
+  all: Option[],
+  considered: number,
+  tz: number,
+): string[] {
+  const of = `of ${considered} option${considered === 1 ? "" : "s"} compared`;
+  const arrives = `arrives ${clock(best.arriveMs, tz)}`;
+  const feasible = all.filter((o) => o.mustBroken.length === 0);
+  const fastest = [...feasible].sort((a, b) => a.arriveMs - b.arriveMs || a.cost - b.cost)[0];
+  const shortest = [...feasible].sort((a, b) => a.meters - b.meters || a.cost - b.cost)[0];
+  const sooner = (o?: Option) => (o ? Math.round(minutes(best.arriveMs - o.arriveMs)) : 0);
+  switch (input.objective) {
+    case "fewest_stops":
+      return [`Fewest stops ${of}: ${arrives}.`];
+    case "lowest_fuel": {
+      const out = [`Least driving ${of}: ${km(best.meters)}, ${arrives}.`];
+      if (fastest && sooner(fastest) >= 1 && fastest.meters - best.meters >= 100)
+        out.push(
+          `The fastest option arrives ${sooner(fastest)} min sooner but drives ${km(fastest.meters - best.meters)} more.`,
+        );
+      return out;
+    }
+    case "accessible": {
+      const out = [`Most accessible ${of}: ${arrives}.`];
+      if (
+        fastest &&
+        sooner(fastest) >= 1 &&
+        accessibilityGaps(input, fastest.visits) > accessibilityGaps(input, best.visits)
+      )
+        out.push(
+          `The fastest option arrives ${sooner(fastest)} min sooner, at places Google lists as less accessible.`,
+        );
+      return out;
+    }
+    case "balanced": {
+      const out = [`Balances time and distance ${of}: ${km(best.meters)}, ${arrives}.`];
+      if (fastest && sooner(fastest) >= 1 && fastest.meters - best.meters >= 100)
+        out.push(
+          `${sooner(fastest)} min slower than the fastest option, with ${km(fastest.meters - best.meters)} less driving.`,
+        );
+      const quicker = shortest ? Math.round(minutes(shortest.arriveMs - best.arriveMs)) : 0;
+      if (shortest && quicker >= 1 && best.meters - shortest.meters >= 100)
+        out.push(
+          `${quicker} min sooner than the shortest option, for ${km(best.meters - shortest.meters)} more driving.`,
+        );
+      return out;
+    }
+    default:
+      return [`Fastest ${of}: ${arrives}.`];
+  }
+}
+
 /** "Why this route": the objective, then each choice the solver made, against its runner-up. */
 export function reasonsFor(
   input: SolveInput,
@@ -212,10 +274,7 @@ export function reasonsFor(
   tz: number,
 ): string[] {
   const reasons: string[] = [];
-  const objective = input.objective === "fewest_stops" ? "Fewest stops" : "Fastest";
-  reasons.push(
-    `${objective} of ${considered} option${considered === 1 ? "" : "s"} compared: arrives ${clock(best.arriveMs, tz)}.`,
-  );
+  reasons.push(...objectiveReasons(input, best, all, considered, tz));
 
   input.stops.forEach((stop, stopIndex) => {
     if (stop.role !== "stop") return;
@@ -231,6 +290,15 @@ export function reasonsFor(
         reasons.push(
           `Left out ${stop.label}: with it you'd ${brokenPhrase(input, withIt.mustBroken[0]!)}.`,
         );
+      else if (input.objective === "lowest_fuel" && withIt.meters - best.meters >= 100)
+        reasons.push(
+          `Left out ${stop.label}: it adds ${km(withIt.meters - best.meters)} of driving.`,
+        );
+      else if (
+        input.objective === "accessible" &&
+        accessibilityGaps(input, withIt.visits) > accessibilityGaps(input, best.visits)
+      )
+        reasons.push(`Left out ${stop.label}: Google doesn't list it as wheelchair accessible.`);
       else
         reasons.push(
           `Left out ${stop.label}: it would add ${Math.round(minutes(withIt.arriveMs - best.arriveMs))} min.`,
@@ -242,7 +310,11 @@ export function reasonsFor(
       const without = all.filter((o) => !stopVisit(o, stopIndex)).sort(better)[0];
       if (without) {
         const extra = Math.max(0, Math.round(minutes(best.arriveMs - without.arriveMs)));
-        reasons.push(`Kept ${stop.label}: it only adds ${extra} min.`);
+        reasons.push(
+          input.objective === "lowest_fuel"
+            ? `Kept ${stop.label}: it adds ${km(Math.max(0, best.meters - without.meters))} of driving.`
+            : `Kept ${stop.label}: it only adds ${extra} min.`,
+        );
       }
     }
 
@@ -289,9 +361,21 @@ export function reasonsFor(
         const s = input.budget && spendOf(input, o.visits);
         return !!s && budgetStatus(input.budget!, s) === "over";
       };
+      const lessDriving = rival.meters - best.meters;
       if (overWith(rival) && !overWith(best))
         reasons.push(
           `Picked ${name} for ${stop.label}: with ${other} the trip would go over your budget.`,
+        );
+      else if (input.objective === "lowest_fuel" && lessDriving >= 100)
+        reasons.push(
+          `Picked ${name} for ${stop.label}: ${km(lessDriving)} less driving than ${other}.`,
+        );
+      else if (
+        input.objective === "accessible" &&
+        accessibilityGaps(input, rival.visits) > accessibilityGaps(input, best.visits)
+      )
+        reasons.push(
+          `Picked ${name} for ${stop.label}: Google lists more wheelchair access there than at ${other}.`,
         );
       else if (closed && mine.entry.opening !== "closed")
         reasons.push(
@@ -315,10 +399,13 @@ export function reasonsFor(
         o.visits.every((v) => best.visits.some((b) => b.candidate.ref === v.candidate.ref));
       const listed = all.filter((o) => planOrder(o) && sameStops(o)).sort(better)[0];
       const saved = listed ? Math.round(minutes(listed.arriveMs - best.arriveMs)) : 0;
+      const shorter = listed ? listed.meters - best.meters : 0;
       reasons.push(
-        saved >= 1
-          ? `Changed the order of the stops: ${saved} min sooner than the order you gave.`
-          : "Changed the order of the stops to fit what you asked for.",
+        input.objective === "lowest_fuel" && shorter >= 100
+          ? `Changed the order of the stops: ${km(shorter)} less driving than the order you gave.`
+          : saved >= 1
+            ? `Changed the order of the stops: ${saved} min sooner than the order you gave.`
+            : "Changed the order of the stops to fit what you asked for.",
       );
     }
   }

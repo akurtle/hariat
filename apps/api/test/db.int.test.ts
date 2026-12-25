@@ -388,6 +388,10 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
     expect((again as IdempotencyReplay).recorded.response.tripId).toBe(tripId);
     const titled = await database.db.select().from(trips).where(eq(trips.title, proposal.title));
     expect(titled).toHaveLength(1);
+
+    // Deleting the trip deletes the recorded response too: it holds the stops' names.
+    expect(await createDbTripStore(database.db).remove(tripId)).toBe(true);
+    expect(await lookup(key)).toBeUndefined();
   });
 
   it("reads saved trips back, starts and finishes one, and deletes it with its stops", async () => {

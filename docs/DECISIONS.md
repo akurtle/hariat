@@ -1140,3 +1140,74 @@ Not run live yet (API credit).
 - _One currency, no conversion._ A price in another currency counts as unknown.
 - _One more field in `draft_plan`._ A nullable object like `fuel_type`, required for the same
   grammar-latency reason (DECISIONS 32).
+
+## 38. Three more objectives: lowest fuel ranks by distance, accessible by Google's accessibility data, balanced by both against the best
+
+**Decision.** `objective` can now also be `lowest_fuel`, `accessible` or `balanced`, alongside
+`fastest` and `fewest_stops`. Each is a different way of ranking the same options. The musts
+are hard either way.
+
+- **Lowest fuel** (driving only; `draft_plan` refuses it for walking or cycling).
+  - Ranks by distance first, rounded to the nearest 100 m, at 1000 a unit as fewest stops
+    does. Time and the prefer costs break ties.
+  - An optional stop that adds driving is left out: "Left out the coffee stop: it adds 1.4
+    km of driving."
+  - The reasons give the cost against the fastest option: "The fastest option arrives 9 min
+    sooner but drives 9.0 km more."
+- **Accessible.**
+  - Adds two prefers to the plan's requirements (DECISIONS 36): a wheelchair-accessible
+    entrance (a new field, from Google's `accessibilityOptions.wheelchairAccessibleEntrance`,
+    already in the field mask), and, when driving, accessible parking unless the plan already
+    set it.
+  - Ranks by how far the places fall short, first: 2 for each feature Google says is
+    missing, 1 for each it doesn't mention. Time breaks ties.
+  - The card shows a check for each feature, so "unknown" is visible.
+- **Balanced.**
+  - The cost is `(time + bestTime × distance / bestDistance) / 2`, each measured against the
+    best any option achieves, plus the usual prefer costs. 10% more driving costs as much as
+    10% more time.
+  - It's scored after every option is known, in `solve()`.
+  - The reasons say how far it is from both ends: "1 min slower than the fastest option,
+    with 8.0 km less driving." and "8 min sooner than the shortest option, for 1.0 km more
+    driving."
+- **Optional stops** are kept when they cost under an hour under fastest, accessible and
+  balanced, as before. They're dropped when they add anything under fewest stops and lowest
+  fuel.
+
+**Why.**
+
+- _Distance is the honest proxy for fuel._ Litres need the vehicle's consumption, or
+  Google's eco-friendly routes. Those need an emission type and a pricier Routes tier, and
+  the Route Matrix that ranks options doesn't offer them. Every option has a distance, and
+  "least driving" is what the card says. The prompt forbids stating litres or money saved.
+- _Lexicographic where the traveller named a priority._ "Save gas" and "accessibility matters
+  most" put one thing first. Weighting them against minutes would need an exchange rate
+  nobody stated, and fewest stops already works this way.
+- _Balanced needs a scale-free mix._ Minutes and kilometres don't add. Measuring each against
+  the best option makes both ratios, and equal weight is the plain reading of "a balance".
+- _Accessible reuses the requirement list._ The entrance is one more `PlaceRequirement`, so
+  checks, "Passed over …" and "unknown" work as they do for parking.
+
+**Measured.** Replay eval: 36 of 36 passed. Each new case passes only if the objective made
+the choice and the reasons say so:
+
+- B15: lowest fuel drops the optional coffee, which B6 keeps under fastest.
+- B16: accessible picks the café with an accessible entrance and parking, and both checks
+  are met.
+- B17: balanced plans, and its first reason says how it was balanced.
+
+In the fixture world travel time grows with distance, so the fastest and shortest routes
+coincide there. Solver unit tests use a map where they don't: a fast highway loop against a
+short slow road. Not run live yet (API credit).
+
+**Trade-offs.**
+
+- _Lexicographic can take a long way round._ Under accessible, a fully accessible café 20
+  minutes out beats a nearer one with no data. `max_detour_minutes` bounds that, and the
+  first reason says what it cost.
+- _Lowest fuel ignores elevation, traffic and speed._ Two routes of equal length use the same
+  "fuel" here.
+- _Balanced depends on the options compared._ Its baseline is the best of the candidates
+  searched, not of every road, so a different candidate pool can shift the balance.
+- _The entrance is checked only for the accessible objective._ There's no
+  "accessible entrance: must" constraint yet; parking has one (DECISIONS 35).

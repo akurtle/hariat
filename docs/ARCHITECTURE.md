@@ -127,6 +127,12 @@ sequenceDiagram
   final route's tolls from Google Routes. A café with no price makes the check "couldn't
   check", never met. What's bought at fuel or shopping stops isn't counted, and the card says
   so. See DECISIONS 37.
+- **Five objectives.** Fastest (the default), fewest stops, lowest fuel, accessible and
+  balanced. Lowest fuel ranks by distance first, to the nearest 100 m, and is for driving
+  only. Accessible ranks by Google's accessibility data first: an accessible entrance, plus
+  parking when driving, with a check on the card for each. Balanced weighs time and distance
+  equally, each against the best any option achieves. The first "why this route" sentence
+  says what the objective cost against the fastest option. See DECISIONS 38.
 - **Roads to avoid go to Google.** "No tolls" or "avoid the highway" goes into the plan's
   `avoid` (driving only), and every route for the plan asks Google Routes to avoid those
   roads. Google reports whether a route still has tolls, so the card checks that; it says
@@ -251,8 +257,9 @@ These are in the plan but not in the code. Nothing in the app claims them.
   numbers, not meaning (DECISIONS 30). Steps are streamed, but the reply text isn't streamed
   token by token (DECISIONS 31).
 - **The rest of capability B:** energy use (charging time is a fixed 30 min) and
-  scenic routes; avoiding ferries, and an avoid toggle in the Directions form; accessible
-  entrances, restrooms and seating, and an "accessible" objective; the destination's own opening hours; a "leave at" time instead of now.
+  scenic routes; avoiding ferries, and an avoid toggle in the Directions form; an
+  accessible-entrance constraint (the entrance counts only toward the "accessible" objective),
+  restrooms and seating; fuel litres from Google's eco-friendly routes; the destination's own opening hours; a "leave at" time instead of now.
 - **Preferences, accounts and auth.** Saved trips belong to one demo user, and the trips
   endpoints have no sign-in in front of them. Trip-mode progress isn't saved (a reload loses
   which stops were reached), and there's no re-planning of a trip in progress yet.
