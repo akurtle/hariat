@@ -141,8 +141,9 @@ recomputed for current traffic, then:
   line), and marks the trip done when you finish.
 - **Delete trip** removes it for good, after asking.
 
-More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams, trust boundaries, data flow)
-and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
+More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams, trust boundaries, data flow),
+[docs/AI_DESIGN.md](docs/AI_DESIGN.md) (the model, its settings, prompt, latency, cost and
+weaknesses) and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
 
 ## Privacy and security
 
