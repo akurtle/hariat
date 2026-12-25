@@ -22,7 +22,7 @@ export function sourceLabel(
     case "refusal":
       return "The AI planner declined this request.";
     case "error":
-      return "The AI planner didn’t respond, so nothing was planned.";
+      return "The AI planner is unavailable, so nothing was planned.";
     default:
       return "The AI planner isn’t set up on this server.";
   }
