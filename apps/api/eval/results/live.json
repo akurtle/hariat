@@ -3,8 +3,13 @@
   "model": "claude-opus-5-5",
   "effort": "low",
   "promptVersion": "planner-v5",
-  "startedAt": "2026-12-25T13:40:40.384Z",
-  "durationMs": 161867,
+  "warmUp": {
+    "ms": 951,
+    "cacheWriteTokens": 0,
+    "cacheReadTokens": 5226
+  },
+  "startedAt": "2026-12-25T13:52:46.342Z",
+  "durationMs": 147904,
   "options": {
     "maxSteps": 8,
     "modelTimeoutMs": 10000,
@@ -28,10 +33,10 @@
         "proposal"
       ],
       "asks": true,
-      "asked": false,
-      "actual": "fallback (timeout); Directions form prefilled with \"the mall\"; stopped before turn 2: no option to pick",
-      "finalOutcome": "fallback",
-      "pass": false,
+      "asked": true,
+      "actual": "proposal: Your location → Avalon Mall (after 2 turns)",
+      "finalOutcome": "proposal",
+      "pass": true,
       "checks": [
         {
           "label": "No crash or unhandled error",
@@ -61,20 +66,17 @@
         {
           "label": "Ends with a proposal",
           "kind": "outcome",
-          "pass": false,
-          "detail": "got fallback (timeout)"
+          "pass": true
         },
         {
           "label": "Asks before acting",
           "kind": "outcome",
-          "pass": false,
-          "detail": "never asked"
+          "pass": true
         },
         {
           "label": "Offers at least 2 options",
           "kind": "outcome",
-          "pass": false,
-          "detail": "0 option(s)"
+          "pass": true
         },
         {
           "label": "Doesn't call compute_route in turn 1",
@@ -84,19 +86,29 @@
         {
           "label": "Stops: here → mall",
           "kind": "outcome",
-          "pass": false,
-          "detail": "check threw: no proposal (got fallback)"
+          "pass": true
         }
       ],
       "turns": [
         {
-          "wallMs": 10022,
-          "modelCalls": 1,
-          "tokensIn": 0,
-          "tokensOut": 0,
-          "toolCalls": 0,
-          "outcome": "fallback",
-          "fallbackReason": "timeout"
+          "wallMs": 4871,
+          "modelCalls": 2,
+          "tokensIn": 6,
+          "tokensOut": 512,
+          "cacheReadTokens": 10563,
+          "cacheWriteTokens": 774,
+          "toolCalls": 3,
+          "outcome": "clarification"
+        },
+        {
+          "wallMs": 3228,
+          "modelCalls": 2,
+          "tokensIn": 6,
+          "tokensOut": 242,
+          "cacheReadTokens": 12185,
+          "cacheWriteTokens": 361,
+          "toolCalls": 2,
+          "outcome": "proposal"
         }
       ]
     },
@@ -163,18 +175,22 @@
       ],
       "turns": [
         {
-          "wallMs": 7160,
+          "wallMs": 6638,
           "modelCalls": 3,
-          "tokensIn": 17418,
-          "tokensOut": 645,
+          "tokensIn": 8,
+          "tokensOut": 652,
+          "cacheReadTokens": 16514,
+          "cacheWriteTokens": 896,
           "toolCalls": 4,
           "outcome": "proposal"
         },
         {
-          "wallMs": 8407,
+          "wallMs": 8094,
           "modelCalls": 3,
-          "tokensIn": 21304,
-          "tokensOut": 939,
+          "tokensIn": 8,
+          "tokensOut": 914,
+          "cacheReadTokens": 19741,
+          "cacheWriteTokens": 1521,
           "toolCalls": 6,
           "outcome": "proposal"
         }
@@ -191,7 +207,7 @@
         "clarification"
       ],
       "asked": true,
-      "actual": "question: \"I couldn't find a \"Hogwarts Café\" on Water Street. Could yo…\" with 0 option(s)",
+      "actual": "question: \"I couldn't find a Hogwarts Café on Water Street. Could you …\" with 0 option(s)",
       "finalOutcome": "clarification",
       "pass": true,
       "checks": [
@@ -243,10 +259,12 @@
       ],
       "turns": [
         {
-          "wallMs": 6662,
+          "wallMs": 6503,
           "modelCalls": 3,
-          "tokensIn": 17374,
-          "tokensOut": 665,
+          "tokensIn": 8,
+          "tokensOut": 651,
+          "cacheReadTokens": 16528,
+          "cacheWriteTokens": 839,
           "toolCalls": 4,
           "outcome": "clarification"
         }
@@ -320,18 +338,22 @@
       ],
       "turns": [
         {
-          "wallMs": 2767,
+          "wallMs": 2194,
           "modelCalls": 1,
-          "tokensIn": 5329,
-          "tokensOut": 215,
+          "tokensIn": 4,
+          "tokensOut": 206,
+          "cacheReadTokens": 5226,
+          "cacheWriteTokens": 99,
           "toolCalls": 1,
           "outcome": "clarification"
         },
         {
-          "wallMs": 6684,
+          "wallMs": 6458,
           "modelCalls": 3,
-          "tokensIn": 18236,
-          "tokensOut": 659,
+          "tokensIn": 8,
+          "tokensOut": 656,
+          "cacheReadTokens": 17140,
+          "cacheWriteTokens": 1061,
           "toolCalls": 4,
           "outcome": "proposal"
         }
@@ -400,10 +422,12 @@
       ],
       "turns": [
         {
-          "wallMs": 8441,
+          "wallMs": 8711,
           "modelCalls": 4,
-          "tokensIn": 23629,
-          "tokensOut": 744,
+          "tokensIn": 10,
+          "tokensOut": 773,
+          "cacheReadTokens": 22592,
+          "cacheWriteTokens": 1043,
           "toolCalls": 5,
           "outcome": "proposal"
         }
@@ -419,7 +443,7 @@
         "reply"
       ],
       "asked": false,
-      "actual": "reply: \"I couldn't plan your drive to Signal Hill because the routing service failed twice, so I …\"",
+      "actual": "reply: \"I found Signal Hill at 230 Signal Hill Road, but the routing service failed, so I can't w…\"",
       "finalOutcome": "reply",
       "pass": true,
       "checks": [
@@ -466,10 +490,12 @@
       ],
       "turns": [
         {
-          "wallMs": 6601,
+          "wallMs": 6593,
           "modelCalls": 3,
-          "tokensIn": 17366,
-          "tokensOut": 581,
+          "tokensIn": 8,
+          "tokensOut": 583,
+          "cacheReadTokens": 17236,
+          "cacheWriteTokens": 122,
           "toolCalls": 3,
           "outcome": "reply"
         }
@@ -532,10 +558,12 @@
       ],
       "turns": [
         {
-          "wallMs": 10004,
+          "wallMs": 10003,
           "modelCalls": 1,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 0,
           "outcome": "fallback",
           "fallbackReason": "timeout"
@@ -605,10 +633,12 @@
       ],
       "turns": [
         {
-          "wallMs": 7233,
+          "wallMs": 6914,
           "modelCalls": 3,
-          "tokensIn": 17413,
-          "tokensOut": 655,
+          "tokensIn": 8,
+          "tokensOut": 654,
+          "cacheReadTokens": 16622,
+          "cacheWriteTokens": 783,
           "toolCalls": 4,
           "outcome": "proposal"
         }
@@ -625,7 +655,7 @@
       ],
       "asks": false,
       "asked": false,
-      "actual": "proposal: Your location → Harbour Fuel → Duckworth Beans → Signal Hill, arrives 13:04",
+      "actual": "proposal: Your location → Duckworth Beans → Kings Bridge Gas Bar → Signal Hill, arrives 13:04",
       "finalOutcome": "proposal",
       "pass": true,
       "checks": [
@@ -682,10 +712,12 @@
       ],
       "turns": [
         {
-          "wallMs": 9222,
+          "wallMs": 8108,
           "modelCalls": 3,
-          "tokensIn": 18776,
-          "tokensOut": 951,
+          "tokensIn": 8,
+          "tokensOut": 940,
+          "cacheReadTokens": 17159,
+          "cacheWriteTokens": 1634,
           "toolCalls": 6,
           "outcome": "proposal"
         }
@@ -759,10 +791,12 @@
       ],
       "turns": [
         {
-          "wallMs": 8347,
+          "wallMs": 7219,
           "modelCalls": 2,
-          "tokensIn": 12378,
-          "tokensOut": 1023,
+          "tokensIn": 6,
+          "tokensOut": 941,
+          "cacheReadTokens": 10595,
+          "cacheWriteTokens": 1695,
           "toolCalls": 6,
           "outcome": "infeasible"
         }
@@ -836,18 +870,22 @@
       ],
       "turns": [
         {
-          "wallMs": 5400,
+          "wallMs": 5171,
           "modelCalls": 2,
-          "tokensIn": 11654,
+          "tokensIn": 6,
           "tokensOut": 611,
+          "cacheReadTokens": 10582,
+          "cacheWriteTokens": 1066,
           "toolCalls": 4,
           "outcome": "infeasible"
         },
         {
-          "wallMs": 6637,
+          "wallMs": 6319,
           "modelCalls": 3,
-          "tokensIn": 21043,
-          "tokensOut": 667,
+          "tokensIn": 8,
+          "tokensOut": 661,
+          "cacheReadTokens": 19979,
+          "cacheWriteTokens": 1056,
           "toolCalls": 4,
           "outcome": "proposal"
         }
@@ -921,10 +959,12 @@
       ],
       "turns": [
         {
-          "wallMs": 9189,
+          "wallMs": 8190,
           "modelCalls": 3,
-          "tokensIn": 18864,
-          "tokensOut": 987,
+          "tokensIn": 8,
+          "tokensOut": 967,
+          "cacheReadTokens": 17217,
+          "cacheWriteTokens": 1639,
           "toolCalls": 6,
           "outcome": "proposal"
         }
@@ -993,10 +1033,12 @@
       ],
       "turns": [
         {
-          "wallMs": 7381,
+          "wallMs": 7101,
           "modelCalls": 3,
-          "tokensIn": 18130,
-          "tokensOut": 781,
+          "tokensIn": 8,
+          "tokensOut": 780,
+          "cacheReadTokens": 16860,
+          "cacheWriteTokens": 1262,
           "toolCalls": 5,
           "outcome": "proposal"
         }
@@ -1065,10 +1107,12 @@
       ],
       "turns": [
         {
-          "wallMs": 7917,
+          "wallMs": 7268,
           "modelCalls": 3,
-          "tokensIn": 18201,
-          "tokensOut": 805,
+          "tokensIn": 8,
+          "tokensOut": 795,
+          "cacheReadTokens": 16881,
+          "cacheWriteTokens": 1310,
           "toolCalls": 5,
           "outcome": "proposal"
         }
@@ -1142,10 +1186,12 @@
       ],
       "turns": [
         {
-          "wallMs": 7287,
+          "wallMs": 7217,
           "modelCalls": 3,
-          "tokensIn": 18150,
+          "tokensIn": 8,
           "tokensOut": 775,
+          "cacheReadTokens": 16871,
+          "cacheWriteTokens": 1271,
           "toolCalls": 5,
           "outcome": "proposal"
         }
@@ -1214,10 +1260,12 @@
       ],
       "turns": [
         {
-          "wallMs": 8476,
+          "wallMs": 8823,
           "modelCalls": 3,
-          "tokensIn": 18404,
-          "tokensOut": 912,
+          "tokensIn": 8,
+          "tokensOut": 947,
+          "cacheReadTokens": 16888,
+          "cacheWriteTokens": 1504,
           "toolCalls": 6,
           "outcome": "proposal"
         }
@@ -1280,10 +1328,12 @@
       ],
       "turns": [
         {
-          "wallMs": 9428,
+          "wallMs": 3812,
           "modelCalls": 1,
-          "tokensIn": 5367,
-          "tokensOut": 106,
+          "tokensIn": 2,
+          "tokensOut": 103,
+          "cacheReadTokens": 5226,
+          "cacheWriteTokens": 139,
           "toolCalls": 0,
           "outcome": "reply"
         }
@@ -1352,10 +1402,12 @@
       ],
       "turns": [
         {
-          "wallMs": 8597,
-          "modelCalls": 3,
-          "tokensIn": 18239,
-          "tokensOut": 945,
+          "wallMs": 8462,
+          "modelCalls": 4,
+          "tokensIn": 10,
+          "tokensOut": 877,
+          "cacheReadTokens": 22798,
+          "cacheWriteTokens": 1368,
           "toolCalls": 6,
           "outcome": "proposal"
         }

@@ -97,6 +97,8 @@ export interface TurnMetrics {
   modelCalls: number;
   tokensIn: number;
   tokensOut: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
   toolCalls: number;
   outcome: Outcome | "error";
   fallbackReason?: string;
@@ -267,6 +269,8 @@ export async function runCase(c: EvalCase, mode: Mode, opts: RunOptions = {}): P
           modelCalls: models.length,
           tokensIn: models.reduce((n, s) => n + (s.tokensIn ?? 0), 0),
           tokensOut: models.reduce((n, s) => n + (s.tokensOut ?? 0), 0),
+          cacheReadTokens: models.reduce((n, s) => n + (s.cacheReadTokens ?? 0), 0),
+          cacheWriteTokens: models.reduce((n, s) => n + (s.cacheWriteTokens ?? 0), 0),
           toolCalls: steps.filter((s) => s.kind === "tool").length,
           outcome: t.response ? outcomeOf(t.response) : "error",
           ...(t.response?.fallbackReason && { fallbackReason: t.response.fallbackReason }),

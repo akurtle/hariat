@@ -11,8 +11,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig, loadDotEnv } from "../src/config";
-import { createAnthropicModel } from "../src/planner/model";
-import { PLANNER_PROMPT_VERSION } from "../src/planner/prompt";
+import { createAnthropicModel, warmUpModel, type WarmUpResult } from "../src/planner/model";
+import { PLANNER_PROMPT_VERSION, PLANNER_SYSTEM } from "../src/planner/prompt";
+import { TOOL_DEFINITIONS } from "../src/planner/tools";
 import { CASES } from "./cases";
 import { EVAL_OPTIONS, runCase, type Mode, type RunOptions } from "./harness";
 import { metricsOf, renderTestCases, type EvalRun } from "./report";
@@ -34,6 +35,7 @@ async function main() {
   let runOptions: RunOptions = {};
   let model = "scripted";
   let effort: string | undefined;
+  let warmUp: WarmUpResult | undefined;
   let options: Record<string, unknown> = { ...EVAL_OPTIONS };
   if (mode === "live") {
     loadDotEnv();
@@ -58,6 +60,15 @@ async function main() {
       }),
       options: live,
     };
+    // The API warms the model at start-up (DECISIONS 29); a live run starts the same way.
+    if (config.PLAN_WARMUP === "on") {
+      warmUp = await warmUpModel(
+        { model, effort: config.AI_EFFORT, maxTokens: config.PLAN_MAX_TOKENS },
+        PLANNER_SYSTEM,
+        TOOL_DEFINITIONS,
+      );
+      console.log(`warm-up: ${warmUp.ms} ms, cache write ${warmUp.cacheWriteTokens} tokens`);
+    }
   }
 
   const cases = CASES.filter(
@@ -81,6 +92,7 @@ async function main() {
     model,
     ...(effort && { effort }),
     promptVersion: PLANNER_PROMPT_VERSION,
+    ...(warmUp && { warmUp }),
     startedAt: startedAt.toISOString(),
     durationMs: Date.now() - startedAt.getTime(),
     options,

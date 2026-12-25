@@ -601,8 +601,9 @@ run's very first model call took more than 10 s and the planner fell back (it ha
 run before). That's the cold start seen before, on the first request after a tool definition
 changes, most likely while the strict tool schema is compiled and cached on Anthropic's side.
 In the app, the first request after a deploy that changes a tool can fall back the same way.
-A warm-up call at start-up would remove it; that isn't built yet. Each turn also sends about
-15,000 input tokens with nothing cached, so prompt caching would cut most of the $0.07 a turn.
+A warm-up call at start-up would remove it. Each turn also sends about 15,000 input tokens
+with nothing cached, so prompt caching would cut most of the $0.07 a turn. Both are now done
+(DECISIONS 29), and the next run passed 18 of 18.
 
 **Trade-offs.**
 
@@ -626,3 +627,63 @@ A warm-up call at start-up would remove it; that isn't built yet. Each turn also
 - _Not covered:_ the web app (Playwright isn't set up yet), trip mode and off-route detection,
   the trips endpoints, and multi-user access (there's one demo user). Unit tests cover parts of
   these.
+
+## 29. Warm the planner model at start-up, and cache the prompt
+
+**Decision.** Two changes to the model adapter (`apps/api/src/planner/model.ts`):
+
+- **Prompt caching.** The system prompt is sent as a block with a cache breakpoint. Tools
+  render before it, so that one entry holds everything every session shares (about 5,200
+  tokens). A second, automatic breakpoint (top-level `cache_control`) moves with the
+  conversation, so each step of a turn reads everything before it from the cache. So does
+  the next turn, if it comes within 5 minutes.
+- **Warm-up.** When the API starts, it sends one request with the same system prompt, tools
+  and effort, and `max_tokens: 0`. Nothing is generated, but the API compiles the strict
+  tools' grammar and writes the prompt cache. It runs in the background; if it fails, the
+  first request is just slow, so it only logs. `PLAN_WARMUP=off` turns it off.
+  `PLAN_WARMUP_INTERVAL_MS` repeats it (off by default).
+
+Traces record cache reads and writes per model call, in `args_redacted`, so no migration is
+needed. The eval prices them: reads at $0.20 and writes at $5 per million tokens for
+claude-opus-5-5. A live eval run warms up first, as the API does.
+
+**Why.** The eval measured both problems (DECISIONS 28).
+
+- _Cold start._ Each turn's first model call after the tools changed missed the 10 s budget.
+  A probe with a never-seen tool set measured it: a cold first request took 11.7 s, the same
+  request warm took 3.6 s, and a `max_tokens: 0` warm-up took 9.3 s, after which the real
+  request took 3.45 s. So the warm-up moves the roughly 8 s grammar compile from the first
+  user to start-up.
+- _Cost._ Each turn sent about 15,000 input tokens and none of it was cached.
+
+**Measured** (live eval, 18 cases, same prompt planner-v5):
+
+| | Before | After |
+|---|---|---|
+| Cases passed | 17 / 18 (A1 fell back on a cold start) | 18 / 18 |
+| Input read from the cache | 0% | 94% |
+| Cost per turn / whole run | $0.073 / $1.54 | $0.021 / $0.46 |
+| Turn latency p50 / p95 | 7.9 s / 10.0 s | 6.9 s / 8.8 s |
+
+A separate check confirmed the warm-up's entry is the one real calls read. With a prompt
+never seen before, the warm-up wrote 5,237 tokens, and the next real request read all 5,237
+and wrote only its new 100.
+
+**Trade-offs.**
+
+- _The warm-up costs one cache write each time the API starts_ (about 5,200 tokens, under
+  $0.03). It only covers a start. The compiled grammar stays cached for a while after its last
+  use, but not forever, and the prompt cache lasts 5 minutes. So after a long quiet spell the
+  first request can be slow again. `PLAN_WARMUP_INTERVAL_MS` (every 4–5 minutes, for example)
+  keeps both warm for one cache read each time, about $0.001, or roughly $0.30 a day. It's off
+  by default, so a dev server left running doesn't bill all day.
+- _Warm-up and real calls must send the same settings._ Effort is part of the cached prompt,
+  so both are built by one function (`base`). Changing effort in only one of them would write
+  an entry the other never reads.
+- _5-minute TTL, not 1 hour._ The steps of a turn are seconds apart, and every read refreshes
+  the entry, so the 5-minute entry stays warm while anyone is using the planner. The 1-hour TTL
+  doubles the write price, and only pays off when gaps between turns are 5 to 60 minutes. A
+  traveller who comes back after 20 minutes pays one cache write again.
+- _Cached tokens are counted apart from uncached input._ `tokens_in` now means uncached input
+  only. Older trace rows and older eval runs count all input there, so cost comparisons across
+  the change have to add the cache columns.

@@ -76,7 +76,14 @@ export function createDbPlannerTraceSink(db: Db): PlannerTraceSink {
         step: i,
         kind: s.kind === "model" ? "planner_model" : "planner_tool",
         toolName: s.name ?? null,
-        argsRedacted: { attempts: s.attempts ?? null, turnOutcome: t.outcome },
+        argsRedacted: {
+          attempts: s.attempts ?? null,
+          turnOutcome: t.outcome,
+          ...(s.kind === "model" && {
+            cacheReadTokens: s.cacheReadTokens ?? 0,
+            cacheWriteTokens: s.cacheWriteTokens ?? 0,
+          }),
+        },
         outcome: s.ok ? "ok" : "error",
         errorCode: s.errorCode ?? (s.ok ? null : s.detail) ?? t.fallbackReason ?? null,
         latencyMs: s.latencyMs,

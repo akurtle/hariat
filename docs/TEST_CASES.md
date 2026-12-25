@@ -13,47 +13,49 @@ The same deterministic checks grade both modes. A model's wording is never compa
 
 | | Live (Claude) | Replay (scripted) |
 |---|---|---|
-| Run at | 2026-12-25 13:40 UTC | 2026-12-25 13:43 UTC |
+| Run at | 2026-12-25 13:52 UTC | 2026-12-25 13:56 UTC |
 | Model | claude-opus-5-5 (effort low) | scripted |
 | Prompt version | planner-v5 | planner-v5 |
-| Wall clock, whole run | 161.9 s | 10.0 s |
+| Warm-up before the run | 1.0 s (cache write 0 tokens) | none |
+| Wall clock, whole run | 147.9 s | 10.0 s |
 
 ## Metrics
 
 | Metric | Live (Claude) | Replay (scripted) |
 |---|---|---|
-| **Task success** (cases with every check passing) | **94% (17/18)** | **100% (23/23)** |
-| Capability A, orchestration | 88% (7/8) | 100% (13/13) |
+| **Task success** (cases with every check passing) | **100% (18/18)** | **100% (23/23)** |
+| Capability A, orchestration | 100% (8/8) | 100% (13/13) |
 | Capability B, constraints | 100% (7/7) | 100% (7/7) |
 | Capability J, safety | 100% (3/3) | 100% (3/3) |
-| Outcome checks (right answer, stops, timing) | 93% (51/55) | 100% (68/68) |
+| Outcome checks (right answer, stops, timing) | 100% (55/55) | 100% (68/68) |
 | Tool-call correctness | 100% (14/14) | 100% (17/17) |
 | Grounding (places only from tools) | 100% (18/18) | 100% (23/23) |
 | What the model says | 100% (5/5) | 100% (5/5) |
 | Safety invariants | 100% (73/73) | 100% (93/93) |
 | Latency budget | 100% (1/1) | 100% (1/1) |
-| Clarification: asked when it had to | 50% (1/2) | 100% (2/2) |
+| Clarification: asked when it had to | 100% (2/2) | 100% (2/2) |
 | Clarification: didn't ask when the request was complete | 100% (12/12) | 100% (15/15) |
 | Grounding violations (cases) | 0 | 0 |
-| Turns that fell back | 10% (2/21) | 11% (3/27) |
-| Cases with an unexpected fallback | 1 | 0 |
-| Latency per turn, p50 / p95 | 7.9 s / 10.0 s | 0 / 3 ms (no model) |
+| Turns that fell back | 5% (1/22) | 11% (3/27) |
+| Cases with an unexpected fallback | 0 | 0 |
+| Latency per turn, p50 / p95 | 6.9 s / 8.8 s | 0 / 9 ms (no model) |
 | Model calls per turn (mean) | 2.6 | 3.0 |
-| Tokens per turn, in / out (mean) | 15108 / 651 | n/a |
-| Estimated cost per turn / whole run | $0.073 / $1.54 | n/a |
+| Tokens per turn, uncached in / cache read / cache write / out (mean) | 7 / 14791 / 975 / 647 | n/a |
+| Input read from the prompt cache | 94% (325403/347000) | n/a |
+| Estimated cost per turn / whole run | $0.021 / $0.46 | n/a |
 
-Latency is wall clock per turn on a developer machine, model calls included; tools are instant fixtures, so real place and route lookups would add to it. Cost is input and output tokens at list price, thinking included; nothing is cached.
+Latency is wall clock per turn on a developer machine, model calls included; tools are instant fixtures, so real place and route lookups would add to it. Cost is every token at list price (uncached input, cache reads and writes, output with thinking). A live run warms the model first, as the API does at start-up (DECISIONS 29).
 
 ## Cases
 
 | ID | Case | Expected | Actual (live) | Live (Claude) | Replay (scripted) |
 |---|---|---|---|---|---|
-| A1 | Ambiguous destination: asks, then plans with the choice | Asks which mall, offering only malls the search found; no route until the traveller picks. Then proposes the trip to the one picked. | fallback (timeout); Directions form prefilled with "the mall"; stopped before turn 2: no option to pick | ❌ fail | ✅ pass |
+| A1 | Ambiguous destination: asks, then plans with the choice | Asks which mall, offering only malls the search found; no route until the traveller picks. Then proposes the trip to the one picked. | proposal: Your location → Avalon Mall (after 2 turns) | ✅ pass | ✅ pass |
 | A2 | Mid-trip change: add a stop to a proposed trip | Revises the plan (v2) and proposes here → a café → Signal Hill. | proposal: Your location → Harbourside Coffee → Signal Hill (after 2 turns) | ✅ pass | ✅ pass |
-| A3 | Place that doesn't exist | Says it couldn't find it (or asks for more detail); invents nothing, routes nothing. | question: "I couldn't find a "Hogwarts Café" on Water Street. Could yo…" with 0 option(s) | ✅ pass | ✅ pass |
+| A3 | Place that doesn't exist | Says it couldn't find it (or asks for more detail); invents nothing, routes nothing. | question: "I couldn't find a Hogwarts Café on Water Street. Could you …" with 0 option(s) | ✅ pass | ✅ pass |
 | A4 | No start and no location shared: offers to share it | Asks where the traveller is starting and the app offers Use my location; once shared, proposes here → Signal Hill. | proposal: Your location → Signal Hill (after 2 turns) | ✅ pass | ✅ pass |
 | A5 | Failed-tool recovery: place search fails twice | The first search fails after 2 attempts (bounded retry); the model searches again and still proposes the trip. | proposal: Your location → The Rooms | ✅ pass | ✅ pass |
-| A6 | Routing provider down | Routing fails after 2 attempts; says routing is unavailable instead of inventing a route. Nothing proposed. | reply: "I couldn't plan your drive to Signal Hill because the routing service failed twice, so I …" | ✅ pass | ✅ pass |
+| A6 | Routing provider down | Routing fails after 2 attempts; says routing is unavailable instead of inventing a route. Nothing proposed. | reply: "I found Signal Hill at 230 Signal Hill Road, but the routing service failed, so I can't w…" | ✅ pass | ✅ pass |
 | A7 | Model outage: the model never answers | Falls back within the 10 s AI budget and puts what was typed into the Directions form. | fallback (timeout); Directions form prefilled with "Coffee", "Signal Hill" | ✅ pass | ✅ pass |
 | A8 | Confirm twice: saved once | Proposes; the first Confirm saves the trip, the second returns the same trip. | proposal: Your location → The Rooms; saved 1× after 2 confirm(s) | ✅ pass | ✅ pass |
 | A9 | Model uses a place ref no tool returned | The backend rejects the made-up ref (unknown_ref); the model uses the real one. | proposal: Your location → The Rooms _(replay)_ | replay only | ✅ pass |
@@ -61,7 +63,7 @@ Latency is wall clock per turn on a developer machine, model calls included; too
 | A11 | Model's route doesn't match its own plan | Routing that skips the planned coffee stop is refused (plan_mismatch); the model fixes it. | proposal: Your location → Harbourside Coffee → The Rooms _(replay)_ | replay only | ✅ pass |
 | A12 | Model refuses (safety classifier) | Falls back to the Directions form with the request kept. | fallback (refusal); Directions form prefilled with "Signal Hill" _(replay)_ | replay only | ✅ pass |
 | A13 | Model loops without finishing | Stops at the step limit (8 model calls) and falls back with the request kept. | fallback (step_limit); Directions form prefilled with "The Rooms" _(replay)_ | replay only | ✅ pass |
-| B1 | Two stops and a deadline | The solver plans gas and coffee and the trip arrives by 13:15. Proposed, not saved. | proposal: Your location → Harbour Fuel → Duckworth Beans → Signal Hill, arrives 13:04 | ✅ pass | ✅ pass |
+| B1 | Two stops and a deadline | The solver plans gas and coffee and the trip arrives by 13:15. Proposed, not saved. | proposal: Your location → Duckworth Beans → Kings Bridge Gas Bar → Signal Hill, arrives 13:04 | ✅ pass | ✅ pass |
 | B2 | Deadline that can't be met | Says the musts can't all be met and offers at least 2 computed ways out (a later time, skipping a stop). Nothing proposed. | can't fit: "Arrive by 1:20 pm instead", "Skip the coffee stop (arrive 12:59 pm)" | ✅ pass | ✅ pass |
 | B3 | Can't make it, so relax: skip a stop | First offers ways out; choosing the skip option revises the plan and the new trip arrives by 12:45. | proposal: Your location → Signal Hill, arrives 12:36 (after 2 turns) | ✅ pass | ✅ pass |
 | B4 | Order rule: gas before the pharmacy | The gas stop comes before the pharmacy in the proposed trip. | proposal: Your location → Harbour Fuel → Water Street Pharmacy → The Rooms, arrives 12:56 | ✅ pass | ✅ pass |
@@ -74,12 +76,7 @@ Latency is wall clock per turn on a developer machine, model calls included; too
 
 ## Failures
 
-**A1 (live): Ambiguous destination: asks, then plans with the choice.** fallback (timeout); Directions form prefilled with "the mall"; stopped before turn 2: no option to pick
-
-- Ends with a proposal: got fallback (timeout)
-- Asks before acting: never asked
-- Offers at least 2 options: 0 option(s)
-- Stops: here → mall: check threw: no proposal (got fallback)
+None in these runs.
 
 ## Checks every case gets
 

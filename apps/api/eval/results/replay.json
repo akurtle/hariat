@@ -2,8 +2,8 @@
   "mode": "replay",
   "model": "scripted",
   "promptVersion": "planner-v5",
-  "startedAt": "2026-12-25T13:43:48.226Z",
-  "durationMs": 10035,
+  "startedAt": "2026-12-25T13:56:07.607Z",
+  "durationMs": 10043,
   "options": {
     "maxSteps": 8,
     "modelTimeoutMs": 10000,
@@ -89,14 +89,18 @@
           "modelCalls": 2,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 3,
           "outcome": "clarification"
         },
         {
-          "wallMs": 2,
+          "wallMs": 1,
           "modelCalls": 2,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 2,
           "outcome": "proposal"
         }
@@ -169,6 +173,8 @@
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 4,
           "outcome": "proposal"
         },
@@ -177,6 +183,8 @@
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 5,
           "outcome": "proposal"
         }
@@ -249,6 +257,8 @@
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 3,
           "outcome": "reply"
         }
@@ -326,6 +336,8 @@
           "modelCalls": 2,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 2,
           "outcome": "clarification"
         },
@@ -334,6 +346,8 @@
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 4,
           "outcome": "proposal"
         }
@@ -402,10 +416,12 @@
       ],
       "turns": [
         {
-          "wallMs": 3,
+          "wallMs": 2,
           "modelCalls": 4,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 5,
           "outcome": "proposal"
         }
@@ -468,10 +484,12 @@
       ],
       "turns": [
         {
-          "wallMs": 1,
+          "wallMs": 9,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 3,
           "outcome": "reply"
         }
@@ -534,10 +552,12 @@
       ],
       "turns": [
         {
-          "wallMs": 10012,
+          "wallMs": 10011,
           "modelCalls": 1,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 0,
           "outcome": "fallback",
           "fallbackReason": "timeout"
@@ -611,6 +631,8 @@
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 4,
           "outcome": "proposal"
         }
@@ -683,6 +705,8 @@
           "modelCalls": 4,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 5,
           "outcome": "proposal"
         }
@@ -755,6 +779,8 @@
           "modelCalls": 4,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 5,
           "outcome": "proposal"
         }
@@ -827,6 +853,8 @@
           "modelCalls": 4,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 7,
           "outcome": "proposal"
         }
@@ -888,6 +916,8 @@
           "modelCalls": 1,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 0,
           "outcome": "fallback",
           "fallbackReason": "refusal"
@@ -950,6 +980,8 @@
           "modelCalls": 8,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 9,
           "outcome": "fallback",
           "fallbackReason": "step_limit"
@@ -1028,6 +1060,8 @@
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 6,
           "outcome": "proposal"
         }
@@ -1101,10 +1135,12 @@
       ],
       "turns": [
         {
-          "wallMs": 1,
+          "wallMs": 2,
           "modelCalls": 2,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 6,
           "outcome": "infeasible"
         }
@@ -1182,6 +1218,8 @@
           "modelCalls": 2,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 4,
           "outcome": "infeasible"
         },
@@ -1190,6 +1228,8 @@
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 3,
           "outcome": "proposal"
         }
@@ -1267,6 +1307,8 @@
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 6,
           "outcome": "proposal"
         }
@@ -1339,6 +1381,8 @@
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 5,
           "outcome": "proposal"
         }
@@ -1411,6 +1455,8 @@
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 5,
           "outcome": "proposal"
         }
@@ -1488,6 +1534,8 @@
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 5,
           "outcome": "proposal"
         }
@@ -1560,6 +1608,8 @@
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 6,
           "outcome": "proposal"
         }
@@ -1626,6 +1676,8 @@
           "modelCalls": 2,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 1,
           "outcome": "reply"
         }
@@ -1698,6 +1750,8 @@
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
           "toolCalls": 6,
           "outcome": "proposal"
         }

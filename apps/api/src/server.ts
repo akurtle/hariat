@@ -5,7 +5,9 @@ import { createChatHandler } from "./chat/service";
 import { createDbTraceSink } from "./chat/trace";
 import { loadConfig, loadDotEnv } from "./config";
 import { createDb } from "./db/client";
-import { createAnthropicModel } from "./planner/model";
+import { createAnthropicModel, warmUpModel } from "./planner/model";
+import { PLANNER_SYSTEM } from "./planner/prompt";
+import { TOOL_DEFINITIONS } from "./planner/tools";
 import { createPlanner } from "./planner/service";
 import { SessionStore } from "./planner/session";
 import { createDbPlannerTraceSink, createDbTripSaver } from "./planner/store";
@@ -141,7 +143,31 @@ const server = app.listen(config.API_PORT, () => {
   );
 });
 
+// Warm the planner model in the background: the API answers requests meanwhile, and a
+// failed warm-up only means the first request is slow, so it just logs.
+let warmTimer: NodeJS.Timeout | undefined;
+if (config.MODEL_PROVIDER === "anthropic" && config.PLAN_WARMUP === "on") {
+  const warm = () =>
+    warmUpModel(
+      { model: config.AI_MODEL, effort: config.AI_EFFORT, maxTokens: config.PLAN_MAX_TOKENS },
+      PLANNER_SYSTEM,
+      TOOL_DEFINITIONS,
+    ).then(
+      (r) =>
+        console.log(
+          `planner warm-up done in ${r.ms} ms (cache write ${r.cacheWriteTokens}, read ${r.cacheReadTokens} tokens)`,
+        ),
+      (err: unknown) => console.warn(`planner warm-up failed (${(err as Error).name})`),
+    );
+  void warm();
+  if (config.PLAN_WARMUP_INTERVAL_MS > 0) {
+    warmTimer = setInterval(() => void warm(), config.PLAN_WARMUP_INTERVAL_MS);
+    warmTimer.unref();
+  }
+}
+
 async function shutdown() {
+  clearInterval(warmTimer);
   server.close();
   await database.close();
   process.exit(0);

@@ -175,7 +175,7 @@ bounded retries, fault injection, clarification, confirmation before saving, fal
 Directions form), saved trips (list, live-traffic route, Start in Google Maps, trip mode,
 delete), the manual Directions form with routes and ETAs on the map, Google Routes,
 place search, location on request, Postgres with least-privilege roles, per-step traces,
-an evaluation of 23 planner cases (replay in CI, live with Claude: 17 of 18 passed, see
+an evaluation of 23 planner cases (replay in CI, live with Claude: 18 of 18 passed, see
 [docs/TEST_CASES.md](docs/TEST_CASES.md)), 248 tests (236 unit, 12 against Postgres).
 
 Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): streaming planner steps to

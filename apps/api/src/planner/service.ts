@@ -49,8 +49,11 @@ export interface PlannerTrace {
   outcome: "ok" | "clarification" | "proposal" | "infeasible" | "fallback";
   fallbackReason?: string;
   steps: (PlanStep & {
+    /** Uncached input tokens; cached ones are counted separately below. */
     tokensIn?: number;
     tokensOut?: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
     model?: string;
     errorCode?: string;
   })[];
@@ -304,6 +307,8 @@ export function createPlanner(deps: PlannerDeps): Planner {
           latencyMs: Math.round(performance.now() - callStarted),
           tokensIn: response.usage.input_tokens,
           tokensOut: response.usage.output_tokens,
+          cacheReadTokens: response.usage.cache_read_input_tokens ?? 0,
+          cacheWriteTokens: response.usage.cache_creation_input_tokens ?? 0,
           model: response.model,
         });
 
