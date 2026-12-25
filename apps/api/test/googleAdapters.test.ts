@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { createGooglePlaces, PLACES_FIELD_MASK, parsePlacesResponse } from "../src/places/google";
+import {
+  createGooglePlaces,
+  PLACES_FIELD_MASK,
+  parsePlacesResponse,
+  placesFieldMask,
+} from "../src/places/google";
 import { buildMatrixBody, createGoogleMatrix, parseMatrixResponse } from "../src/routing/matrix";
 import { RoutingError } from "../src/routing/types";
 
@@ -157,6 +162,57 @@ describe("Google Places text search", () => {
     expect(places.map((p) => p.id)).toEqual(["ok"]);
     expect(places[0]!.hours).toBeUndefined();
     expect(parsePlacesResponse({})).toEqual([]);
+  });
+
+  it("reads fuel types and EV plugs, folding Google's names and leaving out the rest", () => {
+    const places = parsePlacesResponse({
+      places: [
+        cafe("gas", 47.56, {
+          fuelOptions: {
+            fuelPrices: [
+              { type: "REGULAR_UNLEADED" },
+              { type: "DIESEL" },
+              { type: "DIESEL_PLUS" },
+              { type: "SP95_E10" },
+            ],
+          },
+        }),
+        cafe("ev", 47.561, {
+          evChargeOptions: {
+            connectorAggregation: [
+              { type: "EV_CONNECTOR_TYPE_TESLA" },
+              { type: "EV_CONNECTOR_TYPE_CCS_COMBO_1" },
+              { type: "EV_CONNECTOR_TYPE_OTHER" },
+            ],
+          },
+        }),
+        cafe("none", 47.562),
+      ],
+    });
+    expect(places[0]!.fuelTypes).toEqual(["diesel", "regular"]);
+    expect(places[1]!.evConnectors).toEqual(["ccs1", "nacs"]);
+    // No fuel data at all is unknown, not "sells nothing".
+    expect(places[2]).not.toHaveProperty("fuelTypes");
+    expect(places[2]).not.toHaveProperty("evConnectors");
+  });
+
+  it("asks for fuel or EV data only when the search needs it (top-tier fields)", async () => {
+    expect(PLACES_FIELD_MASK).not.toContain("fuelOptions");
+    expect(placesFieldMask(["fuel"])).toBe(`${PLACES_FIELD_MASK},places.fuelOptions`);
+    expect(placesFieldMask(["ev", "ev"])).toBe(`${PLACES_FIELD_MASK},places.evChargeOptions`);
+    const fetch = vi.fn(async () => json({ places: [] }));
+    const search = createGooglePlaces({
+      url: "https://p.test",
+      apiKey: "k",
+      timeoutMs: 1000,
+      radiusM: 1000,
+      limit: 5,
+      languageCode: "en",
+      fetch,
+    });
+    await search("gas station", near, { extras: ["fuel"] });
+    const [, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.headers).toMatchObject({ "X-Goog-FieldMask": placesFieldMask(["fuel"]) });
   });
 
   it("biases the search around the point and keeps the key in a header", async () => {

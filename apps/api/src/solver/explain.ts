@@ -1,5 +1,5 @@
 import type { ConstraintCheck, PlanInfeasible, TimelineStop, TripSolution } from "@hariat/shared";
-import { getsOutAt, solve, type MustBroken, type Option, type SolveInput } from "./solve";
+import { requirementAt, solve, type MustBroken, type Option, type SolveInput } from "./solve";
 
 /**
  * Turns solver numbers into what the traveller reads: the timeline, a check per
@@ -103,33 +103,39 @@ export function checksFor(input: SolveInput, o: Option, tz: number): ConstraintC
                 : `All ${stops.length} open when you arrive`,
     });
   }
-  if (input.wheelchairParking !== "ignore") {
-    const places = o.visits.filter((v) => getsOutAt(input, v)).map((v) => v.candidate);
-    const without = places.filter((c) => c.wheelchairParking === false).map((c) => c.name);
-    const unknown = places.filter((c) => c.wheelchairParking === undefined).map((c) => c.name);
+  for (const req of input.requirements) {
+    const at = requirementAt(input, req, o.visits);
+    const names = (has: boolean | undefined) =>
+      at.filter((a) => a.has === has).map((a) => a.visit.candidate.name);
+    const without = names(false);
+    const unknown = names(undefined);
     checks.push({
-      label: "Wheelchair-accessible parking",
-      strength: input.wheelchairParking,
+      label: req.label,
+      strength: req.strength,
       // No information is never reported as met.
       status: without.length ? "missed" : unknown.length ? "unknown" : "met",
       detail: without.length
-        ? `No accessible parking at ${list(without)}`
+        ? `Not at ${list(without)}`
         : unknown.length
-          ? `No parking information for ${list(unknown)}`
-          : places.length === 1
-            ? "Accessible parking where you stop"
-            : `Accessible parking at all ${places.length} places you stop`,
+          ? `No information for ${list(unknown)}`
+          : at.length === 0
+            ? "No stop it applies to"
+            : `At ${list(names(true))}`,
     });
   }
   return checks;
 }
 
-const BROKEN_PHRASE: Record<MustBroken, string> = {
+const BROKEN_PHRASE: Partial<Record<MustBroken, string>> = {
   arrive_by: "arrive late",
   max_detour: "go over your detour limit",
   open_on_arrival: "reach a stop while it's closed",
-  wheelchair_parking: "stop somewhere without accessible parking",
 };
+
+/** "With it you'd …": the constraint a must broke, in words. */
+const brokenPhrase = (input: SolveInput, b: MustBroken) =>
+  BROKEN_PHRASE[b] ??
+  `stop somewhere without ${input.requirements.find((r) => r.id === b)?.noun ?? "what you asked for"}`;
 
 const stopVisit = (o: Option, stopIndex: number) => {
   const i = o.visits.findIndex((v) => v.stopIndex === stopIndex);
@@ -165,7 +171,7 @@ export function reasonsFor(
         reasons.push(`Left out ${stop.label}: you asked for the fewest stops.`);
       else if (withIt.mustBroken.length)
         reasons.push(
-          `Left out ${stop.label}: with it you'd ${BROKEN_PHRASE[withIt.mustBroken[0]!]}.`,
+          `Left out ${stop.label}: with it you'd ${brokenPhrase(input, withIt.mustBroken[0]!)}.`,
         );
       else
         reasons.push(
@@ -184,16 +190,13 @@ export function reasonsFor(
 
     if (stop.candidates.length > 1) {
       const name = mine.visit.candidate.name;
-      // Places dropped for having no accessible parking, whoever the runner-up was.
-      if (
-        input.wheelchairParking !== "ignore" &&
-        mine.visit.candidate.wheelchairParking !== false
-      ) {
+      // Places dropped for lacking what was asked for, whoever the runner-up was.
+      for (const req of input.requirements) {
+        if (!req.appliesTo(stop) || req.has(mine.visit.candidate) === false) continue;
         const without = stop.candidates
-          .filter((c) => c.wheelchairParking === false && c.ref !== mine.visit.candidate.ref)
+          .filter((c) => req.has(c) === false && c.ref !== mine.visit.candidate.ref)
           .map((c) => c.name);
-        if (without.length)
-          reasons.push(`Passed over ${list(without)}: no wheelchair-accessible parking.`);
+        if (without.length) reasons.push(`Passed over ${list(without)}: no ${req.noun}.`);
       }
       const rival = all
         .filter((o) => {
@@ -297,11 +300,12 @@ export function infeasibleOf(
         .map((e) => e.name);
       reasons.push(`${list(closed)} wouldn't be open when you got there.`);
     }
-    if (broken === "wheelchair_parking") {
-      const without = nearest.visits
-        .filter((v) => getsOutAt(input, v) && v.candidate.wheelchairParking === false)
-        .map((v) => v.candidate.name);
-      reasons.push(`${list(without)} has no wheelchair-accessible parking.`);
+    const req = input.requirements.find((r) => r.id === broken);
+    if (req) {
+      const without = requirementAt(input, req, nearest.visits)
+        .filter((a) => a.has === false)
+        .map((a) => a.visit.candidate.name);
+      reasons.push(`No ${req.noun} at ${list(without)}.`);
     }
   }
 
@@ -337,11 +341,12 @@ export function infeasibleOf(
       message: "It's fine if a stop is closed when I get there; plan it anyway.",
     });
   }
-  if (input.wheelchairParking === "must" && attempt({ wheelchairParking: "prefer" })) {
-    options.push({
-      label: "Go even without accessible parking",
-      message: "It's fine if a place has no wheelchair-accessible parking; plan it anyway.",
-    });
+  for (const req of input.requirements) {
+    if (req.strength !== "must") continue;
+    const relaxed = input.requirements.map((r) =>
+      r === req ? { ...r, strength: "prefer" as const } : r,
+    );
+    if (attempt({ requirements: relaxed })) options.push(req.relax);
   }
   input.stops.forEach((stop, i) => {
     if (stop.role !== "stop" || !stop.required) return;

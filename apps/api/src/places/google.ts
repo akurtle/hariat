@@ -1,4 +1,11 @@
-import type { LatLng, OpeningPeriod, Place, PlaceHours } from "@hariat/shared";
+import type {
+  EvConnector,
+  FuelType,
+  LatLng,
+  OpeningPeriod,
+  Place,
+  PlaceHours,
+} from "@hariat/shared";
 import { z } from "zod";
 import type { Geocoder } from "../chat/geocode";
 import { encodePolyline } from "../routing/polyline";
@@ -37,6 +44,39 @@ export const PLACES_FIELD_MASK = [
   "places.accessibilityOptions",
 ].join(",");
 
+/** Enterprise + Atmosphere fields: asked for only by searches that need them. */
+const EXTRA_FIELDS = { fuel: "places.fuelOptions", ev: "places.evChargeOptions" } as const;
+
+export function placesFieldMask(extras: (keyof typeof EXTRA_FIELDS)[] = []): string {
+  return [PLACES_FIELD_MASK, ...new Set(extras.map((e) => EXTRA_FIELDS[e]))].join(",");
+}
+
+/** Google's fuel types, folded to the ones travellers ask for. Others (SP95, E10…) are left out. */
+const FUEL: Record<string, FuelType> = {
+  REGULAR_UNLEADED: "regular",
+  MIDGRADE: "midgrade",
+  PREMIUM: "premium",
+  DIESEL: "diesel",
+  DIESEL_PLUS: "diesel",
+  E85: "e85",
+  LPG: "lpg",
+};
+
+/** Google's TESLA connector is NACS in North America, where this app runs. */
+const PLUG: Record<string, EvConnector> = {
+  EV_CONNECTOR_TYPE_CCS_COMBO_1: "ccs1",
+  EV_CONNECTOR_TYPE_CCS_COMBO_2: "ccs2",
+  EV_CONNECTOR_TYPE_CHADEMO: "chademo",
+  EV_CONNECTOR_TYPE_J1772: "j1772",
+  EV_CONNECTOR_TYPE_TYPE_2: "type_2",
+  EV_CONNECTOR_TYPE_NACS: "nacs",
+  EV_CONNECTOR_TYPE_TESLA: "nacs",
+};
+
+/** Known values only, each once, in a stable order. */
+const known = <T extends string>(types: (string | undefined)[], map: Record<string, T>): T[] =>
+  [...new Set(types.flatMap((t) => (t && map[t] ? [map[t]] : [])))].sort();
+
 const Point = z
   .object({
     day: z.number().int().min(0).max(6).default(0),
@@ -63,6 +103,21 @@ const GooglePlace = z
     currentOpeningHours: Hours.optional(),
     accessibilityOptions: z
       .object({ wheelchairAccessibleParking: z.boolean().optional() })
+      .loose()
+      .optional(),
+    // One entry per fuel type the station has, so a type not listed isn't sold there.
+    fuelOptions: z
+      .object({
+        fuelPrices: z.array(z.object({ type: z.string().optional() }).loose()).default([]),
+      })
+      .loose()
+      .optional(),
+    evChargeOptions: z
+      .object({
+        connectorAggregation: z
+          .array(z.object({ type: z.string().optional() }).loose())
+          .default([]),
+      })
       .loose()
       .optional(),
   })
@@ -104,6 +159,8 @@ export function parsePlacesResponse(raw: unknown, near?: LatLng): Place[] {
     if (status === "CLOSED_PERMANENTLY" || status === "CLOSED_TEMPORARILY") continue;
     const hours = hoursOf(p.data);
     const parking = p.data.accessibilityOptions?.wheelchairAccessibleParking;
+    const fuel = p.data.fuelOptions?.fuelPrices.map((f) => f.type);
+    const plugs = p.data.evChargeOptions?.connectorAggregation.map((c) => c.type);
     places.push({
       id: p.data.id,
       name: p.data.displayName?.text || p.data.formattedAddress || "Unnamed place",
@@ -113,6 +170,8 @@ export function parsePlacesResponse(raw: unknown, near?: LatLng): Place[] {
       provider: "google",
       ...(hours && { hours }),
       ...(parking !== undefined && { wheelchairParking: parking }),
+      ...(fuel && { fuelTypes: known(fuel, FUEL) }),
+      ...(plugs && { evConnectors: known(plugs, PLUG) }),
     });
   }
   if (near) places.sort((a, b) => metres(near, a) - metres(near, b));
@@ -128,7 +187,7 @@ export function createGooglePlaces(opts: GooglePlacesOptions): Geocoder {
       headers: {
         "Content-Type": "application/json",
         "X-Goog-Api-Key": opts.apiKey,
-        "X-Goog-FieldMask": PLACES_FIELD_MASK,
+        "X-Goog-FieldMask": placesFieldMask(options?.extras),
       },
       body: JSON.stringify({
         textQuery: query,

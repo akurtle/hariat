@@ -106,6 +106,8 @@ export interface PlanOpts {
   objective?: "fastest" | "fewest_stops";
   avoid?: ("tolls" | "highways")[];
   wheelchairParking?: "must" | "prefer" | "ignore";
+  fuel?: string;
+  plug?: string;
 }
 
 export const draftPlan = (slots: ReturnType<typeof slot>[], o: PlanOpts = {}) =>
@@ -121,6 +123,8 @@ export const draftPlan = (slots: ReturnType<typeof slot>[], o: PlanOpts = {}) =>
       open_on_arrival: o.openOnArrival ?? "ignore",
       avoid: o.avoid ?? [],
       wheelchair_parking: o.wheelchairParking ?? "ignore",
+      fuel_type: o.fuel ? { type: o.fuel, strength: "must" } : null,
+      ev_connector: o.plug ? { type: o.plug, strength: "must" } : null,
     },
     objective: o.objective ?? "fastest",
   });

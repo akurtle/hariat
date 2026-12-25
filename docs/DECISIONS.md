@@ -1003,3 +1003,69 @@ the nearest was passed over. Not run live yet (API credit).
   different destination is up to the traveller.
 - _No accessible objective yet._ The development plan's `accessible` objective ("most
   accessible route") isn't built. Prefer already favours places with parking.
+
+## 36. Fuel type and EV plug are place requirements, and the data is asked for only when needed
+
+**Decision.**
+
+- **Two more constraints.** `fuel_type` ("I need diesel") and `ev_connector` ("it takes CCS")
+  are each `{type, strength}` or null. There's a new stop kind, `ev_charging` (30 min dwell).
+  A fuel type needs a stop of kind `fuel`, and a plug needs one of kind `ev_charging`.
+  Otherwise `draft_plan` refuses and says so.
+- **The vocabulary is ours, mapped from Google's.**
+  - Fuels: `regular`, `midgrade`, `premium`, `diesel`, `e85`, `lpg`. Google's `DIESEL_PLUS`
+    counts as diesel, and its European grades (SP95, E10…) are left out.
+  - Plugs: `ccs1`, `ccs2`, `chademo`, `j1772`, `type_2`, `nacs`. Google's `TESLA` connector
+    maps to `nacs`, which it is in North America.
+- **The data comes from Google Places,** from `fuelOptions.fuelPrices[].type` and
+  `evChargeOptions.connectorAggregation[].type`. Google lists "one entry per fuel type this
+  station has", so a type missing from the list is not sold. No `fuelOptions` at all means
+  unknown. Photon has neither.
+- **Asked for only when needed.** Both fields are in Google's top tier (Enterprise +
+  Atmosphere). A search asks for them (`SearchOptions.extras`) only when it fills a fuel stop
+  and the plan names a fuel, or a charging stop and the plan names a plug. A place found again
+  by a search that asked for more keeps the new facts.
+- **One mechanism for every place fact.** Wheelchair parking (DECISIONS 35), fuel type and EV
+  plug are now `PlaceRequirement`s (`solver/requirements.ts`). Each has:
+  - a label and a noun;
+  - which stops it applies to (parking: every place they get out; fuel: fuel stops; plug:
+    charging stops);
+  - `has(place)`: true, false or unknown;
+  - its relax option.
+
+  The solver, the card's checks ("At …", "Not at …", "No information for …"), "Passed over …:
+  no diesel." and the infeasible reasons all come from that one list. Known missing breaks a
+  must or costs 45 min under prefer. Unknown costs 10 min and never breaks a must.
+
+**Why.**
+
+- _Same shape, third time._ Parking, fuel and plugs are each a fact per place, must or prefer,
+  often unknown. Three copies of the parking code would have drifted. One list means the next
+  fact (an accessible entrance, say) is a few lines.
+- _Our own names, not Google's._ Travellers say "diesel" and "CCS", and the model writes the
+  plan. A short enum is easier for it to fill correctly and cheaper in the strict grammar than
+  Google's 21 fuel types.
+- _Don't pay for what the trip doesn't need._ Most searches are for coffee or a pharmacy.
+  Asking every search for top-tier fields would raise the price of all of them.
+
+**Measured.** Replay eval: 31 of 31 passed. B11 ("I need to fill up with diesel on the way to
+Signal Hill") passes only if the search asked for fuel types and the solver skipped the
+nearest station, which has no diesel. B12 ("Charge the car on the way to The Rooms. It takes a
+CCS plug.") passes only if it picked the charger with CCS1 over a nearer one with NACS and
+J1772. The fixtures return fuel and plug data only to searches that ask, as Google does. Not
+run live yet (API credit).
+
+**Trade-offs.**
+
+- _Two more fields in `draft_plan`._ Both are nullable objects, like `arrive_by`, and required
+  for the same latency reason as `on_the_way` (DECISIONS 32). Null is one token each.
+- _No server-side EV filter._ Text Search can filter by `evOptions.connectorTypes`. That would
+  drop the stations without the plug before the solver saw them, and with them the "passed
+  over" explanation and the unknown case. Five results with their plugs are enough to choose
+  from.
+- _Fuel prices come back and aren't used yet._ `fuelPrices` carries a price per type. Budget
+  (the next constraint) could use it.
+- _Charging time is a fixed 30 min._ It doesn't depend on the plug's kW or the car's battery.
+  Energy use is a separate item.
+- _TESLA = NACS holds in North America only._ Elsewhere Google's TESLA connector can be
+  something else. The app is built for St. John's.

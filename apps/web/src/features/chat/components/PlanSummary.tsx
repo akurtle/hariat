@@ -1,4 +1,4 @@
-import type { PlanView } from "@hariat/shared";
+import type { EvConnector, FuelType, PlanView } from "@hariat/shared";
 
 const ROLE: Record<PlanView["slots"][number]["role"], string> = {
   origin: "From",
@@ -9,7 +9,28 @@ const ROLE: Record<PlanView["slots"][number]["role"], string> = {
 const MODE: Record<PlanView["mode"], string> = { drive: "Drive", walk: "Walk", bicycle: "Cycle" };
 
 const kindLabel = (kind: string) =>
-  kind === "pickup_dropoff" ? "pick-up or drop-off" : kind.replace(/_/g, " ");
+  kind === "pickup_dropoff"
+    ? "pick-up or drop-off"
+    : kind === "ev_charging"
+      ? "EV charging"
+      : kind.replace(/_/g, " ");
+
+const FUEL: Record<FuelType, string> = {
+  regular: "regular gas",
+  midgrade: "mid-grade gas",
+  premium: "premium gas",
+  diesel: "diesel",
+  e85: "E85",
+  lpg: "propane (LPG)",
+};
+const PLUG: Record<EvConnector, string> = {
+  ccs1: "CCS1",
+  ccs2: "CCS2",
+  chademo: "CHAdeMO",
+  j1772: "J1772",
+  type_2: "Type 2",
+  nacs: "NACS (Tesla)",
+};
 
 /** Leaves out a detail that only repeats what was searched for ("pharmacy · pharmacy"). */
 const differs = (a: string | null | undefined, b: string | null) =>
@@ -33,6 +54,9 @@ function constraintsOf(plan: PlanView): string[] {
   if (c.open_on_arrival !== "ignore") out.push(`Stops open on arrival (${c.open_on_arrival})`);
   for (const a of c.avoid) out.push(a === "tolls" ? "No tolls" : "No highways");
   if (c.wheelchair_parking !== "ignore") out.push(`Wheelchair parking (${c.wheelchair_parking})`);
+  if (c.fuel_type) out.push(`Sells ${FUEL[c.fuel_type.type]} (${c.fuel_type.strength})`);
+  if (c.ev_connector)
+    out.push(`${PLUG[c.ev_connector.type]} charging (${c.ev_connector.strength})`);
   if (plan.order === "flexible") out.push("Any order");
   if (plan.objective === "fewest_stops") out.push("Fewest stops");
   return out;
