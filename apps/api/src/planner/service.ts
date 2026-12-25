@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type Anthropic from "@anthropic-ai/sdk";
 import type {
@@ -14,6 +14,7 @@ import type { Geocoder } from "../chat/geocode";
 import { basicParse } from "../chat/parse";
 import type { Matrix } from "../routing/matrix";
 import type { Router } from "../routing/types";
+import { addData, addText, checkGrounding, emptyEvidence, type Evidence } from "./grounding";
 import { isModelTimeout, type PlannerModel } from "./model";
 import { PLANNER_PROMPT_VERSION, PLANNER_SYSTEM } from "./prompt";
 import type { PlannerSession, SessionStore } from "./session";
@@ -27,7 +28,13 @@ import {
 } from "./tools";
 
 export type PlannerErrorKind =
-  "not_found" | "busy" | "expired" | "already_resolved" | "save_failed";
+  | "not_found"
+  | "busy"
+  | "expired"
+  | "already_resolved"
+  | "save_failed"
+  /** An Idempotency-Key already used for a different request. */
+  | "idempotency_conflict";
 
 export class PlannerError extends Error {
   constructor(
@@ -39,8 +46,37 @@ export class PlannerError extends Error {
   }
 }
 
-/** Writes a confirmed trip. Postgres in the app; a fake in tests. */
-export type TripSaver = (proposal: TripProposal) => Promise<string>;
+/** An Idempotency-Key and a hash of the request it was sent with. */
+export interface IdempotencyClaim {
+  key: string;
+  requestHash: string;
+}
+
+/** A confirmation already recorded under an Idempotency-Key. */
+export interface RecordedConfirmation {
+  requestHash: string;
+  response: ConfirmResponse;
+}
+
+/**
+ * Thrown by a TripSaver when the key was claimed first (by a concurrent or earlier request):
+ * nothing was saved, and the planner replays what was recorded.
+ */
+export class IdempotencyReplay extends Error {
+  constructor(readonly recorded: RecordedConfirmation) {
+    super("idempotency key already used");
+    this.name = "IdempotencyReplay";
+  }
+}
+
+/**
+ * Writes a confirmed trip. Postgres in the app; a fake in tests. With a claim, it records the
+ * key and the response in the same transaction as the trip, so a key is never half-used.
+ */
+export type TripSaver = (proposal: TripProposal, claim?: IdempotencyClaim) => Promise<string>;
+
+/** Looks up a recorded confirmation, so a retry is answered even after a restart. */
+export type ConfirmationLookup = (key: string) => Promise<RecordedConfirmation | undefined>;
 
 /** One redacted row per step: names, outcomes, timings and token counts. No text, no places. */
 export interface PlannerTrace {
@@ -48,6 +84,8 @@ export interface PlannerTrace {
   sessionId: string;
   outcome: "ok" | "clarification" | "proposal" | "infeasible" | "fallback";
   fallbackReason?: string;
+  /** The numeric grounding check on the reply: counts only, never the text. */
+  replyCheck?: ReplyCheck;
   steps: (PlanStep & {
     /** Uncached input tokens; cached ones are counted separately below. */
     tokensIn?: number;
@@ -60,6 +98,15 @@ export interface PlannerTrace {
   promptVersion: string;
 }
 export type PlannerTraceSink = (trace: PlannerTrace) => Promise<void>;
+
+export interface ReplyCheck {
+  /** Numbers with a unit found in the reply. */
+  numbers: number;
+  /** Of those, how many matched nothing the traveller or the tools supplied. */
+  ungrounded: number;
+  /** The reply was swapped for a safe one because of them. */
+  replaced: boolean;
+}
 
 export interface PlannerOptions {
   /** Most model calls in one turn. */
@@ -90,6 +137,7 @@ export interface PlannerDeps {
   /** For optimize_trip; without it the planner can still plan fixed trips. */
   matrix?: Matrix;
   saveTrip?: TripSaver;
+  findConfirmation?: ConfirmationLookup;
   trace?: PlannerTraceSink;
   options: PlannerOptions;
   now?: () => Date;
@@ -97,7 +145,8 @@ export interface PlannerDeps {
 
 export interface Planner {
   turn(req: PlanRequest): Promise<PlanResponse>;
-  confirm(proposalId: string, sessionId: string): Promise<ConfirmResponse>;
+  /** With an Idempotency-Key, a repeat returns the recorded response instead of saving again. */
+  confirm(proposalId: string, sessionId: string, idempotencyKey?: string): Promise<ConfirmResponse>;
   reject(proposalId: string, sessionId: string): Promise<TripProposal>;
 }
 
@@ -108,6 +157,43 @@ function localClock(at: Date, utcOffsetMinutes: number): string {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Replies used when the model's own reply states numbers nothing backs up. */
+const UNGROUNDED_REPLY = {
+  ok: "I couldn't check the times or distances in my answer, so I've left them out. Ask me to plan the trip and I'll look them up.",
+  clarification: "Which of these did you mean?",
+  clarificationOpen: "Can you tell me a bit more about where you'd like to go?",
+  proposal:
+    "Here's the trip. The times and distances on it come from the route. Confirm it to save it.",
+  infeasible: "I can't fit everything you asked for. Pick what to change:",
+};
+
+/**
+ * What the reply's numbers may come from: the traveller's messages (with the
+ * app's context note), every tool result, and the proposals the app built.
+ * Not the model's own earlier replies or tool arguments.
+ */
+function evidenceFor(session: PlannerSession, utcOffsetMinutes: number): Evidence {
+  const ev = emptyEvidence();
+  for (const m of session.messages) {
+    if (m.role !== "user") continue;
+    if (typeof m.content === "string") {
+      addText(ev, m.content, true);
+      continue;
+    }
+    for (const block of m.content) {
+      if (block.type === "text") addText(ev, block.text, true);
+      if (block.type !== "tool_result" || typeof block.content !== "string") continue;
+      try {
+        addData(ev, JSON.parse(block.content), utcOffsetMinutes);
+      } catch {
+        addText(ev, block.content);
+      }
+    }
+  }
+  for (const p of session.proposals.values()) addData(ev, p, utcOffsetMinutes);
+  return ev;
+}
 
 const FALLBACK_REPLY: Record<FallbackReason | "deadline" | "step_limit", string> = {
   not_configured:
@@ -226,6 +312,25 @@ export function createPlanner(deps: PlannerDeps): Planner {
     };
   }
 
+  /** Runs the numeric grounding check, and swaps the reply for a safe one if it fails. */
+  function grounded(
+    session: PlannerSession,
+    reply: string,
+    safeReply: string,
+    utcOffsetMinutes: number,
+  ): { reply: string; replyCheck: ReplyCheck } {
+    const { quantities, ungrounded } = checkGrounding(
+      reply,
+      evidenceFor(session, utcOffsetMinutes),
+    );
+    const replaced = ungrounded.length > 0;
+    if (replaced) console.warn(`planner reply replaced: ${ungrounded.length} ungrounded number(s)`);
+    return {
+      reply: replaced ? safeReply : reply,
+      replyCheck: { numbers: quantities.length, ungrounded: ungrounded.length, replaced },
+    };
+  }
+
   async function turn(req: PlanRequest): Promise<PlanResponse> {
     const session = deps.sessions.getOrCreate(req.sessionId);
     const traceId = randomUUID();
@@ -270,6 +375,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
         now,
       };
 
+      const offset = ctx.utcOffsetMinutes;
       for (let step = 0; step < options.maxSteps; step++) {
         const remaining = options.turnDeadlineMs - elapsed();
         if (remaining <= 0) {
@@ -337,16 +443,23 @@ export function createPlanner(deps: PlannerDeps): Planner {
         if (toolUses.length === 0) {
           session.notes = [];
           const plan = planView(session);
+          const { reply, replyCheck } = grounded(
+            session,
+            text || "Tell me where you'd like to go.",
+            UNGROUNDED_REPLY.ok,
+            offset,
+          );
           record({
             traceId,
             sessionId: session.id,
             outcome: "ok",
+            replyCheck,
             steps,
             promptVersion: PLANNER_PROMPT_VERSION,
           });
           return {
             sessionId: session.id,
-            reply: text || "Tell me where you'd like to go.",
+            reply,
             source: "ai",
             steps: steps.map(publicStep),
             ...(plan && { plan }),
@@ -378,22 +491,42 @@ export function createPlanner(deps: PlannerDeps): Planner {
           session.notes = [];
           const plan = planView(session, proposal);
           const outcome = clarification ? "clarification" : proposal ? "proposal" : "infeasible";
-          record({
-            traceId,
-            sessionId: session.id,
-            outcome,
-            steps,
-            promptVersion: PLANNER_PROMPT_VERSION,
-          });
           const fallbackReply = {
             clarification: clarification?.question ?? "",
             proposal: "Here's the trip. Confirm it to save it.",
             infeasible: "I can't fit everything you asked for. Pick what to change:",
           }[outcome];
+          const safeReply =
+            outcome === "clarification"
+              ? clarification!.options.length > 0
+                ? UNGROUNDED_REPLY.clarification
+                : UNGROUNDED_REPLY.clarificationOpen
+              : UNGROUNDED_REPLY[outcome];
+          const { reply, replyCheck } = grounded(
+            session,
+            // save_trip ends the turn, so its note is usually the model's only reply.
+            text || outcomes.find((o) => o.success?.note)?.success?.note || fallbackReply,
+            safeReply,
+            offset,
+          );
+          // The question is the model's text too; it goes out with the same check.
+          if (
+            clarification &&
+            checkGrounding(clarification.question, evidenceFor(session, offset)).ungrounded.length
+          ) {
+            clarification.question = safeReply;
+          }
+          record({
+            traceId,
+            sessionId: session.id,
+            outcome,
+            replyCheck,
+            steps,
+            promptVersion: PLANNER_PROMPT_VERSION,
+          });
           return {
             sessionId: session.id,
-            // save_trip ends the turn, so its note is usually the model's only reply.
-            reply: text || outcomes.find((o) => o.success?.note)?.success?.note || fallbackReply,
+            reply,
             source: "ai",
             steps: steps.map(publicStep),
             ...(plan && { plan }),
@@ -429,8 +562,62 @@ export function createPlanner(deps: PlannerDeps): Planner {
   }
 
   const savedTrips = new Map<string, string>();
+  /** Confirms being saved right now, so a duplicate in flight shares the same save. */
+  const saving = new Map<string, Promise<ConfirmResponse>>();
 
-  async function confirm(proposalId: string, sessionId: string): Promise<ConfirmResponse> {
+  async function confirm(
+    proposalId: string,
+    sessionId: string,
+    idempotencyKey?: string,
+  ): Promise<ConfirmResponse> {
+    const claim = idempotencyKey && {
+      key: idempotencyKey,
+      requestHash: createHash("sha256").update(`confirm:${proposalId}:${sessionId}`).digest("hex"),
+    };
+    // Checked before the session: a retry after a restart still gets the saved trip.
+    if (claim && deps.findConfirmation) {
+      const recorded = await deps.findConfirmation(claim.key);
+      if (recorded) return replay(recorded, claim, proposalId, sessionId);
+    }
+    const inFlight = saving.get(proposalId);
+    if (inFlight) return inFlight;
+    const pending = save(proposalId, sessionId, claim || undefined);
+    saving.set(proposalId, pending);
+    try {
+      return await pending;
+    } finally {
+      saving.delete(proposalId);
+    }
+  }
+
+  /** The recorded response, if the key was used for this same confirmation. */
+  function replay(
+    recorded: RecordedConfirmation,
+    claim: IdempotencyClaim,
+    proposalId: string,
+    sessionId: string,
+  ): ConfirmResponse {
+    if (recorded.requestHash !== claim.requestHash) {
+      throw new PlannerError(
+        "idempotency_conflict",
+        "This Idempotency-Key was already used for a different request.",
+      );
+    }
+    // The live proposal, when this process still has it: the recorded one has no path.
+    const live = deps.sessions.get(sessionId)?.proposals.get(proposalId);
+    if (live) {
+      live.status = "confirmed";
+      savedTrips.set(live.id, recorded.response.tripId);
+      return { tripId: recorded.response.tripId, proposal: live };
+    }
+    return recorded.response;
+  }
+
+  async function save(
+    proposalId: string,
+    sessionId: string,
+    claim: IdempotencyClaim | undefined,
+  ): Promise<ConfirmResponse> {
     const { session, proposal } = findProposal(proposalId, sessionId);
     // Confirming twice (a double click, a retried request) returns the same trip.
     const already = savedTrips.get(proposal.id);
@@ -446,8 +633,11 @@ export function createPlanner(deps: PlannerDeps): Planner {
 
     let tripId: string;
     try {
-      tripId = await deps.saveTrip(proposal);
+      tripId = await deps.saveTrip(proposal, claim);
     } catch (err) {
+      if (err instanceof IdempotencyReplay && claim) {
+        return replay(err.recorded, claim, proposalId, sessionId);
+      }
       console.warn(`trip save failed (${(err as Error).name})`);
       throw new PlannerError("save_failed", "Couldn't save the trip. Try again in a moment.");
     }

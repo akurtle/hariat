@@ -73,6 +73,8 @@ export function useChat(
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [proposals, setProposals] = useState<Record<string, ProposalState>>({});
   const sessionId = useRef<string | undefined>(undefined);
+  /** One Idempotency-Key per proposal, reused when a confirm is retried. */
+  const confirmKeys = useRef(new Map<string, string>());
   const nextId = useRef(0);
   const newId = () => String(++nextId.current);
 
@@ -141,11 +143,17 @@ export function useChat(
   /** Replaces a proposal everywhere it appears in the thread (its status changed). */
   function updateProposal(next: TripProposal) {
     setTurns((all) =>
-      all.map((t) =>
-        t.role === "assistant" && t.response.proposal?.id === next.id
-          ? { ...t, response: { ...t.response, proposal: next } }
-          : t,
-      ),
+      all.map((t) => {
+        const current = t.role === "assistant" ? t.response.proposal : undefined;
+        if (t.role !== "assistant" || current?.id !== next.id) return t;
+        // A replayed confirm comes back without the route line (the server
+        // doesn't store it): keep the one already on the map.
+        const proposal =
+          next.route.path.length === 0 && current
+            ? { ...next, route: { ...next.route, path: current.route.path } }
+            : next;
+        return { ...t, response: { ...t.response, proposal } };
+      }),
     );
   }
 
@@ -155,7 +163,12 @@ export function useChat(
     setProposals((p) => ({ ...p, [proposal.id]: { ...IDLE, busy: true } }));
     try {
       if (action === "confirm") {
-        const res = await confirmProposal(proposal.id, { sessionId: session });
+        let key = confirmKeys.current.get(proposal.id);
+        if (!key) {
+          key = crypto.randomUUID();
+          confirmKeys.current.set(proposal.id, key);
+        }
+        const res = await confirmProposal(proposal.id, { sessionId: session }, key);
         updateProposal(res.proposal);
         setProposals((p) => ({ ...p, [proposal.id]: { ...IDLE, tripId: res.tripId } }));
       } else {
@@ -174,6 +187,7 @@ export function useChat(
 
   const clear = useCallback(() => {
     sessionId.current = undefined; // a new conversation starts a new server session
+    confirmKeys.current.clear();
     setTurns([]);
     setActiveId(null);
     setSelectedKey(null);

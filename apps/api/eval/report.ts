@@ -52,6 +52,8 @@ export interface Metrics {
   fallbackTurns: string;
   unexpectedFallbacks: number;
   groundingViolations: number;
+  /** Turns whose reply the grounding check replaced, of turns that reached a model. */
+  repliesReplaced: string;
 }
 
 export function metricsOf(run: EvalRun): Metrics {
@@ -120,6 +122,7 @@ export function metricsOf(run: EvalRun): Metrics {
       }),
     fallbackTurns: pct(fallbacks, allTurns.length),
     unexpectedFallbacks: unexpected,
+    repliesReplaced: pct(turns.filter((t) => t.replyReplaced).length, turns.length),
     groundingViolations: cases.filter((c) =>
       c.checks.some((ch) => ch.kind === "grounding" && !ch.pass),
     ).length,
@@ -189,6 +192,7 @@ export function renderTestCases(runs: { live?: EvalRun; replay?: EvalRun }): str
     row("Clarification: asked when it had to", (x) => x.askedWhenNeeded),
     row("Clarification: didn't ask when the request was complete", (x) => x.quietWhenNot),
     row("Grounding violations (cases)", (x) => String(x.groundingViolations)),
+    row("Replies replaced for ungrounded numbers (turns)", (x) => x.repliesReplaced ?? "n/a"),
     row("Turns that fell back", (x) => x.fallbackTurns),
     row("Cases with an unexpected fallback", (x) => String(x.unexpectedFallbacks)),
     row("Latency per turn, p50 / p95", (x, r) =>

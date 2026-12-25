@@ -70,7 +70,11 @@ const PLANNER_ERRORS: Record<PlannerErrorKind, number> = {
   expired: 410,
   already_resolved: 409,
   save_failed: 503,
+  idempotency_conflict: 409,
 };
+
+/** Client-chosen, 8 to 255 characters (the table's limit), no spaces. */
+const IDEMPOTENCY_KEY = /^[A-Za-z0-9_:.-]{8,255}$/;
 
 function limiter(opts: RateLimitOptions | undefined): RequestHandler {
   if (!opts) return (_req, _res, next) => next();
@@ -152,6 +156,14 @@ export function createApp({
         res.status(400).json({ error: "Send the session id with a valid proposal id." });
         return;
       }
+      // Saving is the one material change: a retried confirm must not save twice.
+      const key = req.get("Idempotency-Key");
+      if (action === "confirm" && (!key || !IDEMPOTENCY_KEY.test(key))) {
+        res.status(400).json({
+          error: "Send an Idempotency-Key header (8 to 255 letters, digits, _ : . -).",
+        });
+        return;
+      }
       if (!planner) {
         res.status(503).json({ error: "The planner is not configured." });
         return;
@@ -159,7 +171,7 @@ export function createApp({
       try {
         res.json(
           action === "confirm"
-            ? await planner.confirm(id, input.data.sessionId)
+            ? await planner.confirm(id, input.data.sessionId, key)
             : { proposal: await planner.reject(id, input.data.sessionId) },
         );
       } catch (err) {

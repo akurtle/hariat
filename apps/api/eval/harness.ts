@@ -61,6 +61,11 @@ export interface EvalCase {
    * request was complete, so a question would be needless.
    */
   asks?: boolean;
+  /**
+   * The scripted model states a number nothing backs up, on purpose: the case then
+   * passes only if the planner's grounding check replaced the reply (replay only).
+   */
+  inventsNumbers?: boolean;
   checks: Check[];
   /** The scripted model's answers, in order, across every turn. */
   script: Step[];
@@ -102,6 +107,8 @@ export interface TurnMetrics {
   toolCalls: number;
   outcome: Outcome | "error";
   fallbackReason?: string;
+  /** The grounding check swapped the reply: it stated numbers nothing backed up. */
+  replyReplaced?: boolean;
 }
 
 export interface CaseResult {
@@ -274,6 +281,7 @@ export async function runCase(c: EvalCase, mode: Mode, opts: RunOptions = {}): P
           toolCalls: steps.filter((s) => s.kind === "tool").length,
           outcome: t.response ? outcomeOf(t.response) : "error",
           ...(t.response?.fallbackReason && { fallbackReason: t.response.fallbackReason }),
+          ...(t.trace?.replyCheck?.replaced && { replyReplaced: true }),
         };
       }),
   };
@@ -356,6 +364,17 @@ function GLOBAL_CHECKS(c: EvalCase): Check[] {
         return bad.length
           ? `${bad.length} place(s) not from the fixtures: ${bad.map((p) => p.name).join(", ")}`
           : null;
+      },
+    },
+    {
+      label: c.inventsNumbers
+        ? "A made-up number in the reply is caught and replaced"
+        : "Every number in the reply came from a tool or the traveller (grounding)",
+      kind: "grounding",
+      run: (r) => {
+        const replaced = r.turns.filter((t) => t.trace?.replyCheck?.replaced).length;
+        if (c.inventsNumbers) return replaced ? null : "the made-up number reached the traveller";
+        return replaced ? `${replaced} reply(ies) replaced for ungrounded numbers` : null;
       },
     },
     {

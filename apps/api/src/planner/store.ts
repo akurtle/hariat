@@ -1,8 +1,19 @@
-import { roundLatLng, type PlanStop } from "@hariat/shared";
+import {
+  roundLatLng,
+  type ConfirmResponse,
+  type PlanStop,
+  type TripProposal,
+} from "@hariat/shared";
+import { and, eq } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { DEMO_USER_EMAIL, ensureDemoUserId } from "../db/demoUser";
-import { agentTraces, trips, tripRevisions, tripStops } from "../db/schema";
-import type { PlannerTraceSink, TripSaver } from "./service";
+import { DEMO_USER_EMAIL, ensureDemoUserId, findDemoUserId } from "../db/demoUser";
+import { agentTraces, idempotencyKeys, trips, tripRevisions, tripStops } from "../db/schema";
+import {
+  IdempotencyReplay,
+  type ConfirmationLookup,
+  type PlannerTraceSink,
+  type TripSaver,
+} from "./service";
 
 export { DEMO_USER_EMAIL };
 
@@ -10,10 +21,33 @@ export { DEMO_USER_EMAIL };
 const coarseIfDevice = (s: PlanStop): PlanStop =>
   s.providerId === "device" ? { ...s, ...roundLatLng(s) } : s;
 
-/** Saves a confirmed proposal: the trip, its stops in order, and the plan as revision 1. */
+const CONFIRM_ENDPOINT = "POST /api/plan/proposals/:id/confirm";
+
+/**
+ * The response kept for an Idempotency-Key replay: the confirmed proposal without its drawn
+ * path (large, and it starts at the device's exact position) and with "Your location"
+ * coarsened, like the trip itself.
+ */
+function recordedResponse(tripId: string, proposal: TripProposal): ConfirmResponse {
+  return {
+    tripId,
+    proposal: {
+      ...proposal,
+      status: "confirmed",
+      stops: proposal.stops.map(coarseIfDevice),
+      route: { ...proposal.route, path: [] },
+    },
+  };
+}
+
+/**
+ * Saves a confirmed proposal: the trip, its stops in order, and the plan as revision 1.
+ * With an Idempotency-Key, the key is claimed first in the same transaction: a concurrent
+ * request with the same key waits on it, then finds it taken and replays the response.
+ */
 export function createDbTripSaver(db: Db): TripSaver {
   let userId: Promise<string> | undefined;
-  return async (proposal) => {
+  return async (proposal, claim) => {
     userId ??= ensureDemoUserId(db).catch((err: unknown) => {
       userId = undefined; // try again next time
       throw err;
@@ -25,6 +59,32 @@ export function createDbTripSaver(db: Db): TripSaver {
     const coarse = roundLatLng(origin);
 
     return db.transaction(async (tx) => {
+      if (claim) {
+        const claimed = await tx
+          .insert(idempotencyKeys)
+          .values({
+            userId: owner,
+            key: claim.key,
+            endpoint: CONFIRM_ENDPOINT,
+            requestHash: claim.requestHash,
+          })
+          .onConflictDoNothing()
+          .returning({ key: idempotencyKeys.key });
+        if (claimed.length === 0) {
+          const [row] = await tx
+            .select({
+              requestHash: idempotencyKeys.requestHash,
+              response: idempotencyKeys.response,
+            })
+            .from(idempotencyKeys)
+            .where(and(eq(idempotencyKeys.userId, owner), eq(idempotencyKeys.key, claim.key)));
+          throw new IdempotencyReplay({
+            requestHash: row!.requestHash,
+            response: row!.response as ConfirmResponse,
+          });
+        }
+      }
+
       const [trip] = await tx
         .insert(trips)
         .values({
@@ -60,8 +120,36 @@ export function createDbTripSaver(db: Db): TripSaver {
         // The plan as confirmed, minus the drawn path (large, and derivable again).
         plan: { ...proposal, stops, route: { ...proposal.route, path: undefined } },
       });
+      if (claim) {
+        await tx
+          .update(idempotencyKeys)
+          .set({ response: recordedResponse(tripId, proposal), statusCode: 200 })
+          .where(and(eq(idempotencyKeys.userId, owner), eq(idempotencyKeys.key, claim.key)));
+      }
       return tripId;
     });
+  };
+}
+
+/** Finds a confirmation recorded under an Idempotency-Key (for the demo user). */
+export function createDbConfirmationLookup(db: Db): ConfirmationLookup {
+  return async (key) => {
+    const owner = await findDemoUserId(db);
+    if (!owner) return undefined;
+    const [row] = await db
+      .select({ requestHash: idempotencyKeys.requestHash, response: idempotencyKeys.response })
+      .from(idempotencyKeys)
+      .where(
+        and(
+          eq(idempotencyKeys.userId, owner),
+          eq(idempotencyKeys.key, key),
+          eq(idempotencyKeys.endpoint, CONFIRM_ENDPOINT),
+        ),
+      );
+    // Rows are only ever committed with their response (same transaction as the trip).
+    return row?.response
+      ? { requestHash: row.requestHash, response: row.response as ConfirmResponse }
+      : undefined;
   };
 }
 
@@ -83,6 +171,8 @@ export function createDbPlannerTraceSink(db: Db): PlannerTraceSink {
             cacheReadTokens: s.cacheReadTokens ?? 0,
             cacheWriteTokens: s.cacheWriteTokens ?? 0,
           }),
+          // The reply check, once per turn, on its last row: counts only.
+          ...(i === t.steps.length - 1 && t.replyCheck && { replyCheck: t.replyCheck }),
         },
         outcome: s.ok ? "ok" : "error",
         errorCode: s.errorCode ?? (s.ok ? null : s.detail) ?? t.fallbackReason ?? null,

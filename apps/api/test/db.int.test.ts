@@ -9,8 +9,22 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDbTraceSink } from "../src/chat/trace";
 import { loadDotEnv } from "../src/config";
 import { createDb, type Database } from "../src/db/client";
-import { agentTraces, preferences, tripRevisions, trips, tripStops, users } from "../src/db/schema";
-import { createDbPlannerTraceSink, createDbTripSaver, DEMO_USER_EMAIL } from "../src/planner/store";
+import {
+  agentTraces,
+  idempotencyKeys,
+  preferences,
+  tripRevisions,
+  trips,
+  tripStops,
+  users,
+} from "../src/db/schema";
+import { IdempotencyReplay } from "../src/planner/service";
+import {
+  createDbConfirmationLookup,
+  createDbPlannerTraceSink,
+  createDbTripSaver,
+  DEMO_USER_EMAIL,
+} from "../src/planner/store";
 import { createDbTripStore } from "../src/trips/store";
 
 loadDotEnv();
@@ -23,6 +37,7 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
   // Trips saved for the shared demo user: removed one by one, never via the user,
   // so running the tests doesn't wipe trips saved while trying the app.
   const createdTrips: string[] = [];
+  const createdKeys: string[] = [];
 
   async function newUser() {
     const [u] = await database.db
@@ -57,6 +72,9 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
   });
 
   afterAll(async () => {
+    for (const key of createdKeys) {
+      await database.db.delete(idempotencyKeys).where(eq(idempotencyKeys.key, key));
+    }
     for (const id of createdTrips) await database.db.delete(trips).where(eq(trips.id, id));
     for (const id of createdUsers) await database.db.delete(users).where(eq(users.id, id));
     for (const id of createdTraces) {
@@ -299,6 +317,71 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
     // "Your location" is coarsened in the stored plan too; named places keep full precision.
     expect(plan.stops[0]).toMatchObject({ lat: 47.562, lng: -52.713 });
     expect(plan.stops[2]).toMatchObject({ lat: 47.5613, lng: -52.7539 });
+  });
+
+  it("claims an Idempotency-Key with the trip and replays it instead of saving twice", async () => {
+    const save = createDbTripSaver(database.db);
+    const lookup = createDbConfirmationLookup(database.db);
+    const key = `int-${randomUUID()}`;
+    createdKeys.push(key);
+    // SYNTHETIC proposal: from the device to one named place.
+    const proposal = {
+      id: randomUUID(),
+      title: `Test claim ${randomUUID()}`,
+      mode: "drive" as const,
+      stops: [
+        {
+          ref: "here",
+          providerId: "device",
+          provider: "device" as const,
+          name: "Your location",
+          address: "",
+          lat: 47.56153,
+          lng: -52.71264,
+          dwellMinutes: null,
+        },
+        {
+          ref: "p1",
+          providerId: "W1",
+          provider: "photon" as const,
+          name: "Avalon Mall",
+          address: "Thorburn Road",
+          lat: 47.5613,
+          lng: -52.7539,
+          dwellMinutes: null,
+        },
+      ],
+      route: {
+        distanceMeters: 4000,
+        durationSeconds: 600,
+        trafficAware: true,
+        legs: [],
+        path: [{ lat: 1, lng: 2 }],
+        warnings: [],
+      },
+      dwellMinutes: 15,
+      status: "pending" as const,
+      expiresAt: new Date().toISOString(),
+    };
+    expect(await lookup(key)).toBeUndefined();
+
+    const tripId = await save(proposal, { key, requestHash: "hash-a" });
+    createdTrips.push(tripId);
+
+    const recorded = await lookup(key);
+    expect(recorded?.requestHash).toBe("hash-a");
+    expect(recorded?.response.tripId).toBe(tripId);
+    expect(recorded?.response.proposal.status).toBe("confirmed");
+    // The recorded copy keeps no route line and only the coarse device position.
+    expect(recorded?.response.proposal.route.path).toEqual([]);
+    expect(recorded?.response.proposal.stops[0]).toMatchObject({ lat: 47.562, lng: -52.713 });
+
+    // The same key again: nothing new is saved, the first answer comes back.
+    const again = await save(proposal, { key, requestHash: "hash-a" }).catch((e: unknown) => e);
+    expect(again).toBeInstanceOf(IdempotencyReplay);
+    expect((again as IdempotencyReplay).recorded.response.tripId).toBe(tripId);
+    const titled = await database.db.select().from(trips).where(eq(trips.title, proposal.title));
+    expect(titled).toHaveLength(1);
   });
 
   it("reads saved trips back, starts and finishes one, and deletes it with its stops", async () => {

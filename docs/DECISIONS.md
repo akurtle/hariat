@@ -550,7 +550,8 @@ were standing in.
 
 ## 28. The evaluation runs the real planner against fixtures, in two modes
 
-**Decision.** `apps/api/eval/` holds 23 planner cases. Each one sends one or more messages
+**Decision.** `apps/api/eval/` holds 25 planner cases (23 at first; J4 and J5 came with
+DECISIONS 30). Each one sends one or more messages
 through the real `createPlanner`: the same tools, argument checks, solver, bounded retries,
 fallbacks and confirmation step as the app. Only the outside world is swapped out, for
 synthetic fixtures. Those are invented St. John's businesses with made-up opening hours (one
@@ -687,3 +688,65 @@ and wrote only its new 100.
 - _Cached tokens are counted apart from uncached input._ `tokens_in` now means uncached input
   only. Older trace rows and older eval runs count all input there, so cost comparisons across
   the change have to add the cache columns.
+
+## 30. Confirm takes an Idempotency-Key, and the planner's reply is checked for made-up numbers
+
+**Decision.** Two guards on what reaches the traveller and the database.
+
+- **Idempotent confirm.** `POST /api/plan/proposals/:id/confirm` requires an
+  `Idempotency-Key` header (8 to 255 letters, digits, `_ : . -`). The browser makes one key per
+  proposal (`crypto.randomUUID()`) and sends it again on every retry of that confirm. The trip
+  saver claims the key in the same transaction that writes the trip: it inserts the
+  `idempotency_keys` row first (`ON CONFLICT DO NOTHING`), and writes the response into that
+  row before the transaction commits. A conflict means the key was already used, so the saver
+  returns the recorded response instead of saving. Before the session is even looked up, the
+  planner checks for a recorded response, so a retry still gets its answer after an API
+  restart, when the session is gone. Two identical confirms in the same process share one save.
+  The request hash is `sha256(confirm:<proposalId>:<sessionId>)`. Reusing a key for a
+  different proposal is a 409.
+- **Numeric grounding check** (`apps/api/src/planner/grounding.ts`). Every number with a unit
+  in the model's reply is checked against what the model was actually given. That covers
+  durations, distances, clock times, prices and percentages; the reply here means its text,
+  the `save_trip` note and the clarification question. The evidence is the traveller's
+  messages (with the app's context note: local time, location shared), every tool result, and
+  the proposals the app built. It isn't the model's own earlier replies or tool arguments. A
+  number passes if it matches with rounding (durations ±15% or 2 min, distances ±15% or 100 m,
+  times ±5 min, or ±10 for a round hour or half hour) or as simple arithmetic on the evidence:
+  a leg plus a stop, now plus the travel time, the gap between arrival and deadline. If any
+  number fails, the whole reply is swapped for a safe one for that outcome ("Here's the trip.
+  The times and distances on it come from the route…"). The trace records the counts only
+  (`replyCheck: {numbers, ungrounded, replaced}` in `args_redacted`), never the text.
+
+**Why.**
+
+- _Confirm._ A confirm is the one request that writes. A double tap, a retry after a timeout
+  whose save actually went through, or a proxy resending the request must not save the trip
+  twice. Before, the in-memory `savedTrips` map handled a double tap, but not a retry after a
+  restart or two requests racing. Putting the claim and the trip in one transaction makes
+  "saved" and "recorded" the same event: there is no window where the trip exists but the key
+  doesn't, or the reverse. If the transaction rolls back, the key is free again.
+- _Grounding._ The proposal card's numbers were already computed by the app. The reply text
+  was the one place the model could still state a time or distance it never looked up, and the
+  traveller reads it next to the card. The eval's J5 case (replay) shows the guard catching a
+  made-up drive time; J4 (both modes) shows a real reply getting through. In the live run (19
+  cases, planner-v5), none of Claude's replies were replaced.
+
+**Trade-offs.**
+
+- _The header is required._ Clients other than this web app must send one, or they get a 400.
+  Making it optional would leave the double-save path open to any client that forgets it.
+- _The recorded response is a slim copy._ It has no route line (`route.path: []`), and "Your
+  location" is rounded as in the stored trip, so the table holds no precise position. The
+  browser keeps the line it already has when a replayed response comes back without one.
+- _The key is per demo user._ The primary key is `(user_id, key)`. When sign-in exists, the
+  owner becomes the signed-in user and nothing else changes. Old keys aren't purged yet, the
+  same gap as traces.
+- _Pattern matching, not understanding._ The check reads numbers with units; it doesn't know
+  which leg a number belongs to. A number that is grounded but attached to the wrong thing
+  ("10 min to the café" when 10 min is the mall leg) passes. Unitless numbers ("2 stops") and
+  words it doesn't parse ("a few minutes") aren't checked. Allowing sums and gaps also makes a
+  coincidental match possible. It catches invented numbers, not misused ones.
+- _Replace the whole reply, not the sentence._ Dropping just the bad sentence would keep more
+  of the reply, but can leave text that refers to it ("That's quicker."). The safe replies are
+  short, and the card still shows the real numbers, so the loss is small. Replacements are
+  logged as a count, so a rise shows up in traces and in the eval's "Replies replaced" row.

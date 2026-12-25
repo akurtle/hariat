@@ -61,7 +61,7 @@ flowchart LR
 | Trips       | [trips/](../apps/api/src/trips), [features/trips](../apps/web/src/features/trips) | `GET/PATCH/DELETE /api/trips…`: saved trips read back from their confirmed plan. The Trips tab lists them, shows one with a live-traffic route, starts it in Google Maps or in trip mode (follows the position, ticks off stops, re-routes every minute and as soon as it detects you've left the route), and deletes it. See DECISIONS 24, 25. |
 | Planner     | [planner/](../apps/api/src/planner)                                 | `POST /api/plan`: Claude writes a typed plan (`draft_plan`, with must/prefer constraints), then fills it with seven more allow-listed tools in a server-side loop; the server validates every call, retries transient failures once, and returns a question, a proposal, or a fallback. `save_trip` only proposes: `POST /api/plan/proposals/:id/confirm` saves. The model is warmed at start-up and the shared prompt is cached (DECISIONS 29). See [One planning turn](#one-planning-turn). |
 | Solver      | [solver/](../apps/api/src/solver), [routing/matrix.ts](../apps/api/src/routing/matrix.ts), [places/google.ts](../apps/api/src/places/google.ts) | `optimize_trip`: a deterministic solver picks the places, optional stops and order that meet the plan's musts at the least cost, on Google Route Matrix times and Google Places opening hours. It explains its choice, or says why nothing fits and what to relax. See DECISIONS 26. |
-| Evaluation  | [apps/api/eval](../apps/api/eval), [docs/TEST_CASES.md](TEST_CASES.md) | 23 planner cases run through the real planner on synthetic fixtures (St. John's places, made-up hours, formula travel times, a fixed clock). Replay uses a scripted model and runs in CI; live (`pnpm eval:live`) uses Claude. Deterministic checks grade both and the results become `docs/TEST_CASES.md`. See DECISIONS 28. |
+| Evaluation  | [apps/api/eval](../apps/api/eval), [docs/TEST_CASES.md](TEST_CASES.md) | 25 planner cases run through the real planner on synthetic fixtures (St. John's places, made-up hours, formula travel times, a fixed clock). Replay uses a scripted model and runs in CI; live (`pnpm eval:live`) uses Claude. Deterministic checks grade both and the results become `docs/TEST_CASES.md`. See DECISIONS 28. |
 | AI parser   | [chat/parse.ts](../apps/api/src/chat/parse.ts)                      | Claude turns a message into at most 3 search strings and one sentence. Structured output (Zod) and server-side refusal fallback.                                          |
 | Geocoder    | [chat/geocode.ts](../apps/api/src/chat/geocode.ts)                  | Searches a box around the map centre first, then everywhere; merges same-named places within 200 m.                                                                       |
 | Router      | [routing/google.ts](../apps/api/src/routing/google.ts)              | `POST /api/route`: 2–10 stops and a mode (drive, walk, bicycle) to Google `computeRoutes`. Returns distance, duration (with traffic when driving), per-leg figures, the path and any warnings. Off unless `ROUTING_PROVIDER=google`. |
@@ -94,8 +94,8 @@ sequenceDiagram
   end
   A-->>B: {reply, steps[], plan?, clarification? | proposal (+ solution)? | infeasible? | fallback + prefill}
   A--)D: one agent_traces row per step (fire-and-forget)
-  B->>A: POST /api/plan/proposals/:id/confirm {sessionId}
-  A->>D: trip + stops + revision, in one transaction
+  B->>A: POST /api/plan/proposals/:id/confirm {sessionId} + Idempotency-Key
+  A->>D: claim the key, then trip + stops + revision + recorded response, in one transaction
   A-->>B: {tripId, proposal (confirmed)}
 ```
 
@@ -117,8 +117,12 @@ sequenceDiagram
 - **Numbers come from tools.** Route distance and time come from Google Routes; stop
   durations from a fixed table (`estimate_stop_duration`). `save_trip` recomputes (or reuses)
   the route for exactly the proposed stops, so a proposal's numbers always match its stops.
+  The reply text is checked too: a time, distance, price or percentage that matches nothing
+  the traveller or a tool supplied gets the reply swapped for a safe one (DECISIONS 30).
 - **Nothing is saved by the model.** `save_trip` creates a pending proposal (15 minutes). Only
-  the user's Confirm writes to the database; confirming twice returns the same trip.
+  the user's Confirm writes to the database. Confirm needs an `Idempotency-Key`: a repeat
+  with the same key returns the recorded trip, even after a restart, and never saves twice
+  (DECISIONS 30).
 - **Recovery.** A tool's transient failure (timeout, upstream error) is retried once. If it
   still fails, the model gets a typed error (`{error: "upstream", attempts: 2}`) and decides:
   try again, use another match, or ask. A model timeout, error, refusal, the step limit or
@@ -209,8 +213,8 @@ would remove the second.
 These are in the plan but not in the code. Nothing in the app claims them.
 
 - **Planner gaps:** steps aren't streamed to the browser while a turn runs (the user waits up
-  to 30 s with a typing indicator); no plan diff for changing a saved trip; no numeric
-  grounding check on the model's reply text.
+  to 30 s with a typing indicator); no plan diff for changing a saved trip. The reply's
+  numeric check matches numbers, not meaning (DECISIONS 30).
 - **The rest of capability B:** budget, accessibility, fuel or charging type, energy use and
   scenic routes; the destination's own opening hours; a "leave at" time instead of now.
 - **Preferences, accounts and auth.** Saved trips belong to one demo user, and the trips
@@ -219,5 +223,5 @@ These are in the plan but not in the code. Nothing in the app claims them.
 - **Evaluation gaps:** the eval covers the planner only, not the web app (no Playwright yet),
   trip mode or the trips endpoints; live runs are one sample per case; reply checks are
   patterns, not a judge. See DECISIONS 28.
-- **Trace retention:** `agent_traces` has no purge job yet. Rows hold no personal data, but a
+- **Trace and key retention:** `agent_traces` and `idempotency_keys` have no purge job yet. Rows hold no personal data, but a
   retention window should still be set.

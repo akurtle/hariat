@@ -10,7 +10,11 @@ import { PLANNER_SYSTEM } from "./planner/prompt";
 import { TOOL_DEFINITIONS } from "./planner/tools";
 import { createPlanner } from "./planner/service";
 import { SessionStore } from "./planner/session";
-import { createDbPlannerTraceSink, createDbTripSaver } from "./planner/store";
+import {
+  createDbConfirmationLookup,
+  createDbPlannerTraceSink,
+  createDbTripSaver,
+} from "./planner/store";
 import { createDbTripStore } from "./trips/store";
 import { createGooglePlaces } from "./places/google";
 import { createGoogleRouter } from "./routing/google";
@@ -103,6 +107,7 @@ const planner = createPlanner({
   route,
   matrix,
   saveTrip: createDbTripSaver(database.db),
+  findConfirmation: createDbConfirmationLookup(database.db),
   trace: createDbPlannerTraceSink(database.db),
   options: {
     maxSteps: config.PLAN_MAX_STEPS,

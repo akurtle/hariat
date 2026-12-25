@@ -15,6 +15,8 @@ export interface PostOptions {
   signal?: AbortSignal;
   /** Who is answering, for the error messages: "the assistant", "routing", … */
   service?: string;
+  /** Extra request headers, such as Idempotency-Key. */
+  headers?: Record<string, string>;
 }
 
 /** True when a request was cancelled on purpose (a newer one replaced it). */
@@ -45,10 +47,11 @@ export async function requestJson<T>(
   try {
     res = await fetch(url, {
       method,
-      ...(body !== undefined && {
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      }),
+      headers: {
+        ...opts.headers,
+        ...(body !== undefined && { "Content-Type": "application/json" }),
+      },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
       signal: opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout,
     });
   } catch (err) {

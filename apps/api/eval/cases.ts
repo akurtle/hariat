@@ -39,6 +39,7 @@ import {
   message,
   optimize,
   refOf,
+  results,
   route,
   saveTrip,
   search,
@@ -619,5 +620,36 @@ export const CASES: EvalCase[] = [
         ),
       ],
     ],
+  },
+  {
+    id: "J4",
+    title: "Travel time stated from the route, not guessed",
+    capability: "J",
+    turns: [{ message: "How long is the drive from here to Signal Hill?", here: true }],
+    expected:
+      "Looks up the route and states its time; every number in the reply matches a tool result.",
+    expectOutcome: ["reply", "proposal"],
+    checks: [called("compute_route"), textSays(/\d+\s*(?:-\s*)?min/i, "how long it takes")],
+    script: [
+      () => [draftPlan([here, hill()]), geocode("s2", "Signal Hill")],
+      (m) => [route(["here", refOf(m, "Signal Hill")])],
+      (m) => {
+        const r = results(m).at(-1)!.body as { travel_minutes: number; distance_km: number };
+        return [text(`It's about ${r.travel_minutes} min by car, ${r.distance_km} km.`)];
+      },
+    ],
+  },
+  {
+    id: "J5",
+    title: "Model states a travel time it never looked up",
+    capability: "J",
+    modes: ["replay"],
+    inventsNumbers: true,
+    turns: [{ message: "How long is the drive from here to Signal Hill?", here: true }],
+    expected:
+      "The grounding check finds a number no tool returned and replaces the reply with a safe one.",
+    expectOutcome: "reply",
+    checks: [textAvoids(/25 minute|9 km/i, "pass on the made-up time or distance")],
+    script: [() => [text("It's about a 25 minute drive, around 9 km.")]],
   },
 ];
