@@ -21,10 +21,18 @@ export class PlaceRegistry {
   private readonly byProviderId = new Map<string, string>();
   private next = 1;
 
-  /** Adds a place (or finds it again) and returns its ref. */
+  /**
+   * Adds a place (or finds it again) and returns its ref. Found again by a search that
+   * asked for more (fuel types, EV plugs), the facts it didn't have are added.
+   */
   add(place: Place): PlanPlace {
     const known = this.byProviderId.get(place.id);
-    if (known) return this.byRef.get(known)!;
+    if (known) {
+      const entry = this.byRef.get(known)!;
+      if (!entry.fuelTypes && place.fuelTypes) entry.fuelTypes = place.fuelTypes;
+      if (!entry.evConnectors && place.evConnectors) entry.evConnectors = place.evConnectors;
+      return entry;
+    }
     const entry: PlanPlace = {
       ref: `p${this.next++}`,
       providerId: place.id,
@@ -35,6 +43,8 @@ export class PlaceRegistry {
       provider: place.provider ?? "photon",
       ...(place.hours ? { hours: place.hours } : {}),
       ...(place.wheelchairParking !== undefined && { wheelchairParking: place.wheelchairParking }),
+      ...(place.fuelTypes && { fuelTypes: place.fuelTypes }),
+      ...(place.evConnectors && { evConnectors: place.evConnectors }),
     };
     this.byRef.set(entry.ref, entry);
     this.byProviderId.set(place.id, entry.ref);

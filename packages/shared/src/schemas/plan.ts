@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { FallbackReason, PlaceHours } from "./chat";
-import { CHAT_LIMITS } from "./chat";
+import { CHAT_LIMITS, EV_CONNECTORS, FUEL_TYPES } from "./chat";
+import type { EvConnector, FuelType } from "./chat";
 import { LatLng } from "./geo";
 import { RouteAvoid, TravelMode, type RouteLeg } from "./route";
 
@@ -35,6 +36,7 @@ export type PlanRequest = z.infer<typeof PlanRequest>;
 /** Kinds of stop the planner knows; each has a fixed dwell estimate on the server. */
 export const STOP_KINDS = [
   "fuel",
+  "ev_charging",
   "coffee",
   "fast_food",
   "restaurant",
@@ -102,6 +104,18 @@ export const TripConstraints = z
     avoid: z.array(RouteAvoid).max(2).default([]),
     /** Wheelchair-accessible parking at each place they get out (stops and destination). */
     wheelchair_parking: z.enum(["must", "prefer", "ignore"]).default("ignore"),
+    /** The fuel a fuel stop must sell ("I need diesel"); null if they didn't say. */
+    fuel_type: z
+      .object({ type: z.enum(FUEL_TYPES), strength: Strength })
+      .strict()
+      .nullable()
+      .default(null),
+    /** The plug a charging stop must have ("a CCS charger"); null if they didn't say. */
+    ev_connector: z
+      .object({ type: z.enum(EV_CONNECTORS), strength: Strength })
+      .strict()
+      .nullable()
+      .default(null),
   })
   .strict();
 export type TripConstraints = z.infer<typeof TripConstraints>;
@@ -163,6 +177,15 @@ export const TripDraft = z
     if (avoid.length > 0 && draft.mode !== "drive") {
       issue("constraints.avoid applies to driving only; leave it empty for this mode");
     }
+    const hasKind = (k: StopKind) => slots.some((s) => s.role === "stop" && s.kind === k);
+    if (draft.constraints.fuel_type && !hasKind("fuel")) {
+      issue('constraints.fuel_type needs a stop of kind "fuel"; add one or set it to null');
+    }
+    if (draft.constraints.ev_connector && !hasKind("ev_charging")) {
+      issue(
+        'constraints.ev_connector needs a stop of kind "ev_charging"; add one or set it to null',
+      );
+    }
   });
 export type TripDraft = z.infer<typeof TripDraft>;
 
@@ -193,6 +216,10 @@ export interface PlanPlace {
   hours?: PlaceHours;
   /** Wheelchair-accessible parking, when the provider says. Absent means unknown. */
   wheelchairParking?: boolean;
+  /** Fuels sold, when asked for and known. */
+  fuelTypes?: FuelType[];
+  /** EV plugs, when asked for and known. */
+  evConnectors?: EvConnector[];
   /** The geocoder's own id (OpenStreetMap), or "device" for "Your location". */
   providerId: string;
   name: string;

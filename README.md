@@ -101,8 +101,8 @@ The **Ask** tab is the planner. The model proposes; the server validates and exe
    "skip the coffee stop"). A stop "on the way" is searched along the route, least out of the
    way first, not near the map. "No tolls" or "avoid the highway" routes around them where
    Google can, and the card says whether the route still has tolls. "I need accessible parking"
-   skips places Google says have none, and says which places it couldn't check. Each call is
-   checked against
+   skips places Google says have none, and says which places it couldn't check; "I need diesel"
+   and "it takes CCS" do the same for fuel and charging stops. Each call is checked against
    an allow-list and its arguments validated before anything runs.
 4. Tools return places as refs (`p1`, `here`), never coordinates, so every stop in a plan is a
    place a tool found. Distances and times come from Google Routes; stop durations from a fixed
@@ -175,17 +175,17 @@ Done: the AI trip planner (capability A: a typed plan written first and enforced
 and capability B phase 1: must/prefer constraints solved by code: deadline, detour, opening
 hours via Google Places, optional stops, order, fastest or fewest stops, with explanations and
 relax options when nothing fits; stops searched along the route; tolls and highways avoided;
-wheelchair-accessible parking;
+wheelchair-accessible parking; fuel type and EV plug;
 place registry, argument validation,
 bounded retries, fault injection, clarification, confirmation before saving with an
 Idempotency-Key, a check that the reply's numbers came from the tools, fallback to the
 Directions form), saved trips (list, live-traffic route, Start in Google Maps, trip mode,
 delete), the manual Directions form with routes and ETAs on the map, Google Routes,
 place search, location on request, Postgres with least-privilege roles, per-step traces,
-an evaluation of 29 planner cases (replay in CI; live with Claude, the last full run passed 20
+an evaluation of 31 planner cases (replay in CI; live with Claude, the last full run passed 20
 of 20 with every turn within 10 s, before the on-the-way case was added; see
-[docs/TEST_CASES.md](docs/TEST_CASES.md)), 320 tests (307 unit, 13 against Postgres).
+[docs/TEST_CASES.md](docs/TEST_CASES.md)), 330 tests (317 unit, 13 against Postgres).
 
-Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the rest of the constraints (budget, accessibility, fuel/charging type, energy use,
+Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the rest of the constraints (budget, energy use,
 scenic), re-planning a trip in progress, Playwright tests of the web app, and the security
 and privacy write-up.

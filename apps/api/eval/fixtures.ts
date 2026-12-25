@@ -117,17 +117,43 @@ const COFFEE = [
   // Out west, on the way to Avalon Mall: far from the map centre, but no detour on that trip.
   p("coffee", "F-cof-3", "Midway Espresso", "300 Freshwater Road", 47.5622, -52.733, daily(7, 19)),
 ];
-const FUEL = [
-  p("fuel", "F-gas-1", "Harbour Fuel", "15 Harbour Drive", 47.5622, -52.7135, daily(0, 24)),
-  p(
-    "fuel",
-    "F-gas-2",
-    "Kings Bridge Gas Bar",
-    "40 Kings Bridge Road",
-    47.5719,
-    -52.6962,
-    daily(6, 23),
-  ),
+/** The nearest station has no diesel; the other has. Returned only to searches that ask. */
+const FUEL: FixturePlace[] = [
+  {
+    ...p("fuel", "F-gas-1", "Harbour Fuel", "15 Harbour Drive", 47.5622, -52.7135, daily(0, 24)),
+    fuelTypes: ["premium", "regular"],
+  },
+  {
+    ...p(
+      "fuel",
+      "F-gas-2",
+      "Kings Bridge Gas Bar",
+      "40 Kings Bridge Road",
+      47.5719,
+      -52.6962,
+      daily(6, 23),
+    ),
+    fuelTypes: ["diesel", "regular"],
+  },
+];
+/** The nearest charger is Tesla (NACS) and J1772 only; the CCS1 one is further out. */
+const EV: FixturePlace[] = [
+  {
+    ...p(
+      "ev",
+      "F-ev-1",
+      "Water Street Chargers",
+      "5 Water Street",
+      47.5621,
+      -52.7105,
+      daily(0, 24),
+    ),
+    evConnectors: ["j1772", "nacs"],
+  },
+  {
+    ...p("ev", "F-ev-2", "Kenmount EV Hub", "70 Kenmount Road", 47.5598, -52.7398, daily(0, 24)),
+    evConnectors: ["ccs1", "chademo", "j1772"],
+  },
 ];
 /** The nearest pharmacy is closed today; the other one is open. */
 const PHARMACY = [
@@ -173,6 +199,7 @@ const RULES: [RegExp, FixturePlace[]][] = [
   [/signal hill/i, [SIGNAL_HILL]],
   [/\brooms\b/i, [THE_ROOMS]],
   [/coffee|caf[eé]|espresso/i, COFFEE],
+  [/\bev\b|charg/i, EV],
   [/\bgas\b|fuel|petrol|gas station/i, FUEL],
   [/pharmac|drug/i, PHARMACY],
 ];
@@ -185,6 +212,7 @@ export const ALL_PLACES: FixturePlace[] = [
   THE_ROOMS,
   ...COFFEE,
   ...FUEL,
+  ...EV,
   ...PHARMACY,
   INJECTED,
 ];
@@ -231,7 +259,13 @@ export function createWorld(opts: WorldOptions = {}) {
     const ranked = options?.along?.length
       ? byDistanceToPath(places, options.along)
       : places.sort((x, y) => metersBetween(from, x) - metersBetween(from, y));
-    return ranked.map(({ tag: _tag, ...place }) => place);
+    // Like Google: fuel types and EV plugs come back only when the search asks for them.
+    const extras = new Set(options?.extras ?? []);
+    return ranked.map(({ tag: _tag, fuelTypes, evConnectors, ...place }) => ({
+      ...place,
+      ...(extras.has("fuel") && fuelTypes && { fuelTypes }),
+      ...(extras.has("ev") && evConnectors && { evConnectors }),
+    }));
   };
 
   const route: Router = async (req: RouteRequest): Promise<Route> => {

@@ -19,6 +19,11 @@ export interface SearchOptions {
    * they take you off it. `near` is ignored when this is set.
    */
   along?: LatLng[];
+  /**
+   * Extra place data to ask for: fuel types, EV plugs. Google bills these at its top tier,
+   * so only searches that need them ask. Photon has neither and ignores this.
+   */
+  extras?: ("fuel" | "ev")[];
 }
 
 export type Geocoder = (query: string, near?: LatLng, opts?: SearchOptions) => Promise<Place[]>;

@@ -1,4 +1,12 @@
-import type { OpeningStatus, PlaceHours, Strength, TripObjective } from "@hariat/shared";
+import type {
+  EvConnector,
+  FuelType,
+  OpeningStatus,
+  PlaceHours,
+  StopKind,
+  Strength,
+  TripObjective,
+} from "@hariat/shared";
 import { checkOpening } from "./hours";
 
 /**
@@ -13,6 +21,26 @@ export interface SolverCandidate {
   hours?: PlaceHours;
   /** Wheelchair-accessible parking; absent when the provider doesn't say. */
   wheelchairParking?: boolean;
+  /** Fuels sold and EV plugs; absent when unknown. */
+  fuelTypes?: FuelType[];
+  evConnectors?: EvConnector[];
+}
+
+export type RequirementId = "wheelchair_parking" | "fuel_type" | "ev_connector";
+
+/** A fact a place must (or should) have, checked at the stops it applies to. */
+export interface PlaceRequirement {
+  id: RequirementId;
+  strength: Strength;
+  /** On the card: "Wheelchair-accessible parking", "Sells diesel", "CCS1 charging". */
+  label: string;
+  /** In sentences: "no diesel", "without CCS1 charging". */
+  noun: string;
+  appliesTo: (stop: SolverStop) => boolean;
+  /** What the place data says; undefined when the provider didn't say. */
+  has: (place: SolverCandidate) => boolean | undefined;
+  /** Offered when it's a must and nothing fits. */
+  relax: { label: string; message: string };
 }
 
 export interface SolverStop {
@@ -22,6 +50,8 @@ export interface SolverStop {
   label: string;
   required: boolean;
   dwellMinutes: number;
+  /** The kind of stop in between ("fuel"); null for the start, destination and named stops. */
+  kind?: StopKind | null;
   /** One for fixed places; several for a category stop (the solver picks). */
   candidates: SolverCandidate[];
 }
@@ -39,8 +69,8 @@ export interface SolveInput {
   arriveBy: { atMs: number; strength: Strength } | null;
   maxDetour: { minutes: number; strength: Strength } | null;
   openOnArrival: "must" | "prefer" | "ignore";
-  /** At every place they get out: the stops in between and the destination. */
-  wheelchairParking: "must" | "prefer" | "ignore";
+  /** Facts places must or should have: accessible parking, a fuel, an EV plug. */
+  requirements: PlaceRequirement[];
   objective: TripObjective;
   departMs: number;
   maxWaitMinutes: number;
@@ -60,10 +90,10 @@ export const PENALTY = {
   unknownHours: 10,
   /** "If there's time": kept unless it breaks a must or costs over an hour. */
   skippedOptional: 60,
-  /** Known to have no wheelchair-accessible parking, when it's a prefer. */
-  noWheelchairParking: 45,
-  /** No parking information: a place known to have it wins a near tie. */
-  unknownParking: 10,
+  /** A place known to lack what a prefer asks for (parking, a fuel, a plug). */
+  missingRequirement: 45,
+  /** The provider doesn't say: a place known to have it wins a near tie. */
+  unknownRequirement: 10,
 } as const;
 
 export interface Visit {
@@ -79,11 +109,14 @@ export interface TimelineEntry {
   opening: OpeningStatus | null;
 }
 
-export type MustBroken = "arrive_by" | "max_detour" | "open_on_arrival" | "wheelchair_parking";
+export type MustBroken = "arrive_by" | "max_detour" | "open_on_arrival" | RequirementId;
 
-/** The places they get out at: every visit but the start. */
-export const getsOutAt = (input: SolveInput, v: Visit) =>
-  input.stops[v.stopIndex]!.role !== "origin";
+/** The visits a requirement applies to, with what the place data says. */
+export function requirementAt(input: SolveInput, req: PlaceRequirement, visits: Visit[]) {
+  return visits
+    .filter((v) => req.appliesTo(input.stops[v.stopIndex]!))
+    .map((v) => ({ visit: v, has: req.has(v.candidate) }));
+}
 
 export interface Option {
   visits: Visit[];
@@ -187,15 +220,13 @@ export function evaluate(
       }
     }
   }
-  if (input.wheelchairParking !== "ignore") {
-    for (const v of visits) {
-      if (!getsOutAt(input, v)) continue;
-      const parking = v.candidate.wheelchairParking;
-      // Unknown isn't a broken must: most places have no data, and the check says so.
-      if (parking === undefined) penalty += PENALTY.unknownParking;
-      else if (!parking) {
-        if (input.wheelchairParking === "prefer") penalty += PENALTY.noWheelchairParking;
-        else if (!mustBroken.includes("wheelchair_parking")) mustBroken.push("wheelchair_parking");
+  for (const req of input.requirements) {
+    for (const { has } of requirementAt(input, req, visits)) {
+      // Unknown isn't a broken must: many places have no data, and the check says so.
+      if (has === undefined) penalty += PENALTY.unknownRequirement;
+      else if (!has) {
+        if (req.strength === "prefer") penalty += PENALTY.missingRequirement;
+        else if (!mustBroken.includes(req.id)) mustBroken.push(req.id);
       }
     }
   }

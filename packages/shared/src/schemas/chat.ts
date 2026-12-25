@@ -38,6 +38,14 @@ export interface PlaceHours {
   utcOffsetMinutes: number;
 }
 
+/** Fuels the planner can ask for (Google's fuel types, folded to what travellers say). */
+export const FUEL_TYPES = ["regular", "midgrade", "premium", "diesel", "e85", "lpg"] as const;
+export type FuelType = (typeof FUEL_TYPES)[number];
+
+/** EV plugs the planner can ask for. "nacs" is also Google's TESLA connector. */
+export const EV_CONNECTORS = ["ccs1", "ccs2", "chademo", "j1772", "type_2", "nacs"] as const;
+export type EvConnector = (typeof EV_CONNECTORS)[number];
+
 export interface Place {
   id: string;
   name: string;
@@ -50,6 +58,10 @@ export interface Place {
   hours?: PlaceHours;
   /** Whether it has wheelchair-accessible parking, when the provider says. Absent means unknown. */
   wheelchairParking?: boolean;
+  /** Fuels a station sells, when asked for and known. Absent means unknown. */
+  fuelTypes?: FuelType[];
+  /** EV plugs a charging station has, when asked for and known. Absent means unknown. */
+  evConnectors?: EvConnector[];
 }
 
 export interface SearchGroup {

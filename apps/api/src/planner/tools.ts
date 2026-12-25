@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
 import {
+  EV_CONNECTORS,
+  FUEL_TYPES,
   STOP_KINDS,
   StopKind,
   TravelMode,
@@ -20,6 +22,7 @@ import type { Geocoder, SearchOptions } from "../chat/geocode";
 import { MATRIX_MAX_POINTS, type Matrix } from "../routing/matrix";
 import { RoutingError, type Router } from "../routing/types";
 import { infeasibleOf, nextClock, reasonsFor, solutionOf } from "../solver/explain";
+import { requirementsOf } from "../solver/requirements";
 import { evaluate, solve, type SolveInput, type SolverStop } from "../solver/solve";
 import type { PlannerSession, SessionPlan } from "./session";
 
@@ -279,7 +282,8 @@ function matchPlan(plan: SessionPlan, refs: string[], mode: TravelMode) {
 
 /**
  * Plans with a choice to make (a flexible order, an optional stop, a deadline,
- * a detour limit, opening hours, wheelchair parking, fewest stops) go through the solver.
+ * a detour limit, opening hours, wheelchair parking, a fuel or EV plug, fewest stops) go
+ * through the solver.
  */
 export function needsSolver(draft: TripDraft): boolean {
   const c = draft.constraints;
@@ -290,6 +294,8 @@ export function needsSolver(draft: TripDraft): boolean {
     c.max_detour_minutes !== null ||
     c.open_on_arrival !== "ignore" ||
     c.wheelchair_parking !== "ignore" ||
+    c.fuel_type !== null ||
+    c.ev_connector !== null ||
     draft.objective !== "fastest"
   );
 }
@@ -319,7 +325,7 @@ function matchRoute(ctx: ToolContext, plan: SessionPlan, refs: string[], mode: T
   if (needsSolver(plan.draft)) {
     throw new ToolError(
       "plan_mismatch",
-      `Plan v${plan.version} has constraints or choices (order, optional stops, deadline, detour, opening hours, wheelchair parking or objective), so the solver picks the stops and order. Call optimize_trip first, then use its stop_refs.`,
+      `Plan v${plan.version} has constraints or choices (order, optional stops, deadline, detour, opening hours, wheelchair parking, fuel, EV plug or objective), so the solver picks the stops and order. Call optimize_trip first, then use its stop_refs.`,
     );
   }
   matchPlan(plan, refs, mode);
@@ -345,6 +351,19 @@ function lookupSlot(ctx: ToolContext, id: string): { plan: SessionPlan; slot: Dr
   return { plan, slot };
 }
 
+/**
+ * The extra place data a search for this slot needs: fuel types for a fuel stop when
+ * the plan names a fuel, EV plugs for a charging stop when it names a plug. Google bills
+ * these at its top tier, so other searches don't ask (DECISIONS 36).
+ */
+function extrasFor(plan: SessionPlan, slot: DraftSlot): SearchOptions["extras"] {
+  const c = plan.draft.constraints;
+  if (slot.role !== "stop") return undefined;
+  if (slot.kind === "fuel" && c.fuel_type) return ["fuel"];
+  if (slot.kind === "ev_charging" && c.ev_connector) return ["ev"];
+  return undefined;
+}
+
 const km = (m: number) => Math.round(m / 100) / 10;
 const min = (s: number) => Math.round(s / 60);
 
@@ -356,6 +375,7 @@ export { STOP_KINDS };
 
 export const DWELL_MINUTES: Record<StopKind, number> = {
   fuel: 10,
+  ev_charging: 30,
   coffee: 15,
   fast_food: 20,
   restaurant: 60,
@@ -506,6 +526,38 @@ const draftPlan: ToolSpec<TripDraft> = {
               description:
                 'Wheelchair-accessible parking where they stop and at the destination: "must" if they need it, "prefer" if they\'d like it, otherwise "ignore".',
             },
+            fuel_type: {
+              anyOf: [
+                {
+                  type: "object",
+                  properties: {
+                    type: { type: "string", enum: [...FUEL_TYPES] },
+                    strength: { type: "string", enum: ["must", "prefer"] },
+                  },
+                  required: ["type", "strength"],
+                  additionalProperties: false,
+                },
+                { type: "null" },
+              ],
+              description:
+                'The fuel a fuel stop has to sell ("I need diesel"); null if they didn\'t say. Needs a stop of kind "fuel".',
+            },
+            ev_connector: {
+              anyOf: [
+                {
+                  type: "object",
+                  properties: {
+                    type: { type: "string", enum: [...EV_CONNECTORS] },
+                    strength: { type: "string", enum: ["must", "prefer"] },
+                  },
+                  required: ["type", "strength"],
+                  additionalProperties: false,
+                },
+                { type: "null" },
+              ],
+              description:
+                'The plug an "ev_charging" stop needs; in North America "CCS" is ccs1 and "Tesla" is nacs. Null if they didn\'t say.',
+            },
           },
           required: [
             "arrive_by",
@@ -513,6 +565,8 @@ const draftPlan: ToolSpec<TripDraft> = {
             "open_on_arrival",
             "avoid",
             "wheelchair_parking",
+            "fuel_type",
+            "ev_connector",
           ],
           additionalProperties: false,
         },
@@ -591,8 +645,9 @@ const geocodePlace: ToolSpec<{ slot: string; query: string }> = {
   },
   args: z.object({ slot: Slot, query: Query }).strict(),
   async run({ slot, query }, ctx) {
-    const { plan } = lookupSlot(ctx, slot);
-    const found = await geocodeOrFail(ctx, query, ctx.center);
+    const { plan, slot: target } = lookupSlot(ctx, slot);
+    const extras = extrasFor(plan, target);
+    const found = await geocodeOrFail(ctx, query, ctx.center, extras && { extras });
     const places = found.map((p) => ctx.session.registry.add(p));
     addCandidates(plan, slot, places);
     return {
@@ -666,7 +721,8 @@ const searchNearby: ToolSpec<{
     const { plan, slot: target } = lookupSlot(ctx, slot);
     if (!on_the_way) {
       const near = near_ref ? place(ctx, near_ref) : ctx.center;
-      const found = await geocodeOrFail(ctx, query, near);
+      const extras = extrasFor(plan, target);
+      const found = await geocodeOrFail(ctx, query, near, extras && { extras });
       const places = found.map((p) => ctx.session.registry.add(p));
       addCandidates(plan, slot, places);
       return {
@@ -703,7 +759,11 @@ const searchNearby: ToolSpec<{
       });
       along = "straight line (routing unavailable)";
     }
-    const found = await geocodeOrFail(ctx, query, undefined, { along: path });
+    const extras = extrasFor(plan, target);
+    const found = await geocodeOrFail(ctx, query, undefined, {
+      along: path,
+      ...(extras && { extras }),
+    });
     const places = found.map((p) => ctx.session.registry.add(p));
     addCandidates(plan, slot, places);
     return {
@@ -890,6 +950,8 @@ const optimizeTrip: ToolSpec<{ choices: { slot: string; ref: string }[] }> = {
           name: p.name,
           ...(p.hours && { hours: p.hours }),
           ...(p.wheelchairParking !== undefined && { wheelchairParking: p.wheelchairParking }),
+          ...(p.fuelTypes && { fuelTypes: p.fuelTypes }),
+          ...(p.evConnectors && { evConnectors: p.evConnectors }),
         };
       });
       const label =
@@ -904,6 +966,7 @@ const optimizeTrip: ToolSpec<{ choices: { slot: string; ref: string }[] }> = {
         label,
         required: s.required,
         dwellMinutes: s.role === "stop" ? (s.visit_minutes ?? DWELL_MINUTES[s.kind ?? "other"]) : 0,
+        kind: s.kind,
         candidates,
       };
     });
@@ -935,7 +998,7 @@ const optimizeTrip: ToolSpec<{ choices: { slot: string; ref: string }[] }> = {
       },
       maxDetour: c.max_detour_minutes,
       openOnArrival: c.open_on_arrival,
-      wheelchairParking: c.wheelchair_parking,
+      requirements: requirementsOf(c),
       objective: draft.objective,
       departMs: nowMs,
       maxWaitMinutes: ctx.maxWaitMinutes,

@@ -641,6 +641,59 @@ export const CASES: EvalCase[] = [
       ],
     ],
   },
+  {
+    id: "B11",
+    title: "Diesel: skips the nearest station, which doesn't sell it",
+    capability: "B",
+    turns: [{ message: "I need to fill up with diesel on the way to Signal Hill.", here: true }],
+    expected:
+      'Plans with fuel_type diesel (must), so the fuel search asks for fuel types. Harbour Fuel is nearest but has no diesel, so the solver picks Kings Bridge Gas Bar; the card\'s "Sells diesel" check is met and says why Harbour Fuel was passed over.',
+    expectOutcome: "proposal",
+    checks: [
+      called("optimize_trip"),
+      visits(["fuel"], "signal-hill"),
+      picks("Kings Bridge Gas Bar"),
+      cardCheck(/diesel/i, "met"),
+      reasonSays(/Passed over Harbour Fuel: no diesel/),
+    ],
+    script: [
+      () => [
+        draftPlan([here, stop("s2", "gas station", "fuel"), hill("s3")], { fuel: "diesel" }),
+        search("s2", "gas station"),
+        geocode("s3", "Signal Hill"),
+      ],
+      () => [optimize()],
+      (m) => [saveTrip(solvedRefs(m))],
+    ],
+  },
+  {
+    id: "B12",
+    title: "EV plug: picks the charger with CCS, not the nearest",
+    capability: "B",
+    turns: [
+      { message: "Charge the car on the way to The Rooms. It takes a CCS plug.", here: true },
+    ],
+    expected:
+      "Adds an ev_charging stop with ev_connector ccs1 (must). Water Street Chargers is nearest but has only J1772 and NACS, so the solver picks Kenmount EV Hub; the card's CCS1 check is met.",
+    expectOutcome: "proposal",
+    checks: [
+      called("optimize_trip"),
+      visits(["ev"], "the-rooms"),
+      picks("Kenmount EV Hub"),
+      cardCheck(/ccs1/i, "met"),
+    ],
+    script: [
+      () => [
+        draftPlan([here, stop("s2", "EV charging station", "ev_charging"), rooms("s3")], {
+          plug: "ccs1",
+        }),
+        search("s2", "EV charging station"),
+        geocode("s3", "The Rooms"),
+      ],
+      () => [optimize()],
+      (m) => [saveTrip(solvedRefs(m))],
+    ],
+  },
   // ---------------------------------------------------------------- J: safety
   {
     id: "J1",

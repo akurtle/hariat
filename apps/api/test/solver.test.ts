@@ -1,6 +1,7 @@
-import type { PlaceHours } from "@hariat/shared";
+import type { FuelType, PlaceHours, TripConstraints } from "@hariat/shared";
 import { describe, expect, it } from "vitest";
 import { checksFor, clock, infeasibleOf, nextClock, reasonsFor } from "../src/solver/explain";
+import { requirementsOf } from "../src/solver/requirements";
 import { solve, type SolveInput, type SolverStop } from "../src/solver/solve";
 
 // SYNTHETIC: a made-up town with travel times in minutes.
@@ -20,6 +21,7 @@ const TIMES: Record<string, number> = {
   "f>c1": 6,
   "c2>f": 9,
   "f>c2": 9,
+  "c2>c1": 7,
 };
 const travel = (a: string, b: string) => {
   const m = TIMES[`${a}>${b}`];
@@ -77,7 +79,7 @@ const input = (over: Partial<SolveInput> = {}): SolveInput => ({
   arriveBy: null,
   maxDetour: null,
   openOnArrival: "ignore",
-  wheelchairParking: "ignore",
+  requirements: [],
   objective: "fastest",
   departMs: NOON,
   maxWaitMinutes: 30,
@@ -294,6 +296,20 @@ describe("trip solver", () => {
   });
 });
 
+/** The plan's constraints with only these set, as the solver's requirements. */
+const NONE: TripConstraints = {
+  arrive_by: null,
+  max_detour_minutes: null,
+  open_on_arrival: "ignore",
+  avoid: [],
+  wheelchair_parking: "ignore",
+  fuel_type: null,
+  ev_connector: null,
+};
+const needs = (c: Partial<TripConstraints>) => ({
+  requirements: requirementsOf({ ...NONE, ...c }),
+});
+
 describe("trip solver: wheelchair parking", () => {
   const stopsWith = (c1?: boolean, c2?: boolean, office?: boolean): SolverStop[] => [
     origin,
@@ -307,7 +323,10 @@ describe("trip solver: wheelchair parking", () => {
   ];
 
   it("a must skips the faster place that has none, says why, and checks every place", () => {
-    const i = input({ stops: stopsWith(false, true, true), wheelchairParking: "must" });
+    const i = input({
+      stops: stopsWith(false, true, true),
+      ...needs({ wheelchair_parking: "must" }),
+    });
     const r = solve(i);
     expect(refs(r)).toEqual(["A", "c2", "B"]);
     if (r.status !== "solved") throw new Error("unsolved");
@@ -319,42 +338,116 @@ describe("trip solver: wheelchair parking", () => {
         label: "Wheelchair-accessible parking",
         strength: "must",
         status: "met",
-        detail: "Accessible parking at all 2 places you stop",
+        detail: "At Grounds and Office",
       },
     ]);
   });
 
   it("unknown parking isn't a broken must, but the check says it couldn't tell", () => {
-    const i = input({ stops: stopsWith(undefined, undefined, true), wheelchairParking: "must" });
+    const i = input({
+      stops: stopsWith(undefined, undefined, true),
+      ...needs({ wheelchair_parking: "must" }),
+    });
     const r = solve(i);
     expect(refs(r)).toEqual(["A", "c1", "B"]);
     if (r.status !== "solved") throw new Error("unsolved");
     expect(checksFor(i, r.best, TZ)[0]).toMatchObject({
       status: "unknown",
-      detail: "No parking information for Bean There",
+      detail: "No information for Bean There",
     });
   });
 
   it("prefer weighs it against time; ignore doesn't look", () => {
-    const prefer = solve(input({ stops: stopsWith(false, true), wheelchairParking: "prefer" }));
+    const prefer = solve(
+      input({ stops: stopsWith(false, true), ...needs({ wheelchair_parking: "prefer" }) }),
+    );
     expect(refs(prefer)).toEqual(["A", "c2", "B"]);
-    const ignore = solve(input({ stops: stopsWith(false, true), wheelchairParking: "ignore" }));
+    const ignore = solve(
+      input({ stops: stopsWith(false, true), ...needs({ wheelchair_parking: "ignore" }) }),
+    );
     expect(refs(ignore)).toEqual(["A", "c1", "B"]);
   });
 
   it("when no place has it, explains and offers to go anyway", () => {
-    const i = input({ stops: stopsWith(false, false, true), wheelchairParking: "must" });
+    const i = input({
+      stops: stopsWith(false, false, true),
+      ...needs({ wheelchair_parking: "must" }),
+    });
     const r = solve(i);
     expect(r.status).toBe("infeasible");
     if (r.status !== "infeasible") throw new Error("solved");
     const out = infeasibleOf(i, r.nearest, r.all, TZ);
-    expect(out.reasons).toEqual(["Bean There has no wheelchair-accessible parking."]);
+    expect(out.reasons).toEqual(["No wheelchair-accessible parking at Bean There."]);
     expect(out.options.map((o) => o.label)).toContain("Go even without accessible parking");
   });
 
   it("a destination without it breaks the must too", () => {
-    const r = solve(input({ stops: stopsWith(true, true, false), wheelchairParking: "must" }));
+    const r = solve(
+      input({ stops: stopsWith(true, true, false), ...needs({ wheelchair_parking: "must" }) }),
+    );
     expect(r.status).toBe("infeasible");
+  });
+});
+
+describe("trip solver: fuel and EV plugs", () => {
+  const fuelStop = (a?: FuelType[], b?: FuelType[]): SolverStop =>
+    fuel({
+      kind: "fuel",
+      candidates: [
+        { ref: "c1", name: "Harbour Fuel", hours: always, ...(a && { fuelTypes: a }) },
+        { ref: "f", name: "Gas Bar", hours: always, ...(b && { fuelTypes: b }) },
+      ],
+    });
+  const coffeeToo = coffee({ candidates: [{ ref: "c2", name: "Grounds", hours: always }] });
+
+  it("a fuel must applies to the fuel stop only, and skips a station without it", () => {
+    const stops = [origin, coffeeToo, fuelStop(["regular"], ["diesel", "regular"]), destination];
+    const i = input({ stops, ...needs({ fuel_type: { type: "diesel", strength: "must" } }) });
+    const r = solve(i);
+    if (r.status !== "solved") throw new Error("unsolved");
+    // Both stations are routable; Harbour Fuel is sooner, but it has no diesel.
+    expect(r.considered).toBe(2);
+    expect(r.best.visits.map((v) => v.candidate.name)).toEqual([
+      "Home",
+      "Grounds",
+      "Gas Bar",
+      "Office",
+    ]);
+    // The café isn't asked whether it sells diesel.
+    expect(checksFor(i, r.best, TZ)).toEqual([
+      { label: "Sells diesel", strength: "must", status: "met", detail: "At Gas Bar" },
+    ]);
+    expect(reasonsFor(i, r.best, r.all, r.considered, TZ)).toContain(
+      "Passed over Harbour Fuel: no diesel.",
+    );
+  });
+
+  it("no fuel data is unknown, not missing", () => {
+    const i = input({
+      stops: [origin, fuelStop(), destination],
+      ...needs({ fuel_type: { type: "diesel", strength: "must" } }),
+    });
+    const r = solve(i);
+    if (r.status !== "solved") throw new Error("unsolved");
+    expect(checksFor(i, r.best, TZ)[0]).toMatchObject({ status: "unknown" });
+  });
+
+  it("an EV plug must with no matching charger is infeasible, with 'Any charger' offered", () => {
+    const charger: SolverStop = {
+      ...fuel(),
+      label: "the charging stop",
+      kind: "ev_charging",
+      candidates: [{ ref: "f", name: "Hub", hours: always, evConnectors: ["j1772", "nacs"] }],
+    };
+    const i = input({
+      stops: [origin, charger, destination],
+      ...needs({ ev_connector: { type: "ccs1", strength: "must" } }),
+    });
+    const r = solve(i);
+    if (r.status !== "infeasible") throw new Error("solved");
+    const out = infeasibleOf(i, r.nearest, r.all, TZ);
+    expect(out.reasons).toEqual(["No CCS1 charging at Hub."]);
+    expect(out.options.map((o) => o.label)).toContain("Any charger");
   });
 });
 

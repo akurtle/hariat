@@ -11,7 +11,7 @@ import {
   type PlannerTrace,
   type TripSaver,
 } from "../src/planner/service";
-import { SessionStore } from "../src/planner/session";
+import { PlaceRegistry, SessionStore } from "../src/planner/session";
 import { RoutingError } from "../src/routing/types";
 import { DWELL_MINUTES, TOOL_DEFINITIONS } from "../src/planner/tools";
 
@@ -1358,5 +1358,76 @@ describe("planner: avoiding tolls and highways", () => {
     expect(JSON.stringify(refused.body)).toMatch(/driving only/);
     // Same stops, different avoids: two routes, not one from the cache.
     expect(route.mock.calls.map((c) => c[0].avoid)).toEqual([["highways"], undefined]);
+  });
+});
+
+describe("planner: fuel and EV plugs", () => {
+  const fuelPlan = (fuelType: object | null, kind = "fuel") =>
+    toolUse("draft_plan", {
+      summary: "Test trip",
+      mode: "drive",
+      slots: [
+        slot("s1", "origin", "here"),
+        slot("s2", "stop", "category", "gas station", kind),
+        slot("s3", "destination", "named", "Signal Hill"),
+      ],
+      ...NO_CONSTRAINTS,
+      constraints: { ...NO_CONSTRAINTS.constraints, fuel_type: fuelType },
+    });
+
+  /** The options each search was sent with, by query. */
+  async function searches(plan: ReturnType<typeof toolUse>) {
+    const seen: [string, unknown][] = [];
+    const geocode = vi.fn(async (q: string, _near?: unknown, opts?: unknown) => {
+      seen.push([q, opts]);
+      return PLACES[q.toLowerCase()] ?? [];
+    });
+    let sent: Msg[] = [];
+    const planner = createPlanner({
+      model: scripted(
+        () => [
+          plan,
+          toolUse("search_nearby_places", { slot: "s2", query: "gas station", on_the_way: false }),
+          toolUse("geocode_place", { slot: "s3", query: "Signal Hill" }),
+        ],
+        (m) => {
+          sent = m;
+          return [text("Done.")];
+        },
+      ),
+      sessions: new SessionStore({ ttlMs: 60_000, maxSessions: 10 }),
+      geocode,
+      route: async (req) => fakeRoute(req),
+      options: OPTIONS,
+    });
+    await planner.turn({ message: "Diesel on the way to Signal Hill", here: HERE });
+    return { seen, sent };
+  }
+
+  it("asks the place search for fuel types only when the plan names a fuel", async () => {
+    const withFuel = await searches(fuelPlan({ type: "diesel", strength: "must" }));
+    expect(withFuel.seen).toEqual([
+      ["gas station", { extras: ["fuel"] }],
+      ["Signal Hill", undefined],
+    ]);
+    const without = await searches(fuelPlan(null));
+    expect(without.seen.map(([, o]) => o)).toEqual([undefined, undefined]);
+  });
+
+  it("refuses a fuel type without a fuel stop", async () => {
+    const { sent } = await searches(fuelPlan({ type: "diesel", strength: "must" }, "coffee"));
+    const refused = results(sent)[0]!;
+    expect(refused.isError).toBe(true);
+    expect(JSON.stringify(refused.body)).toMatch(/needs a stop of kind \\"fuel\\"/);
+  });
+
+  it("a place found again by a search that asked for more keeps the new facts", () => {
+    const registry = new PlaceRegistry();
+    const station = { id: "G9", name: "Gas Bar", address: "", lat: 1, lng: 2 };
+    const first = registry.add(station);
+    expect(first.fuelTypes).toBeUndefined();
+    const again = registry.add({ ...station, fuelTypes: ["diesel"] });
+    expect(again.ref).toBe(first.ref);
+    expect(registry.get(first.ref)?.fuelTypes).toEqual(["diesel"]);
   });
 });
