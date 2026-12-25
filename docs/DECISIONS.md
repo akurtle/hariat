@@ -888,6 +888,44 @@ Routes, with fault injection on, a four-call plan streamed its 19 events over 9.
   search instead of in parallel with it, which adds one geocode latency (a few hundred ms) to
   that batch. Batches without an on-the-way search run as before.
 
+## 33. The architecture page is a second page picked by path, drawn from a data file
+
+**Decision.**
+
+- **`/architecture` is a page of the web app.** `main.tsx` checks `location.pathname`: at
+  `/architecture` it renders the architecture page, anywhere else the app. No router library.
+  The page is loaded lazily (`React.lazy`), so the map app's bundle doesn't grow. Vite's dev
+  server and `vite preview` already serve `index.html` for unknown paths.
+- **One data file drives it.** `features/architecture/data.ts` lists every part (with its place
+  on a fixed 960 × 840 grid), every connection, and each flow as steps between parts. The SVG
+  map, the step lanes and the box details are all drawn from it. `layout.ts` works out edge
+  paths and how a step crosses the map; a step between the browser and an API part goes
+  through the gatekeeper, as every request does.
+- **The trip-mode timeline is simulated with the app's own settings.** `tripTimeline.ts` plays
+  an invented drive by the same rules as `useTripRun` (timer, stop, off route with the least
+  gap, timer restart), reading `config.trips`, so the picture changes when the settings do.
+- **Hand-placed layout, not automatic.** Boxes have fixed coordinates; tests check that each
+  sits inside its lane, that none overlap, and that every flow step can be routed.
+
+**Why.**
+
+- A page that plays a request through the real parts shows the order of events, the parallel
+  work and the background work better than static diagrams do.
+- Two pages don't justify a router. Picking by path is a few lines; a router can come in with a
+  third page or links that need history handling.
+- Keeping the content in data, not markup, makes it reviewable in a diff and testable.
+
+**Trade-offs.**
+
+- _It can drift from the code._ Nothing derives it from the code. `docs/ARCHITECTURE.md` and
+  `data.ts` must be changed together (both say so).
+- _Hand placement doesn't scale._ Adding a part means finding room on the grid; the overlap test
+  catches collisions but not ugliness.
+- _Navigation is a full page load._ Going between the app and `/architecture` reloads, so the
+  app's in-memory state (the planner conversation) is lost.
+- _A deployed server must serve `index.html` for `/architecture`._ Vite does in dev and preview;
+  any other static host needs the same fallback.
+
 ## 34. "No tolls" and "avoid the highway" go into the plan, and Google routes around them
 
 **Decision.**

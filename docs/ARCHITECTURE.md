@@ -4,6 +4,12 @@ This describes the code as it is now. The full target design is in
 [DEVELOPMENT_PLAN.md §4](DEVELOPMENT_PLAN.md#4-architecture); what is still missing is listed
 at the end under [Not built yet](#not-built-yet).
 
+The same system is drawn in the app at `/architecture` (the "How it works" link in the panel):
+a system map where each flow plays step by step, with a lane per process or company beside it,
+and the background work (housekeeping, trip-mode timers). Its content lives in
+[features/architecture/data.ts](../apps/web/src/features/architecture/data.ts); change the two
+together.
+
 ## Components
 
 ```mermaid
