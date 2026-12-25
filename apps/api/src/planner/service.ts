@@ -12,6 +12,7 @@ import type {
 } from "@hariat/shared";
 import type { Geocoder } from "../chat/geocode";
 import { basicParse } from "../chat/parse";
+import type { Matrix } from "../routing/matrix";
 import type { Router } from "../routing/types";
 import { isModelTimeout, type PlannerModel } from "./model";
 import { PLANNER_PROMPT_VERSION, PLANNER_SYSTEM } from "./prompt";
@@ -45,7 +46,7 @@ export type TripSaver = (proposal: TripProposal) => Promise<string>;
 export interface PlannerTrace {
   traceId: string;
   sessionId: string;
-  outcome: "ok" | "clarification" | "proposal" | "fallback";
+  outcome: "ok" | "clarification" | "proposal" | "infeasible" | "fallback";
   fallbackReason?: string;
   steps: (PlanStep & {
     tokensIn?: number;
@@ -71,14 +72,20 @@ export interface PlannerOptions {
   /** Fault injection for demos and tests: fail the first N attempts of a tool, per session. */
   faults: Record<string, number>;
   maxSearches: number;
+  /** Trip solver: longest wait for a stop to open, and places compared per category stop. */
+  maxWaitMinutes: number;
+  maxCandidates: number;
 }
 
 export interface PlannerDeps {
   /** Absent when no AI is configured: every turn falls back. */
   model?: PlannerModel;
   sessions: SessionStore;
+  /** The planner's place search (Google Places when configured, which knows opening hours). */
   geocode: Geocoder;
   route?: Router;
+  /** For optimize_trip; without it the planner can still plan fixed trips. */
+  matrix?: Matrix;
   saveTrip?: TripSaver;
   trace?: PlannerTraceSink;
   options: PlannerOptions;
@@ -89,6 +96,12 @@ export interface Planner {
   turn(req: PlanRequest): Promise<PlanResponse>;
   confirm(proposalId: string, sessionId: string): Promise<ConfirmResponse>;
   reject(proposalId: string, sessionId: string): Promise<TripProposal>;
+}
+
+/** "14:30" on the traveller's clock. */
+function localClock(at: Date, utcOffsetMinutes: number): string {
+  const d = new Date(at.getTime() + utcOffsetMinutes * 60_000);
+  return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -230,6 +243,10 @@ export function createPlanner(deps: PlannerDeps): Planner {
       const context = [
         ...session.notes,
         req.here ? 'The traveller has shared their location: ref "here".' : null,
+        // So "by 5" can be read as 17:00. In the message, not the system prompt, to keep it cacheable.
+        req.utcOffsetMinutes !== undefined
+          ? `The traveller's local time is ${localClock(now(), req.utcOffsetMinutes)}.`
+          : null,
       ].filter(Boolean);
       session.messages.push({
         role: "user",
@@ -240,7 +257,12 @@ export function createPlanner(deps: PlannerDeps): Planner {
         session,
         geocode: deps.geocode,
         route: deps.route,
+        matrix: deps.matrix,
         center: req.center,
+        // Without the browser's offset, times are read and shown in UTC.
+        utcOffsetMinutes: req.utcOffsetMinutes ?? 0,
+        maxWaitMinutes: options.maxWaitMinutes,
+        maxCandidates: options.maxCandidates,
         proposalTtlMs: options.proposalTtlMs,
         now,
       };
@@ -338,25 +360,34 @@ export function createPlanner(deps: PlannerDeps): Planner {
         const clarification = outcomes.find((o) => o.success?.clarification)?.success
           ?.clarification;
         const proposal = outcomes.find((o) => o.success?.proposal)?.success?.proposal;
-        if (clarification || proposal) {
+        const infeasible = outcomes.find((o) => o.success?.infeasible)?.success?.infeasible;
+        if (clarification || proposal || infeasible) {
           session.notes = [];
           const plan = planView(session, proposal);
+          const outcome = clarification ? "clarification" : proposal ? "proposal" : "infeasible";
           record({
             traceId,
             sessionId: session.id,
-            outcome: clarification ? "clarification" : "proposal",
+            outcome,
             steps,
             promptVersion: PLANNER_PROMPT_VERSION,
           });
+          const fallbackReply = {
+            clarification: clarification?.question ?? "",
+            proposal: "Here's the trip. Confirm it to save it.",
+            infeasible: "I can't fit everything you asked for. Pick what to change:",
+          }[outcome];
           return {
             sessionId: session.id,
-            reply:
-              text ||
-              (clarification ? clarification.question : "Here's the trip. Confirm it to save it."),
+            reply: text || fallbackReply,
             source: "ai",
             steps: steps.map(publicStep),
             ...(plan && { plan }),
-            ...(clarification ? { clarification } : { proposal }),
+            ...(clarification
+              ? { clarification }
+              : proposal
+                ? { proposal }
+                : { infeasible: infeasible! }),
           };
         }
       }
@@ -439,8 +470,19 @@ function planView(session: PlannerSession, proposal?: TripProposal): PlanView | 
     version: plan.version,
     summary: plan.draft.summary,
     mode: plan.draft.mode,
+    order: plan.draft.order,
+    constraints: plan.draft.constraints,
+    objective: plan.draft.objective,
     slots: plan.draft.slots.map((s, i) => {
-      const chosen = proposal?.stops[i];
+      // With a solver answer, slots map to stops by its assignment (it may reorder or skip).
+      const sol = session.solution?.planVersion === plan.version ? session.solution : undefined;
+      if (proposal && sol) {
+        if (sol.skipped.includes(s.slot)) return { ...s, status: "skipped" as const };
+        const ref = sol.assignment.get(s.slot);
+        const chosen = proposal.stops.find((p) => p.ref === ref);
+        if (chosen) return { ...s, status: "chosen" as const, place: chosen.name };
+      }
+      const chosen = sol ? undefined : proposal?.stops[i];
       if (chosen) return { ...s, status: "chosen" as const, place: chosen.name };
       const found = s.source === "here" || (plan.candidates.get(s.slot)?.size ?? 0) > 0;
       return { ...s, status: found ? ("found" as const) : ("pending" as const) };

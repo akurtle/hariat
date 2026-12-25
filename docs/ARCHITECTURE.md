@@ -58,8 +58,9 @@ flowchart LR
 | API         | [apps/api/src](../apps/api/src)                                     | `app.ts` (routes, limits, errors), `server.ts` (wiring from config), `chat/` (parsers, geocoder, handler, traces), `db/` (pool, schema).                                  |
 | Shared      | [packages/shared](../packages/shared/src)                           | Zod schemas and types used by both sides: `ChatRequest`, `ChatResponse`, `LatLng`, `roundLatLng`.                                                                         |
 | Database    | [apps/api/drizzle](../apps/api/drizzle), [db/init](../db/init)      | 13 tables from the plan. Two roles: `hariat_migrator` runs migrations; the API runs as `hariat_app` and cannot change the schema (proved by `pnpm db:verify` and DB tests). |
-| Trips       | [trips/](../apps/api/src/trips), [features/trips](../apps/web/src/features/trips) | `GET/PATCH/DELETE /api/trips…`: saved trips read back from their confirmed plan. The Trips tab lists them, shows one with a live-traffic route, starts it in Google Maps or in trip mode (follows the position, ticks off stops, re-routes every minute), and deletes it. See DECISIONS 24. |
-| Planner     | [planner/](../apps/api/src/planner)                                 | `POST /api/plan`: Claude writes a typed plan (`draft_plan`), then fills it with six more allow-listed tools in a server-side loop; the server validates every call, retries transient failures once, and returns a question, a proposal, or a fallback. `save_trip` only proposes: `POST /api/plan/proposals/:id/confirm` saves. See [One planning turn](#one-planning-turn). |
+| Trips       | [trips/](../apps/api/src/trips), [features/trips](../apps/web/src/features/trips) | `GET/PATCH/DELETE /api/trips…`: saved trips read back from their confirmed plan. The Trips tab lists them, shows one with a live-traffic route, starts it in Google Maps or in trip mode (follows the position, ticks off stops, re-routes every minute and as soon as it detects you've left the route), and deletes it. See DECISIONS 24, 25. |
+| Planner     | [planner/](../apps/api/src/planner)                                 | `POST /api/plan`: Claude writes a typed plan (`draft_plan`, with must/prefer constraints), then fills it with seven more allow-listed tools in a server-side loop; the server validates every call, retries transient failures once, and returns a question, a proposal, or a fallback. `save_trip` only proposes: `POST /api/plan/proposals/:id/confirm` saves. See [One planning turn](#one-planning-turn). |
+| Solver      | [solver/](../apps/api/src/solver), [routing/matrix.ts](../apps/api/src/routing/matrix.ts), [places/google.ts](../apps/api/src/places/google.ts) | `optimize_trip`: a deterministic solver picks the places, optional stops and order that meet the plan's musts at the least cost, on Google Route Matrix times and Google Places opening hours. It explains its choice, or says why nothing fits and what to relax. See DECISIONS 26. |
 | AI parser   | [chat/parse.ts](../apps/api/src/chat/parse.ts)                      | Claude turns a message into at most 3 search strings and one sentence. Structured output (Zod) and server-side refusal fallback.                                          |
 | Geocoder    | [chat/geocode.ts](../apps/api/src/chat/geocode.ts)                  | Searches a box around the map centre first, then everywhere; merges same-named places within 200 m.                                                                       |
 | Router      | [routing/google.ts](../apps/api/src/routing/google.ts)              | `POST /api/route`: 2–10 stops and a mode (drive, walk, bicycle) to Google `computeRoutes`. Returns distance, duration (with traffic when driving), per-leg figures, the path and any warnings. Off unless `ROUTING_PROVIDER=google`. |
@@ -72,13 +73,13 @@ sequenceDiagram
   participant B as Browser
   participant A as API (planner loop)
   participant C as Claude
-  participant T as Tools (Photon, Google Routes, dwell table)
+  participant T as Tools (Photon or Google Places, Google Routes and Route Matrix, solver, dwell table)
   participant D as Postgres
 
-  B->>A: POST /api/plan {message, sessionId?, center (3 dp), here? (only if shared)}
+  B->>A: POST /api/plan {message, sessionId?, center (3 dp), here? (only if shared), utcOffsetMinutes}
   A->>A: rate limit, Zod, session (in memory), "here" into the place registry
   loop at most PLAN_MAX_STEPS model calls, PLAN_TURN_DEADLINE_MS in total
-    A->>C: system prompt + conversation + 7 strict tool definitions (10 s per call)
+    A->>C: system prompt + conversation + 8 strict tool definitions (10 s per call)
     C-->>A: text and/or tool_use blocks
     opt draft_plan in this batch
       A->>A: check the TripDraft (shape and rules), store it as the session's plan
@@ -88,9 +89,9 @@ sequenceDiagram
       A->>T: run (transient failure → one retry; injected faults when FAULT_INJECT is set)
       T-->>A: result → new places get refs; errors become typed is_error results
     end
-    A->>A: ask_clarification or save_trip ends the turn
+    A->>A: ask_clarification, save_trip or an infeasible optimize_trip ends the turn
   end
-  A-->>B: {reply, steps[], clarification? | proposal? | fallback + prefill}
+  A-->>B: {reply, steps[], plan?, clarification? | proposal (+ solution)? | infeasible? | fallback + prefill}
   A--)D: one agent_traces row per step (fire-and-forget)
   B->>A: POST /api/plan/proposals/:id/confirm {sessionId}
   A->>D: trip + stops + revision, in one transaction
@@ -102,6 +103,12 @@ sequenceDiagram
   name the slot they fill; `compute_route` and `save_trip` must give one ref per slot, in plan
   order, each found for that slot, with the plan's mode. Anything else is `plan_required` or
   `plan_mismatch`. Changing the trip means a new plan version. See DECISIONS 23.
+- **Constraints are solved by code.** The plan marks a deadline, a detour limit, opening
+  hours, optional stops, order and objective as must or prefer. When it has any of them,
+  `optimize_trip` runs the solver on Route Matrix times, and `save_trip` must propose exactly
+  its answer. The card shows each stop's arrival time, a check per constraint and "why this
+  route" sentences, all computed. If nothing fits, the turn ends with the reasons and the relax
+  options, each solved again before it's offered. See DECISIONS 26.
 - **The model proposes, the server disposes.** Tools return places as refs (`p1`, `here`)
   with a name and address. The model never sees or sends coordinates, so it can only build a
   trip from places a tool found. `compute_route` and `save_trip` take refs; the server looks
@@ -167,7 +174,7 @@ the places come from OpenStreetMap.
 
 | Data                    | Browser                    | API                          | Sent to                                   | Stored                                 |
 | ----------------------- | -------------------------- | ---------------------------- | ----------------------------------------- | -------------------------------------- |
-| Device location         | In memory, after a tap; watched continuously only during trip mode | Sent with planner messages once shared; kept in the session's place registry (memory, gone after 1 h idle) and used to start routes. In trip mode, sent with a re-route request once a minute and at each stop | Google Routes, when a route starts there; never to Anthropic (the model sees only the ref `here`) | Only on Confirm, rounded to 3 dp, wherever it appears in the trip (row, stops, plan) |
+| Device location         | In memory, after a tap; watched continuously only during trip mode | Sent with planner messages once shared; kept in the session's place registry (memory, gone after 1 h idle) and used to start routes. In trip mode, sent with a re-route request once a minute, at each stop and on leaving the route | Google Routes, when a route starts there; never to Anthropic (the model sees only the ref `here`) | Only on Confirm, rounded to 3 dp, wherever it appears in the trip (row, stops, plan) |
 | Planner conversation    | Thread in memory           | Session in memory (≤ 1 h idle, ≤ 500 sessions) | Anthropic (messages, tool results with place names and addresses) | Never                                  |
 | Confirmed trip          | Trips tab, while open      | Read from the latest revision's plan | Google Routes (to refresh the route when opened); Google Maps (stop coordinates, only on "Start in Google Maps") | `trips`, `trip_stops`, `trip_revisions`, owned by the demo user until sign-in exists; deleted for good on Delete |
 | Map centre              | Rounded to 3 dp (≈110 m)   | Used for the search box      | Photon (as a bounding box)                | Never                                  |

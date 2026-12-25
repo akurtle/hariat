@@ -75,6 +75,8 @@ export function useChat(
         sessionId: sessionId.current,
         center: getCenter(),
         here: getHere() ?? undefined,
+        // So "by 5 pm" means 5 pm here, and times come back on this clock.
+        utcOffsetMinutes: -new Date().getTimezoneOffset(),
       });
       sessionId.current = response.sessionId;
       const id = newId();

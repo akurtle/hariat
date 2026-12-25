@@ -54,6 +54,27 @@ const EnvSchema = z
       .default("TRAFFIC_AWARE"),
     ROUTES_LANGUAGE: z.string().min(2).default("en"),
     ROUTES_UNITS: z.enum(["METRIC", "IMPERIAL"]).default("METRIC"),
+    // Route Matrix (same key and API as Routes): travel times between every pair of
+    // places, for the trip solver.
+    MATRIX_URL: z
+      .url()
+      .default("https://routes.googleapis.com/distanceMatrix/v2:computeRouteMatrix"),
+    MATRIX_TIMEOUT_MS: positiveInt.default(6_000),
+
+    // Planner place search. "google" uses Places API (New) Text Search, which knows
+    // opening hours (Enterprise SKU); "photon" uses the free OpenStreetMap geocoder.
+    // The Directions form always uses Photon.
+    PLACES_PROVIDER: z.enum(["google", "photon"]).default("photon"),
+    // Server-side only; falls back to GOOGLE_ROUTES_API_KEY when unset.
+    GOOGLE_PLACES_API_KEY: z.string().optional(),
+    PLACES_URL: z.url().default("https://places.googleapis.com/v1/places:searchText"),
+    PLACES_TIMEOUT_MS: positiveInt.default(5_000),
+    PLACES_RADIUS_M: positiveInt.max(50_000).default(20_000),
+
+    // Trip solver: the longest wait for a stop to open that still counts as a plan,
+    // and how many places it compares for each "a coffee shop" kind of stop.
+    PLAN_MAX_WAIT_MINUTES: z.coerce.number().int().min(0).max(240).default(30),
+    PLAN_MAX_CANDIDATES: positiveInt.max(5).default(4),
 
     // "anthropic" uses Claude to read requests (needs ANTHROPIC_API_KEY or `ant auth login`);
     // "scripted" uses the built-in basic parser.
@@ -111,7 +132,16 @@ const EnvSchema = z
   .refine((env) => env.ROUTING_PROVIDER !== "google" || !!env.GOOGLE_ROUTES_API_KEY, {
     path: ["GOOGLE_ROUTES_API_KEY"],
     message: "required when ROUTING_PROVIDER=google",
-  });
+  })
+  .refine(
+    (env) =>
+      env.PLACES_PROVIDER !== "google" ||
+      !!(env.GOOGLE_PLACES_API_KEY || env.GOOGLE_ROUTES_API_KEY),
+    {
+      path: ["GOOGLE_PLACES_API_KEY"],
+      message: "required when PLACES_PROVIDER=google (or set GOOGLE_ROUTES_API_KEY)",
+    },
+  );
 
 export type Config = z.infer<typeof EnvSchema>;
 

@@ -225,6 +225,7 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
         {
           ref: "here",
           providerId: "device",
+          provider: "device",
           name: "Your location",
           address: "",
           lat: 47.56153,
@@ -234,6 +235,7 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
         {
           ref: "p1",
           providerId: "N3",
+          provider: "photon",
           name: "Jumping Bean",
           address: "Water Street",
           lat: 47.5658,
@@ -243,6 +245,7 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
         {
           ref: "p2",
           providerId: "W1",
+          provider: "photon",
           name: "Avalon Mall",
           address: "Thorburn Road",
           lat: 47.5613,
@@ -310,6 +313,7 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
         {
           ref: "p1",
           providerId: "W1",
+          provider: "photon",
           name: "Avalon Mall",
           address: "Thorburn Road",
           lat: 47.5613,
@@ -319,6 +323,7 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
         {
           ref: "p2",
           providerId: "R4",
+          provider: "photon",
           name: "Signal Hill",
           address: "St. John's",
           lat: 47.5701,

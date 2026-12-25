@@ -61,6 +61,8 @@ const OPTIONS: PlannerOptions = {
   proposalTtlMs: 15 * 60_000,
   faults: {},
   maxSearches: 3,
+  maxWaitMinutes: 30,
+  maxCandidates: 4,
 };
 
 // ---------------------------------------------------------------------------
@@ -107,10 +109,18 @@ const slot = (
   source: "here" | "named" | "category",
   query: string | null = null,
   kind: string | null = null,
-) => ({ slot: id, role, source, query, kind });
+) => ({ slot: id, role, source, query, kind, required: true, visit_minutes: null });
+
+/** A plan with no constraints: fixed order, fastest. */
+const NO_CONSTRAINTS = {
+  order: "fixed",
+  order_rules: [],
+  constraints: { arrive_by: null, max_detour_minutes: null, open_on_arrival: "ignore" },
+  objective: "fastest",
+};
 
 const draftPlan = (mode: string, ...slots: ReturnType<typeof slot>[]) =>
-  toolUse("draft_plan", { summary: "Test trip", mode, slots });
+  toolUse("draft_plan", { summary: "Test trip", mode, slots, ...NO_CONSTRAINTS });
 
 /** here → coffee → Avalon Mall, by car. */
 const COFFEE_PLAN = () =>
@@ -427,6 +437,7 @@ describe("planner: the backend validates every tool call", () => {
       "draft_plan",
       "estimate_stop_duration",
       "geocode_place",
+      "optimize_trip",
       "save_trip",
       "search_nearby_places",
     ]);

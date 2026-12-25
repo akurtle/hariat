@@ -15,7 +15,7 @@ interface Props {
 
 /** A trip in progress: the next stop, time and distance left, and the stops ticked off. */
 export function TripMode({ trip, run, hasPosition, busy, error, onFinish, onLeave }: Props) {
-  const { progress, next, finished, route, routeError } = run;
+  const { progress, next, finished, route, routeError, offRoute } = run;
   const reached = progress?.reached ?? 0;
   const nextStop = next !== null ? trip.stops[next] : undefined;
   const firstLeg = route?.legs[0];
@@ -61,6 +61,9 @@ export function TripMode({ trip, run, hasPosition, busy, error, onFinish, onLeav
                 {dwellLeft > 0 && ` (including about ${dwellLeft} min at stops)`} ·{" "}
                 {formatDistance(route.distanceMeters)}
               </p>
+            )}
+            {offRoute && !routeError && (
+              <p className="notice">You're off the route. Finding a new one from here…</p>
             )}
             {routeError && <p className="notice">{routeError}</p>}
             <div className="trip-mode__actions">

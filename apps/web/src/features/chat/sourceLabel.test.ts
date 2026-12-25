@@ -9,6 +9,23 @@ describe("sourceLabel", () => {
     expect(label).toMatch(/Google Routes/);
   });
 
+  it("credits Google Maps when the places shown came from Google", () => {
+    const place = {
+      ref: "p1",
+      provider: "google" as const,
+      providerId: "x",
+      name: "Cafe",
+      address: "",
+      lat: 0,
+      lng: 0,
+    };
+    const label = sourceLabel({
+      source: "ai",
+      clarification: { question: "Which?", options: [place] },
+    });
+    expect(label).toMatch(/Places from Google Maps/);
+  });
+
   it.each([
     ["timeout", /took too long/],
     ["deadline", /took too long/],

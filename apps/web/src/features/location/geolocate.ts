@@ -59,7 +59,7 @@ export function requestPosition({ timeoutMs, maxAgeMs }: Options): Promise<LatLn
  * only from a user action (starting a trip).
  */
 export function watchPosition(
-  onPosition: (p: LatLng) => void,
+  onPosition: (p: LatLng, accuracyM: number | null) => void,
   onError: (err: LocationError) => void,
   { timeoutMs }: { timeoutMs: number },
 ): () => void {
@@ -68,7 +68,11 @@ export function watchPosition(
     return () => {};
   }
   const id = navigator.geolocation.watchPosition(
-    (pos) => onPosition({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+    (pos) =>
+      onPosition(
+        { lat: pos.coords.latitude, lng: pos.coords.longitude },
+        Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null,
+      ),
     (err) => onError(new LocationError(kindFromCode(err.code))),
     { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 5_000 },
   );

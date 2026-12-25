@@ -10,7 +10,9 @@ import { createPlanner } from "./planner/service";
 import { SessionStore } from "./planner/session";
 import { createDbPlannerTraceSink, createDbTripSaver } from "./planner/store";
 import { createDbTripStore } from "./trips/store";
+import { createGooglePlaces } from "./places/google";
 import { createGoogleRouter } from "./routing/google";
+import { createGoogleMatrix } from "./routing/matrix";
 
 loadDotEnv();
 const config = loadConfig();
@@ -57,6 +59,31 @@ const route =
       })
     : undefined;
 
+// Matrix calls use the Routes key: same API, same Google Cloud project.
+const matrix =
+  config.ROUTING_PROVIDER === "google"
+    ? createGoogleMatrix({
+        url: config.MATRIX_URL,
+        apiKey: config.GOOGLE_ROUTES_API_KEY!,
+        timeoutMs: config.MATRIX_TIMEOUT_MS,
+        preference: config.ROUTES_PREFERENCE,
+      })
+    : undefined;
+
+// The planner searches Google Places when configured (it knows opening hours);
+// the Directions form keeps the free geocoder.
+const plannerPlaces =
+  config.PLACES_PROVIDER === "google"
+    ? createGooglePlaces({
+        url: config.PLACES_URL,
+        apiKey: (config.GOOGLE_PLACES_API_KEY || config.GOOGLE_ROUTES_API_KEY)!,
+        timeoutMs: config.PLACES_TIMEOUT_MS,
+        radiusM: config.PLACES_RADIUS_M,
+        limit: config.RESULTS_PER_SEARCH,
+        languageCode: config.GEOCODER_LANG,
+      })
+    : geocode;
+
 const planner = createPlanner({
   model:
     config.MODEL_PROVIDER === "anthropic"
@@ -70,8 +97,9 @@ const planner = createPlanner({
     ttlMs: config.PLAN_SESSION_TTL_MS,
     maxSessions: config.PLAN_MAX_SESSIONS,
   }),
-  geocode,
+  geocode: plannerPlaces,
   route,
+  matrix,
   saveTrip: createDbTripSaver(database.db),
   trace: createDbPlannerTraceSink(database.db),
   options: {
@@ -83,6 +111,8 @@ const planner = createPlanner({
     proposalTtlMs: config.PLAN_PROPOSAL_TTL_MS,
     faults: config.FAULT_INJECT,
     maxSearches: config.MAX_SEARCHES,
+    maxWaitMinutes: config.PLAN_MAX_WAIT_MINUTES,
+    maxCandidates: config.PLAN_MAX_CANDIDATES,
   },
 });
 if (Object.keys(config.FAULT_INJECT).length > 0) {
@@ -107,7 +137,7 @@ const app = createApp({
 const server = app.listen(config.API_PORT, () => {
   const parser = config.MODEL_PROVIDER === "anthropic" ? config.AI_MODEL : "basic";
   console.log(
-    `api listening on port ${config.API_PORT} (${config.NODE_ENV}, parser: ${parser}, routing: ${config.ROUTING_PROVIDER})`,
+    `api listening on port ${config.API_PORT} (${config.NODE_ENV}, parser: ${parser}, routing: ${config.ROUTING_PROVIDER}, planner places: ${config.PLACES_PROVIDER})`,
   );
 });
 

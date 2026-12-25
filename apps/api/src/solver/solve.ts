@@ -1,0 +1,314 @@
+import type { OpeningStatus, PlaceHours, Strength, TripObjective } from "@hariat/shared";
+import { checkOpening } from "./hours";
+
+/**
+ * The trip solver: picks which candidate fills each category stop, which
+ * optional stops to keep, and the visiting order, under the plan's constraints.
+ * Pure and deterministic: every number here is computed, none comes from a model.
+ */
+
+export interface SolverCandidate {
+  ref: string;
+  name: string;
+  hours?: PlaceHours;
+}
+
+export interface SolverStop {
+  slot: string;
+  role: "origin" | "stop" | "destination";
+  /** What was asked for, for messages: "coffee", "Avalon Mall". */
+  label: string;
+  required: boolean;
+  dwellMinutes: number;
+  /** One for fixed places; several for a category stop (the solver picks). */
+  candidates: SolverCandidate[];
+}
+
+export interface Leg {
+  seconds: number;
+  meters: number;
+}
+
+export interface SolveInput {
+  /** In plan order: origin first, destination last. */
+  stops: SolverStop[];
+  order: "fixed" | "flexible";
+  rules: { before: string; after: string }[];
+  arriveBy: { atMs: number; strength: Strength } | null;
+  maxDetour: { minutes: number; strength: Strength } | null;
+  openOnArrival: "must" | "prefer" | "ignore";
+  objective: TripObjective;
+  departMs: number;
+  maxWaitMinutes: number;
+  /** Travel between two places; null when there's no route. */
+  travel: (fromRef: string, toRef: string) => Leg | null;
+  /** Stop searching after this many complete options (keeps the worst case bounded). */
+  maxOptions?: number;
+}
+
+/** Soft-constraint costs, in minutes of travel they're worth. See DECISIONS.md 25. */
+export const PENALTY = {
+  latePerMinute: 3,
+  detourPerMinute: 2,
+  closed: 60,
+  closesDuringVisit: 30,
+  /** No hours to check: a place with known hours wins a near tie. */
+  unknownHours: 10,
+  /** "If there's time": kept unless it breaks a must or costs over an hour. */
+  skippedOptional: 60,
+} as const;
+
+export interface Visit {
+  stopIndex: number;
+  candidate: SolverCandidate;
+}
+
+export interface TimelineEntry {
+  name: string;
+  arriveMs: number;
+  waitMinutes: number;
+  leaveMs: number;
+  opening: OpeningStatus | null;
+}
+
+export type MustBroken = "arrive_by" | "max_detour" | "open_on_arrival";
+
+export interface Option {
+  visits: Visit[];
+  skipped: number[];
+  timeline: TimelineEntry[];
+  legs: Leg[];
+  travelSeconds: number;
+  meters: number;
+  arriveMs: number;
+  detourMinutes: number | null;
+  mustBroken: MustBroken[];
+  penalty: number;
+  cost: number;
+}
+
+export type SolveResult =
+  | {
+      status: "solved";
+      best: Option;
+      ranked: Option[];
+      all: Option[];
+      considered: number;
+      truncated: boolean;
+    }
+  | {
+      status: "infeasible";
+      nearest: Option | null;
+      all: Option[];
+      considered: number;
+      truncated: boolean;
+    };
+
+const minutes = (ms: number) => ms / 60_000;
+
+/** Walks the visits with the given legs: arrival, waiting for opening, visit, departure. */
+export function buildTimeline(input: SolveInput, visits: Visit[], legs: Leg[]): TimelineEntry[] {
+  let t = input.departMs;
+  return visits.map((v, i) => {
+    const stop = input.stops[v.stopIndex]!;
+    if (i > 0) t += legs[i - 1]!.seconds * 1000;
+    if (stop.role !== "stop") {
+      return { name: v.candidate.name, arriveMs: t, waitMinutes: 0, leaveMs: t, opening: null };
+    }
+    const waitAllowed = input.openOnArrival === "ignore" ? 0 : input.maxWaitMinutes;
+    const check = checkOpening(v.candidate.hours, t, stop.dwellMinutes, waitAllowed);
+    const wait = check.status === "opens_later" ? check.waitMinutes : 0;
+    const arriveMs = t;
+    t += (wait + stop.dwellMinutes) * 60_000;
+    return {
+      name: v.candidate.name,
+      arriveMs,
+      waitMinutes: wait,
+      leaveMs: t,
+      opening: check.status,
+    };
+  });
+}
+
+/** Scores one complete sequence of visits travelled with these legs. */
+export function evaluate(
+  input: SolveInput,
+  visits: Visit[],
+  legs: Leg[],
+  skipped: number[],
+): Option {
+  const timeline = buildTimeline(input, visits, legs);
+  const arriveMs = timeline.at(-1)!.arriveMs;
+  const travelSeconds = legs.reduce((n, l) => n + l.seconds, 0);
+  const meters = legs.reduce((n, l) => n + l.meters, 0);
+
+  const origin = visits[0]!.candidate.ref;
+  const destination = visits.at(-1)!.candidate.ref;
+  const direct = origin === destination ? null : input.travel(origin, destination);
+  const detourMinutes = direct ? (travelSeconds - direct.seconds) / 60 : null;
+
+  const mustBroken: MustBroken[] = [];
+  let penalty = 0;
+
+  if (input.arriveBy) {
+    const late = minutes(arriveMs - input.arriveBy.atMs);
+    if (late > 0) {
+      if (input.arriveBy.strength === "must") mustBroken.push("arrive_by");
+      else penalty += late * PENALTY.latePerMinute;
+    }
+  }
+  if (input.maxDetour && detourMinutes !== null) {
+    const over = detourMinutes - input.maxDetour.minutes;
+    if (over > 0) {
+      if (input.maxDetour.strength === "must") mustBroken.push("max_detour");
+      else penalty += over * PENALTY.detourPerMinute;
+    }
+  }
+  if (input.openOnArrival !== "ignore") {
+    for (const e of timeline) {
+      if (e.opening === "unknown") penalty += PENALTY.unknownHours;
+      if (e.opening !== "closed" && e.opening !== "closes_during_visit") continue;
+      if (input.openOnArrival === "must") {
+        if (!mustBroken.includes("open_on_arrival")) mustBroken.push("open_on_arrival");
+      } else {
+        penalty += e.opening === "closed" ? PENALTY.closed : PENALTY.closesDuringVisit;
+      }
+    }
+  }
+  if (input.objective === "fastest") penalty += skipped.length * PENALTY.skippedOptional;
+
+  const elapsed = minutes(arriveMs - input.departMs);
+  const stopsVisited = visits.length - 2;
+  const metric = input.objective === "fewest_stops" ? stopsVisited * 1000 + elapsed : elapsed;
+  return {
+    visits,
+    skipped,
+    timeline,
+    legs,
+    travelSeconds,
+    meters,
+    arriveMs,
+    detourMinutes,
+    mustBroken,
+    penalty,
+    cost: metric + penalty,
+  };
+}
+
+/** Legs between consecutive visits from the travel table; null if any pair has no route. */
+function legsFor(input: SolveInput, visits: Visit[]): Leg[] | null {
+  const legs: Leg[] = [];
+  for (let i = 1; i < visits.length; i++) {
+    const leg = input.travel(visits[i - 1]!.candidate.ref, visits[i]!.candidate.ref);
+    if (!leg) return null;
+    legs.push(leg);
+  }
+  return legs;
+}
+
+/** Every allowed visiting order of `included` (stop indices), respecting the order rules. */
+function* orders(input: SolveInput, included: number[]): Generator<number[]> {
+  if (input.order === "fixed") {
+    yield included;
+    return;
+  }
+  const slotOf = (i: number) => input.stops[i]!.slot;
+  const inSet = new Set(included.map(slotOf));
+  const rules = input.rules.filter((r) => inSet.has(r.before) && inSet.has(r.after));
+  const placed: number[] = [];
+  const used = new Set<number>();
+  function* walk(): Generator<number[]> {
+    if (placed.length === included.length) {
+      yield [...placed];
+      return;
+    }
+    for (const i of included) {
+      if (used.has(i)) continue;
+      const blocked = rules.some(
+        (r) => r.after === slotOf(i) && !placed.some((p) => slotOf(p) === r.before),
+      );
+      if (blocked) continue;
+      used.add(i);
+      placed.push(i);
+      yield* walk();
+      placed.pop();
+      used.delete(i);
+    }
+  }
+  yield* walk();
+}
+
+/** Every way to fill the ordered stops with one candidate each. */
+function* fillings(input: SolveInput, order: number[]): Generator<Visit[]> {
+  const stops = input.stops;
+  const first = { stopIndex: 0, candidate: stops[0]!.candidates[0]! };
+  const lastIndex = stops.length - 1;
+  const last = { stopIndex: lastIndex, candidate: stops[lastIndex]!.candidates[0]! };
+  const picked: Visit[] = [];
+  function* walk(k: number): Generator<Visit[]> {
+    if (k === order.length) {
+      yield [first, ...picked, last];
+      return;
+    }
+    const stopIndex = order[k]!;
+    for (const candidate of stops[stopIndex]!.candidates) {
+      picked.push({ stopIndex, candidate });
+      yield* walk(k + 1);
+      picked.pop();
+    }
+  }
+  yield* walk(0);
+}
+
+/**
+ * Exhaustive search over optional-stop subsets × orders × candidates. Plans are
+ * small (≤ 8 stops in between, a few candidates each), so this finishes in
+ * milliseconds; maxOptions caps the rare large case and marks it truncated.
+ */
+export function solve(input: SolveInput): SolveResult {
+  const cap = input.maxOptions ?? 50_000;
+  const middle = input.stops.map((s, i) => ({ s, i })).filter(({ s }) => s.role === "stop");
+  const optional = middle.filter(({ s }) => !s.required).map(({ i }) => i);
+  const required = middle.filter(({ s }) => s.required).map(({ i }) => i);
+
+  const all: Option[] = [];
+  let truncated = false;
+
+  outer: for (let mask = 0; mask < 1 << optional.length; mask++) {
+    const kept = optional.filter((_, b) => mask & (1 << b));
+    const skipped = optional.filter((_, b) => !(mask & (1 << b)));
+    // Plan order for the stops kept; orders() permutes them when the order is flexible.
+    const included = [...required, ...kept].sort((a, b) => a - b);
+    for (const order of orders(input, included)) {
+      for (const visits of fillings(input, order)) {
+        if (all.length >= cap) {
+          truncated = true;
+          break outer;
+        }
+        const legs = legsFor(input, visits);
+        if (legs) all.push(evaluate(input, visits, legs, skipped));
+      }
+    }
+  }
+
+  const byCost = (a: Option, b: Option) => a.cost - b.cost || a.arriveMs - b.arriveMs;
+  const feasible = all.filter((o) => o.mustBroken.length === 0).sort(byCost);
+  if (feasible.length > 0) {
+    return {
+      status: "solved",
+      best: feasible[0]!,
+      ranked: feasible.slice(0, 20),
+      all,
+      considered: all.length,
+      truncated,
+    };
+  }
+  const nearest =
+    [...all].sort((a, b) => a.mustBroken.length - b.mustBroken.length || byCost(a, b))[0] ?? null;
+  return { status: "infeasible", nearest, all, considered: all.length, truncated };
+}
+
+/** Same visits in the same order? */
+export const sameRoute = (a: Option, b: Option) =>
+  a.visits.length === b.visits.length &&
+  a.visits.every((v, i) => v.candidate.ref === b.visits[i]!.candidate.ref);

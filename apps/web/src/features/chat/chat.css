@@ -458,3 +458,127 @@
     font-size: 32px;
   }
 }
+
+/* Solver: arrival times, constraint checks, why this route */
+
+.proposal__time {
+  display: block;
+  color: var(--slate);
+  font-size: 12.5px;
+}
+
+.proposal__time--warn {
+  color: var(--raspberry);
+  font-weight: 600;
+}
+
+.solution {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13.5px;
+}
+
+.checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.check {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.check__mark {
+  flex: none;
+  width: 14px;
+  font-weight: 700;
+  color: var(--teal);
+}
+
+.check--missed .check__mark {
+  color: var(--raspberry);
+}
+
+.check--unknown .check__mark {
+  color: var(--mustard);
+}
+
+.check__label {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.check__strength {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  vertical-align: 1px;
+}
+
+.check__strength--must {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.check__strength--prefer {
+  border: 1px solid var(--line);
+  color: var(--slate);
+}
+
+.check__detail {
+  display: block;
+  color: var(--slate);
+  font-size: 12.5px;
+}
+
+.solution__skipped {
+  margin: 0;
+  color: var(--slate);
+}
+
+.solution__why summary {
+  cursor: pointer;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.solution__why ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--slate);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+/* No plan meets every "must": why, and what to relax */
+
+.infeasible {
+  padding: 10px 12px;
+  border: 1px solid var(--raspberry);
+  border-radius: 12px;
+  font-size: 13.5px;
+}
+
+.infeasible__reasons {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--ink);
+}
+
+.infeasible__options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
