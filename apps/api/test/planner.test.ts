@@ -12,6 +12,7 @@ import {
   type TripSaver,
 } from "../src/planner/service";
 import { SessionStore } from "../src/planner/session";
+import { RoutingError } from "../src/routing/types";
 import { DWELL_MINUTES, TOOL_DEFINITIONS } from "../src/planner/tools";
 
 type Msg = Anthropic.Beta.BetaMessageParam;
@@ -1143,5 +1144,116 @@ describe("planner: model call timeouts", () => {
     await setup(model, { turnDeadlineMs: 9_999.5 }).planner.turn({ message: "hi" });
     expect(Number.isInteger(seen[0])).toBe(true);
     expect(seen[0]).toBeLessThanOrEqual(9_999);
+  });
+});
+
+describe("planner: searching on the way", () => {
+  /** A planner whose geocoder records how it was asked, and an optional failing router. */
+  function onTheWaySetup(model: PlannerModel, routeFails = false) {
+    const calls: { query: string; along?: { lat: number; lng: number }[] }[] = [];
+    const geocode = vi.fn(
+      async (q: string, _near?: unknown, opts?: { along?: { lat: number; lng: number }[] }) => {
+        calls.push({ query: q, along: opts?.along });
+        return PLACES[q.toLowerCase()] ?? [];
+      },
+    );
+    const route = vi.fn(async (req: RouteRequest) => {
+      if (routeFails) throw new RoutingError("upstream", "down");
+      return fakeRoute(req);
+    });
+    const planner = createPlanner({
+      model,
+      sessions: new SessionStore({ ttlMs: 60_000, maxSessions: 10 }),
+      geocode,
+      route,
+      options: OPTIONS,
+    });
+    return { planner, calls, route };
+  }
+
+  /** Captures the tool results the model was sent after its first batch. */
+  function firstBatch(...batch: Block[]) {
+    let sent: Msg[] = [];
+    const model = scripted(
+      () => batch,
+      (m) => {
+        sent = m;
+        return [text("Done.")];
+      },
+    );
+    return { model, results: () => results(sent) };
+  }
+
+  it("finds the destination first, routes start to destination, and searches along that route", async () => {
+    const { model, results: sent } = firstBatch(
+      COFFEE_PLAN(),
+      toolUse("search_nearby_places", { slot: "s2", query: "coffee", on_the_way: true }),
+      toolUse("geocode_place", { slot: "s3", query: "Avalon Mall" }),
+    );
+    const { planner, calls, route } = onTheWaySetup(model);
+    const res = await planner.turn({ message: "Coffee on the way to Avalon Mall", here: HERE });
+
+    // The geocode ran before the search, though the model listed it second.
+    expect(calls.map((c) => c.query)).toEqual(["Avalon Mall", "coffee"]);
+    // The route searched along is here → the mall's first match.
+    expect(route.mock.calls[0]![0].stops).toEqual([HERE, { lat: 47.5613, lng: -52.7539 }]);
+    expect(calls[1]!.along).toEqual([HERE, { lat: 47.5613, lng: -52.7539 }]);
+    const search = sent().find((r) => r.body.slot === "s2")!.body;
+    expect(search.near).toEqual({
+      on_the_way: { from: "here", to: expect.any(String) },
+      along: "route",
+    });
+    expect(search.places[0].name).toBe("Jumping Bean");
+    expect(res.steps.find((s) => s.name === "search_nearby_places")?.detail).toBe(
+      "1 place on the way",
+    );
+  });
+
+  it("asks for the destination first when it hasn't been found", async () => {
+    const { model, results: sent } = firstBatch(
+      COFFEE_PLAN(),
+      toolUse("search_nearby_places", { slot: "s2", query: "coffee", on_the_way: true }),
+    );
+    const { planner, calls } = onTheWaySetup(model);
+    await planner.turn({ message: "Coffee on the way to Avalon Mall", here: HERE });
+    const err = sent().find((r) => r.isError)!.body;
+    expect(err.error).toBe("plan_mismatch");
+    expect(err.message).toMatch(/start and the destination found first/);
+    expect(calls).toEqual([]);
+  });
+
+  it("searches along the straight line between the ends when routing is down", async () => {
+    const { model, results: sent } = firstBatch(
+      COFFEE_PLAN(),
+      toolUse("geocode_place", { slot: "s3", query: "Avalon Mall" }),
+      toolUse("search_nearby_places", { slot: "s2", query: "coffee", on_the_way: true }),
+    );
+    const { planner, calls } = onTheWaySetup(model, true);
+    await planner.turn({ message: "Coffee on the way to Avalon Mall", here: HERE });
+    expect(calls[1]!.along).toEqual([
+      { lat: HERE.lat, lng: HERE.lng },
+      { lat: 47.5613, lng: -52.7539 },
+    ]);
+    const search = sent().find((r) => r.body.slot === "s2")!.body;
+    expect(search.near.along).toMatch(/straight line/);
+  });
+
+  it("refuses on_the_way with near_ref, or for the destination itself", async () => {
+    const { model, results: sent } = firstBatch(
+      COFFEE_PLAN(),
+      toolUse("geocode_place", { slot: "s3", query: "Avalon Mall" }),
+      toolUse("search_nearby_places", {
+        slot: "s2",
+        query: "coffee",
+        on_the_way: true,
+        near_ref: "here",
+      }),
+      toolUse("search_nearby_places", { slot: "s3", query: "mall", on_the_way: true }),
+    );
+    await onTheWaySetup(model).planner.turn({ message: "x", here: HERE });
+    const errors = sent()
+      .filter((r) => r.isError)
+      .map((r) => r.body.error);
+    expect(errors).toEqual(["invalid_args", "plan_mismatch"]);
   });
 });

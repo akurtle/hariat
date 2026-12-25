@@ -86,6 +86,9 @@ sequenceDiagram
     opt draft_plan in this batch
       A->>A: check the TripDraft (shape and rules), store it as the session's plan
     end
+    opt an on_the_way search in this batch
+      A->>T: geocode_place calls first, so the route's ends are found
+    end
     par the other tool calls, in parallel
       A->>A: allow-list, Zod args, refs exist, a plan exists, stops match the plan
       A->>T: run (transient failure → one retry; injected faults when FAULT_INJECT is set)
@@ -105,6 +108,11 @@ sequenceDiagram
   name the slot they fill; `compute_route` and `save_trip` must give one ref per slot, in plan
   order, each found for that slot, with the plan's mode. Anything else is `plan_required` or
   `plan_mismatch`. Changing the trip means a new plan version. See DECISIONS 23.
+- **"On the way" means along the route.** A stop searched with `on_the_way` is looked for
+  along the route between the plan's start and destination, least out of the way first:
+  Google Places' along-route search with the route's polyline, or with Photon, a search
+  around the route's midpoint sorted by distance to the path. If routing is down, the straight
+  line between the ends stands in. See DECISIONS 32.
 - **Constraints are solved by code.** The plan marks a deadline, a detour limit, opening
   hours, optional stops, order and objective as must or prefer. When it has any of them,
   `optimize_trip` runs the solver on Route Matrix times, and `save_trip` must propose exactly
@@ -186,7 +194,7 @@ the places come from OpenStreetMap.
 
 | Data                    | Browser                    | API                          | Sent to                                   | Stored                                 |
 | ----------------------- | -------------------------- | ---------------------------- | ----------------------------------------- | -------------------------------------- |
-| Device location         | In memory, after a tap (or, if already allowed, a trip request with no start); watched continuously only during trip mode | Sent with planner messages once shared; kept in the session's place registry (memory, gone after 1 h idle) and used to start routes. In trip mode, sent with a re-route request once a minute, at each stop and on leaving the route | Google Routes, when a route starts there; never to Anthropic (the model sees only the ref `here`) | Only on Confirm, rounded to 3 dp, wherever it appears in the trip (row, stops, plan) |
+| Device location         | In memory, after a tap (or, if already allowed, a trip request with no start); watched continuously only during trip mode | Sent with planner messages once shared; kept in the session's place registry (memory, gone after 1 h idle) and used to start routes. In trip mode, sent with a re-route request once a minute, at each stop and on leaving the route | Google Routes, when a route starts there, and Google Places, as the start of the route polyline in a search on the way; never to Anthropic (the model sees only the ref `here`) | Only on Confirm, rounded to 3 dp, wherever it appears in the trip (row, stops, plan) |
 | Planner conversation    | Thread in memory           | Session in memory (≤ 1 h idle, ≤ 500 sessions) | Anthropic (messages, tool results with place names and addresses) | Never                                  |
 | Confirmed trip          | Trips tab, while open      | Read from the latest revision's plan | Google Routes (to refresh the route when opened); Google Maps (stop coordinates, only on "Start in Google Maps") | `trips`, `trip_stops`, `trip_revisions`, owned by the demo user until sign-in exists; deleted for good on Delete |
 | Map centre              | Rounded to 3 dp (≈110 m)   | Used for the search box      | Photon (as a bounding box)                | Never                                  |

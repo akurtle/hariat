@@ -9,7 +9,7 @@ import {
   parseRoutesResponse,
   type GoogleRoutesOptions,
 } from "../src/routing/google";
-import { decodePolyline } from "../src/routing/polyline";
+import { decodePolyline, encodePolyline } from "../src/routing/polyline";
 import { RoutingError } from "../src/routing/types";
 
 // Google's documented example polyline (polylinealgorithm page).
@@ -77,6 +77,22 @@ describe("decodePolyline", () => {
 
   it("rejects a truncated polyline", () => {
     expect(() => decodePolyline("_p~iF~ps|U_")).toThrow();
+  });
+});
+
+describe("encodePolyline", () => {
+  it("encodes Google's documented example", () => {
+    expect(encodePolyline(EXAMPLE_POINTS)).toBe(EXAMPLE_POLYLINE);
+  });
+
+  it("round-trips a route at 5 decimal places", () => {
+    const path = [
+      { lat: 47.56361, lng: -52.71042 },
+      { lat: 47.5622, lng: -52.733 },
+      { lat: 47.5606, lng: -52.7516 },
+    ];
+    expect(decodePolyline(encodePolyline(path))).toEqual(path);
+    expect(encodePolyline([])).toBe("");
   });
 });
 

@@ -1,5 +1,6 @@
 import type { LatLng, Place } from "@hariat/shared";
 import { z } from "zod";
+import { byDistanceToPath, midpointOf } from "../routing/geometry";
 
 export interface GeocoderOptions {
   /** Photon-compatible endpoint. Every coordinate on the map comes from here, never the model. */
@@ -12,7 +13,15 @@ export interface GeocoderOptions {
   limit: number;
 }
 
-export type Geocoder = (query: string, near?: LatLng) => Promise<Place[]>;
+export interface SearchOptions {
+  /**
+   * Search along this route instead of around a point: places ranked by how little
+   * they take you off it. `near` is ignored when this is set.
+   */
+  along?: LatLng[];
+}
+
+export type Geocoder = (query: string, near?: LatLng, opts?: SearchOptions) => Promise<Place[]>;
 
 const PhotonResponse = z.object({
   features: z.array(
@@ -41,15 +50,25 @@ const KM_PER_DEGREE_LAT = (Math.PI * EARTH_RADIUS_M) / 180 / 1000;
 /**
  * Search near the map first, then everywhere if nothing local matches
  * (so "coffee" finds local cafés, while a far-away city still works).
+ * Photon has no route search, so along a route it looks around the route's
+ * midpoint and puts the places closest to the route line first.
  */
 export function createGeocoder(opts: GeocoderOptions): Geocoder {
-  return async (query, near) => {
-    if (near) {
-      const local = await search(opts, query, near, true);
-      if (local.length > 0) return local;
+  return async (query, near, options) => {
+    const along = options?.along;
+    if (along && along.length > 0) {
+      return byDistanceToPath(await nearby(opts, query, midpointOf(along)), along);
     }
-    return search(opts, query, near, false);
+    return nearby(opts, query, near);
   };
+}
+
+async function nearby(opts: GeocoderOptions, query: string, near: LatLng | undefined) {
+  if (near) {
+    const local = await search(opts, query, near, true);
+    if (local.length > 0) return local;
+  }
+  return search(opts, query, near, false);
 }
 
 async function search(

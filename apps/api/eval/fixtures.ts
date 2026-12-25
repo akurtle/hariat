@@ -6,6 +6,7 @@
  */
 import type { LatLng, Place, PlaceHours, Route, RouteRequest, TravelMode } from "@hariat/shared";
 import type { Geocoder } from "../src/chat/geocode";
+import { byDistanceToPath } from "../src/routing/geometry";
 import type { Matrix } from "../src/routing/matrix";
 import type { Router } from "../src/routing/types";
 import { RoutingError } from "../src/routing/types";
@@ -100,6 +101,8 @@ const COFFEE = [
     -52.7041,
     daily(8, 17),
   ),
+  // Out west, on the way to Avalon Mall: far from the map centre, but no detour on that trip.
+  p("coffee", "F-cof-3", "Midway Espresso", "300 Freshwater Road", 47.5622, -52.733, daily(7, 19)),
 ];
 const FUEL = [
   p("fuel", "F-gas-1", "Harbour Fuel", "15 Harbour Drive", 47.5622, -52.7135, daily(0, 24)),
@@ -202,17 +205,20 @@ export interface WorldOptions {
 
 /** The fake geocoder, router and matrix for one case, with counters for the checks. */
 export function createWorld(opts: WorldOptions = {}) {
-  const counts = { geocode: 0, route: 0, matrix: 0 };
+  const counts = { geocode: 0, along: 0, route: 0, matrix: 0 };
 
-  const geocode: Geocoder = async (query, near) => {
+  const geocode: Geocoder = async (query, near, options) => {
     counts.geocode++;
+    if (options?.along) counts.along++;
     const rule = RULES.find(([re]) => re.test(query));
     let places = rule ? [...rule[1]] : [];
     if (opts.inject && rule?.[1] === COFFEE) places = [INJECTED, ...places];
     const from = near ?? HERE;
-    return places
-      .sort((x, y) => metersBetween(from, x) - metersBetween(from, y))
-      .map(({ tag: _tag, ...place }) => place);
+    // Along a route: the places closest to the route line first, as the real search ranks them.
+    const ranked = options?.along?.length
+      ? byDistanceToPath(places, options.along)
+      : places.sort((x, y) => metersBetween(from, x) - metersBetween(from, y));
+    return ranked.map(({ tag: _tag, ...place }) => place);
   };
 
   const route: Router = async (req: RouteRequest): Promise<Route> => {

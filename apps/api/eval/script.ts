@@ -122,8 +122,8 @@ export const draftPlan = (slots: ReturnType<typeof slot>[], o: PlanOpts = {}) =>
   });
 
 export const geocode = (s: string, query: string) => toolUse("geocode_place", { slot: s, query });
-export const search = (s: string, query: string) =>
-  toolUse("search_nearby_places", { slot: s, query });
+export const search = (s: string, query: string, onTheWay = false) =>
+  toolUse("search_nearby_places", { slot: s, query, ...(onTheWay && { on_the_way: true }) });
 export const optimize = () => toolUse("optimize_trip", { choices: [] });
 export const saveTrip = (stop_refs: string[], mode = "drive", note: string | null = null) =>
   toolUse("save_trip", { title: "Eval trip", stop_refs, mode, note });

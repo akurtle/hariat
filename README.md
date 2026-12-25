@@ -98,7 +98,8 @@ The **Ask** tab is the planner. The model proposes; the server validates and exe
    constraint, `optimize_trip` hands the arithmetic to a solver: it picks the café, which
    optional stops fit and the order, checks the deadline and opening hours, and explains why. If
    the musts can't all be met, it says why and offers what to relax ("arrive by 9:45 pm instead",
-   "skip the coffee stop"). Each call is checked against
+   "skip the coffee stop"). A stop "on the way" is searched along the route, least out of the
+   way first, not near the map. Each call is checked against
    an allow-list and its arguments validated before anything runs.
 4. Tools return places as refs (`p1`, `here`), never coordinates, so every stop in a plan is a
    place a tool found. Distances and times come from Google Routes; stop durations from a fixed
@@ -177,9 +178,9 @@ Idempotency-Key, a check that the reply's numbers came from the tools, fallback 
 Directions form), saved trips (list, live-traffic route, Start in Google Maps, trip mode,
 delete), the manual Directions form with routes and ETAs on the map, Google Routes,
 place search, location on request, Postgres with least-privilege roles, per-step traces,
-an evaluation of 26 planner cases (replay in CI, live with Claude: 20 of 20 passed, every turn
-within 10 s, see [docs/TEST_CASES.md](docs/TEST_CASES.md)), 290 tests (277 unit, 13 against
-Postgres).
+an evaluation of 27 planner cases (replay in CI; live with Claude, the last full run passed 20
+of 20 with every turn within 10 s, before the on-the-way case was added; see
+[docs/TEST_CASES.md](docs/TEST_CASES.md)), 303 tests (290 unit, 13 against Postgres).
 
 Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the rest of the constraints (budget, accessibility, fuel/charging type, energy use,
 scenic), re-planning a trip in progress, Playwright tests of the web app, and the security

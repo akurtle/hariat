@@ -173,4 +173,32 @@ describe("Google Places text search", () => {
     });
     await expect(failing("coffee")).rejects.toThrow("places HTTP 403");
   });
+
+  it("searches along a route instead of around a point, and keeps Google's detour order", async () => {
+    // Google returns the far café first: fewer minutes out of the way on this route.
+    const fetch = vi.fn(async () => json({ places: [cafe("far", 47.5), cafe("close", 47.56)] }));
+    const search = createGooglePlaces({
+      url: "https://p.test",
+      apiKey: "k",
+      timeoutMs: 1000,
+      radiusM: 1000,
+      limit: 5,
+      languageCode: "en",
+      fetch,
+    });
+    const route = [
+      { lat: 38.5, lng: -120.2 },
+      { lat: 40.7, lng: -120.95 },
+      { lat: 43.252, lng: -126.453 },
+    ];
+    const places = await search("coffee", near, { along: route });
+    const body = JSON.parse(
+      String((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body),
+    );
+    expect(body.searchAlongRouteParameters).toEqual({
+      polyline: { encodedPolyline: "_p~iF~ps|U_ulLnnqC_mqNvxq`@" },
+    });
+    expect(body).not.toHaveProperty("locationBias");
+    expect(places.map((p) => p.id)).toEqual(["far", "close"]);
+  });
 });

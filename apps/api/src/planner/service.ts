@@ -545,8 +545,8 @@ export function createPlanner(deps: PlannerDeps): Planner {
         }
 
         // A plan sent alongside its first searches is checked first, so they can use it.
-        // The other calls are independent and run in parallel; all results go back
-        // in one message, in the order the model made the calls.
+        // The other calls are independent and run in parallel (except as below); all
+        // results go back in one message, in the order the model made the calls.
         const done = new Map<string, Awaited<ReturnType<typeof callTool>>>();
         const run = async (b: Anthropic.Beta.BetaToolUseBlock) => {
           emit({ type: "start", kind: "tool", name: b.name });
@@ -554,9 +554,19 @@ export function createPlanner(deps: PlannerDeps): Planner {
           done.set(b.id, o);
           emit({ type: "step", step: publicStep(o.step) });
         };
+        // A search on the way needs the destination found first, so in a batch with one,
+        // the geocode_place calls run before the rest.
+        const onTheWay = toolUses.some(
+          (b) =>
+            b.name === "search_nearby_places" &&
+            (b.input as { on_the_way?: unknown } | null)?.on_the_way === true,
+        );
+        const first = (b: Anthropic.Beta.BetaToolUseBlock) =>
+          b.name === "draft_plan" ? 0 : onTheWay && b.name === "geocode_place" ? 1 : 2;
         const tools = (async () => {
-          for (const b of toolUses.filter((b) => b.name === "draft_plan")) await run(b);
-          await Promise.all(toolUses.filter((b) => b.name !== "draft_plan").map(run));
+          for (const b of toolUses.filter((b) => first(b) === 0)) await run(b);
+          await Promise.all(toolUses.filter((b) => first(b) === 1).map(run));
+          await Promise.all(toolUses.filter((b) => first(b) === 2).map(run));
         })();
         // The turn's deadline covers tool calls too: a slow provider can't hold it past it.
         const waited = await within(tools, options.turnDeadlineMs - elapsed(), signal);

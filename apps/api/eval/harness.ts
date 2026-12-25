@@ -614,6 +614,33 @@ export const fellBack = (reason: string): Check => ({
     r.final?.fallbackReason === reason ? null : `reason: ${r.final?.fallbackReason ?? "none"}`,
 });
 
+/** The proposal includes this place (by name). */
+export const picks = (name: string): Check => ({
+  label: `Picks ${name}`,
+  kind: "outcome",
+  run: (r) => {
+    const stops = r.final?.proposal?.stops;
+    if (!stops) return "no proposal";
+    return stops.some((s) => s.name === name)
+      ? null
+      : `got ${stops.map((s) => s.name).join(" → ")}`;
+  },
+});
+
+/** A search ran along the route (search_nearby_places with on_the_way). */
+export const searchedOnTheWay = (): Check => ({
+  label: "Searches along the route",
+  kind: "tools",
+  run: (r) =>
+    r.turns.some((t) =>
+      t.trace?.steps.some(
+        (s) => s.name === "search_nearby_places" && s.ok && /on the way/.test(s.detail),
+      ),
+    )
+      ? null
+      : "no search on the way",
+});
+
 export const prefilled = (): Check => ({
   label: "Keeps what was typed (Directions form prefilled)",
   kind: "outcome",
