@@ -10,6 +10,7 @@ const TRIP: SavedTrip = {
   title: "Coffee, then the mall",
   status: "planned",
   mode: "drive",
+  avoid: [],
   stops: [
     {
       name: "Your location",

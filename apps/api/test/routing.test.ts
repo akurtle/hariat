@@ -6,6 +6,7 @@ import {
   buildRequestBody,
   createGoogleRouter,
   FIELD_MASK,
+  fieldMaskFor,
   parseRoutesResponse,
   type GoogleRoutesOptions,
 } from "../src/routing/google";
@@ -114,6 +115,72 @@ describe("buildRequestBody", () => {
     expect(body.travelMode).toBe("WALK");
     expect(body).not.toHaveProperty("routingPreference");
     expect(body).not.toHaveProperty("intermediates");
+  });
+});
+
+describe("avoiding tolls and highways", () => {
+  const avoiding = (...avoid: ("tolls" | "highways")[]): RouteRequest => ({
+    ...drive(A, B),
+    avoid,
+  });
+
+  it("sends route modifiers, and asks for toll info only when tolls are avoided", () => {
+    expect(buildRequestBody(avoiding("tolls", "highways"), OPTS)).toMatchObject({
+      routeModifiers: { avoidTolls: true, avoidHighways: true },
+      extraComputations: ["TOLLS"],
+    });
+    const highways = buildRequestBody(avoiding("highways"), OPTS);
+    expect(highways.routeModifiers).toEqual({ avoidHighways: true });
+    // Toll computation is billed higher: not asked for when tolls aren't avoided.
+    expect(highways).not.toHaveProperty("extraComputations");
+    expect(fieldMaskFor(avoiding("highways"))).toBe(FIELD_MASK);
+    expect(fieldMaskFor(avoiding("tolls"))).toBe(`${FIELD_MASK},routes.travelAdvisory.tollInfo`);
+  });
+
+  it("sends nothing extra without avoids, or for walking and cycling", () => {
+    const walk: RouteRequest = { stops: [A, B], mode: "walk", avoid: ["tolls"] };
+    for (const req of [drive(A, B), walk]) {
+      const body = buildRequestBody(req, OPTS);
+      expect(body).not.toHaveProperty("routeModifiers");
+      expect(body).not.toHaveProperty("extraComputations");
+      expect(fieldMaskFor(req)).toBe(FIELD_MASK);
+    }
+  });
+
+  it("reports tolls from tollInfo, and says nothing about tolls it wasn't asked about", () => {
+    const withTolls = {
+      routes: [{ ...SYNTHETIC_RESPONSE.routes[0]!, travelAdvisory: { tollInfo: {} } }],
+    };
+    expect(parseRoutesResponse(withTolls, avoiding("tolls"), "TRAFFIC_AWARE").tolls).toBe(true);
+    expect(parseRoutesResponse(SYNTHETIC_RESPONSE, avoiding("tolls"), "TRAFFIC_AWARE").tolls).toBe(
+      false,
+    );
+    expect(parseRoutesResponse(withTolls, drive(A, B), "TRAFFIC_AWARE")).not.toHaveProperty(
+      "tolls",
+    );
+  });
+
+  it("sends the toll field mask in the header", async () => {
+    const fetch = vi.fn(async () => jsonResponse(SYNTHETIC_RESPONSE));
+    await createGoogleRouter({ ...OPTS, fetch })(avoiding("tolls"));
+    const [, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.headers).toMatchObject({ "X-Goog-FieldMask": fieldMaskFor(avoiding("tolls")) });
+  });
+
+  it("POST /api/route accepts avoid and rejects an unknown road", async () => {
+    const route = vi.fn(async (_req: RouteRequest) =>
+      parseRoutesResponse(SYNTHETIC_RESPONSE, drive(A, B), "TRAFFIC_AWARE"),
+    );
+    const app = createApp({ route });
+    const ok = await request(app)
+      .post("/api/route")
+      .send({ stops: [A, B], mode: "drive", avoid: ["tolls"] });
+    expect(ok.status).toBe(200);
+    expect(route.mock.calls[0]![0].avoid).toEqual(["tolls"]);
+    const bad = await request(app)
+      .post("/api/route")
+      .send({ stops: [A, B], mode: "drive", avoid: ["ferries"] });
+    expect(bad.status).toBe(400);
   });
 });
 

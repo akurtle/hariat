@@ -34,6 +34,22 @@ export const FIELD_MASK = [
   "routes.warnings",
 ].join(",");
 
+/**
+ * Whether tolls can still be on the route: asked only when the traveller avoids them,
+ * because toll computation is billed at a higher rate.
+ */
+const TOLL_FIELDS = "routes.travelAdvisory.tollInfo";
+
+/** Avoids apply to driving only; Google ignores them for other modes, so we don't send them. */
+export function avoidsOf(req: RouteRequest) {
+  const avoid = req.mode === "drive" ? (req.avoid ?? []) : [];
+  return { tolls: avoid.includes("tolls"), highways: avoid.includes("highways") };
+}
+
+export function fieldMaskFor(req: RouteRequest): string {
+  return avoidsOf(req).tolls ? `${FIELD_MASK},${TOLL_FIELDS}` : FIELD_MASK;
+}
+
 const TRAVEL_MODE: Record<TravelMode, string> = {
   drive: "DRIVE",
   walk: "WALK",
@@ -54,6 +70,7 @@ export function buildRequestBody(req: RouteRequest, opts: GoogleRoutesOptions) {
   const origin = req.stops[0]!;
   const destination = req.stops[req.stops.length - 1]!;
   const intermediates = req.stops.slice(1, -1);
+  const avoid = avoidsOf(req);
   return {
     origin: waypoint(origin),
     destination: waypoint(destination),
@@ -61,6 +78,15 @@ export function buildRequestBody(req: RouteRequest, opts: GoogleRoutesOptions) {
     travelMode: TRAVEL_MODE[req.mode],
     ...(req.mode === "drive" && { routingPreference: opts.preference }),
     computeAlternativeRoutes: false,
+    ...((avoid.tolls || avoid.highways) && {
+      // A bias, not a guarantee: Google avoids them "where reasonable".
+      routeModifiers: {
+        ...(avoid.tolls && { avoidTolls: true }),
+        ...(avoid.highways && { avoidHighways: true }),
+      },
+    }),
+    // Without it, Google doesn't say whether the route still has tolls.
+    ...(avoid.tolls && { extraComputations: ["TOLLS"] }),
     polylineQuality: "OVERVIEW",
     polylineEncoding: "ENCODED_POLYLINE",
     languageCode: opts.languageCode,
@@ -90,6 +116,11 @@ const GoogleRoute = z
     polyline: z.object({ encodedPolyline: z.string() }).loose(),
     legs: z.array(GoogleLeg).default([]),
     warnings: z.array(z.string()).default([]),
+    // tollInfo is present only when tolls are expected on the route.
+    travelAdvisory: z
+      .object({ tollInfo: z.object({}).loose().optional() })
+      .loose()
+      .optional(),
   })
   .loose();
 
@@ -128,6 +159,7 @@ export function parseRoutesResponse(
     })),
     path,
     warnings: [...(betaWarning ? [betaWarning] : []), ...route.warnings],
+    ...(avoidsOf(req).tolls && { tolls: route.travelAdvisory?.tollInfo !== undefined }),
   };
 }
 
@@ -150,7 +182,7 @@ export function createGoogleRouter(opts: GoogleRoutesOptions): Router {
           "Content-Type": "application/json",
           // In a header, not the URL, so it can't end up in access logs.
           "X-Goog-Api-Key": opts.apiKey,
-          "X-Goog-FieldMask": FIELD_MASK,
+          "X-Goog-FieldMask": fieldMaskFor(req),
         },
         body: JSON.stringify(buildRequestBody(req, opts)),
         signal: AbortSignal.timeout(opts.timeoutMs),

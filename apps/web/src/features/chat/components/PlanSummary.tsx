@@ -31,6 +31,7 @@ function constraintsOf(plan: PlanView): string[] {
       `At most ${c.max_detour_minutes.minutes} min extra (${c.max_detour_minutes.strength})`,
     );
   if (c.open_on_arrival !== "ignore") out.push(`Stops open on arrival (${c.open_on_arrival})`);
+  for (const a of c.avoid) out.push(a === "tolls" ? "No tolls" : "No highways");
   if (plan.order === "flexible") out.push("Any order");
   if (plan.objective === "fewest_stops") out.push("Fewest stops");
   return out;

@@ -71,6 +71,8 @@ export class PlaceRegistry {
 export interface CachedRoute {
   refs: string[];
   mode: TravelMode;
+  /** Roads avoided, sorted: a route avoiding tolls is a different route. */
+  avoid: string;
   route: Route;
 }
 

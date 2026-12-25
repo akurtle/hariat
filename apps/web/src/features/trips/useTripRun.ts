@@ -102,6 +102,7 @@ export function useTripRun(
   // on a timer. Off-route re-routes are spaced by offRoute.minGapMs to cap Routes calls.
   const stops = trip?.stops;
   const mode = trip?.mode;
+  const avoid = trip?.avoid;
   const detours = state.key === key ? state.detours : 0;
   const lastRerouteAt = useRef(0);
   const detoursHandled = useRef(detours);
@@ -115,6 +116,7 @@ export function useTripRun(
       fetchRoute({
         stops: [here, ...stops.slice(next).map(({ lat, lng }) => ({ lat, lng }))],
         mode,
+        ...(avoid && avoid.length > 0 && { avoid }),
       })
         .then((r) => {
           if (cancelled) return;
@@ -138,7 +140,7 @@ export function useTripRun(
       clearTimeout(first);
       clearInterval(timer);
     };
-  }, [next, hasPosition, stops, mode, detours]);
+  }, [next, hasPosition, stops, mode, avoid, detours]);
 
   return {
     progress,

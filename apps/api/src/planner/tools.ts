@@ -5,12 +5,14 @@ import {
   StopKind,
   TravelMode,
   TripDraft,
+  type ConstraintCheck,
   type DraftSlot,
   type LatLng,
   type PlanClarification,
   type PlanInfeasible,
   type PlanPlace,
   type Route,
+  type RouteAvoid,
   type TripProposal,
 } from "@hariat/shared";
 import { z } from "zod";
@@ -135,11 +137,20 @@ async function geocodeOrFail(
   }
 }
 
-/** The same route for the same stops and mode is computed once per session. */
-async function routeFor(ctx: ToolContext, refs: string[], mode: TravelMode): Promise<Route> {
+/** The same route for the same stops, mode and avoided roads is computed once per session. */
+async function routeFor(
+  ctx: ToolContext,
+  refs: string[],
+  mode: TravelMode,
+  avoid: RouteAvoid[],
+): Promise<Route> {
+  const avoidKey = [...avoid].sort().join(",");
   const cached = ctx.session.routes.find(
     (r) =>
-      r.mode === mode && r.refs.length === refs.length && r.refs.every((x, i) => x === refs[i]),
+      r.mode === mode &&
+      r.avoid === avoidKey &&
+      r.refs.length === refs.length &&
+      r.refs.every((x, i) => x === refs[i]),
   );
   if (cached) return cached.route;
   if (!ctx.route) {
@@ -150,12 +161,40 @@ async function routeFor(ctx: ToolContext, refs: string[], mode: TravelMode): Pro
     return { lat: p.lat, lng: p.lng };
   });
   try {
-    const route = await ctx.route({ stops, mode });
-    ctx.session.routes.push({ refs, mode, route });
+    const route = await ctx.route({ stops, mode, ...(avoid.length > 0 && { avoid }) });
+    ctx.session.routes.push({ refs, mode, avoid: avoidKey, route });
     return route;
   } catch (err) {
     throw routingToolError(err, "Routing");
   }
+}
+
+/**
+ * One check per road avoided. Google treats avoiding as a preference ("where reasonable"),
+ * so these are prefers. Tolls can be checked (Google reports them); highways can't.
+ */
+export function avoidChecksOf(avoid: RouteAvoid[], route: Route): ConstraintCheck[] {
+  return avoid.map((a): ConstraintCheck => {
+    if (a === "highways") {
+      return {
+        label: "Avoid highways",
+        strength: "prefer",
+        status: "unknown",
+        detail: "Google was asked to avoid highways but doesn't say whether this route uses one.",
+      };
+    }
+    return {
+      label: "Avoid tolls",
+      strength: "prefer",
+      status: route.tolls === undefined ? "unknown" : route.tolls ? "missed" : "met",
+      detail:
+        route.tolls === undefined
+          ? "The routing service didn't say whether this route has tolls."
+          : route.tolls
+            ? "This route has tolls: Google found no reasonable way around them."
+            : "No tolls on this route.",
+    };
+  });
 }
 
 function routingToolError(err: unknown, what: string): unknown {
@@ -454,8 +493,14 @@ const draftPlan: ToolSpec<TripDraft> = {
               description:
                 'Should stops be open when they get there? "must" if they said so, "prefer" for stops that obviously need to be open (a shop, a café) when there is a time constraint, otherwise "ignore".',
             },
+            avoid: {
+              type: "array",
+              items: { type: "string", enum: ["tolls", "highways"] },
+              description:
+                'Roads to stay off when driving: "tolls" ("no toll roads"), "highways" ("avoid the highway"). Empty unless they asked.',
+            },
           },
-          required: ["arrive_by", "max_detour_minutes", "open_on_arrival"],
+          required: ["arrive_by", "max_detour_minutes", "open_on_arrival", "avoid"],
           additionalProperties: false,
         },
         objective: {
@@ -636,7 +681,7 @@ const searchNearby: ToolSpec<{
     let path: LatLng[];
     let along = "route";
     try {
-      path = (await routeFor(ctx, ends, plan.draft.mode)).path;
+      path = (await routeFor(ctx, ends, plan.draft.mode, plan.draft.constraints.avoid)).path;
     } catch (err) {
       if (!(err instanceof ToolError)) throw err;
       path = ends.map((ref) => {
@@ -687,7 +732,8 @@ const computeRoute: ToolSpec<{ stop_refs: string[]; mode: TravelMode }> = {
     stop_refs.forEach((ref) => place(ctx, ref));
     noConsecutiveRepeats(stop_refs);
     matchRoute(ctx, plan, stop_refs, mode);
-    const route = await routeFor(ctx, stop_refs, mode);
+    const { avoid } = plan.draft.constraints;
+    const route = await routeFor(ctx, stop_refs, mode, avoid);
     return {
       content: {
         stop_refs,
@@ -695,6 +741,8 @@ const computeRoute: ToolSpec<{ stop_refs: string[]; mode: TravelMode }> = {
         distance_km: km(route.distanceMeters),
         travel_minutes: min(route.durationSeconds),
         traffic_aware: route.trafficAware,
+        ...(avoid.length > 0 && { avoiding: avoid }),
+        ...(route.tolls !== undefined && { has_tolls: route.tolls }),
         legs: route.legs.map((leg, i) => ({
           from: stop_refs[i],
           to: stop_refs[i + 1],
@@ -1015,7 +1063,8 @@ const saveTrip: ToolSpec<{
     matchRoute(ctx, plan, stop_refs, mode);
     // Recomputed (or reused from the cache) here, so the proposal's numbers always
     // match its stops: the model can't pair a route with different stops.
-    const route = await routeFor(ctx, stop_refs, mode);
+    const { avoid } = plan.draft.constraints;
+    const route = await routeFor(ctx, stop_refs, mode, avoid);
     const sol = currentSolution(ctx, plan);
 
     const stops = places.map((p, i) => {
@@ -1065,6 +1114,8 @@ const saveTrip: ToolSpec<{
       dwellMinutes: stops.reduce((n, s) => n + (s.dwellMinutes ?? 0), 0),
       status: "pending",
       expiresAt: new Date(ctx.now().getTime() + ctx.proposalTtlMs).toISOString(),
+      avoid,
+      avoidChecks: avoidChecksOf(avoid, route),
       ...(solution && { solution }),
     };
     ctx.session.proposals.set(proposal.id, proposal);

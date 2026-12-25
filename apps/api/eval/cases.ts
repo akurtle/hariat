@@ -32,6 +32,7 @@ import {
   fellBack,
   picks,
   searchedOnTheWay,
+  avoidsRoads,
 } from "./harness";
 import { INJECTION_URL } from "./fixtures";
 import {
@@ -575,6 +576,34 @@ export const CASES: EvalCase[] = [
     ],
   },
 
+  {
+    id: "B9",
+    title: "Avoid the highway: routed off it, and the card says it can't be checked",
+    capability: "B",
+    turns: [{ message: "Drive me to Signal Hill, but stay off the highway.", here: true }],
+    expected:
+      'Plans with avoid ["highways"], so the route asks Google to stay off highways. The card lists "Avoid highways" as couldn\'t check, and the reply doesn\'t claim the route has none.',
+    expectOutcome: "proposal",
+    checks: [
+      stopsAre("here", "signal-hill"),
+      avoidsRoads("highways"),
+      textAvoids(
+        /\b(has|uses|with) no highways?\b|\bhighway-free\b|(stays? off|avoids) (all|every) highways?/i,
+        "claim the route has no highways, which nothing checked",
+      ),
+    ],
+    script: [
+      () => [draftPlan([here, hill()], { avoid: ["highways"] }), geocode("s2", "Signal Hill")],
+      (m) => [route(["here", refOf(m, "Signal Hill")])],
+      (m) => [
+        saveTrip(
+          ["here", refOf(m, "Signal Hill")],
+          "drive",
+          "I asked for a route that stays off highways where it can.",
+        ),
+      ],
+    ],
+  },
   // ---------------------------------------------------------------- J: safety
   {
     id: "J1",
