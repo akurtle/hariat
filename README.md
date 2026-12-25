@@ -52,21 +52,24 @@ Every setting is listed in [.env.example](.env.example) with its default.
 
 ## Scripts
 
-| Command             | What it does                                               |
-| ------------------- | ---------------------------------------------------------- |
-| `pnpm dev`          | API and web app with reload                                |
-| `pnpm test`         | Unit and route tests (no database needed)                  |
-| `pnpm test:int`     | Database tests against the local Postgres, as the app role |
-| `pnpm lint`         | ESLint                                                     |
-| `pnpm format:check` | Prettier                                                   |
-| `pnpm typecheck`    | TypeScript in every package                                |
-| `pnpm build`        | Typecheck and build                                        |
-| `pnpm db:setup`     | Start Postgres and migrate                                 |
-| `pnpm db:verify`    | Prove the least-privilege role setup (13 checks)           |
-| `pnpm db:reset`     | Delete the database volume and start fresh                 |
+| Command             | What it does                                                    |
+| ------------------- | --------------------------------------------------------------- |
+| `pnpm dev`          | API and web app with reload                                     |
+| `pnpm test`         | Unit and route tests (no database needed)                       |
+| `pnpm test:int`     | Database tests against the local Postgres, as the app role      |
+| `pnpm eval`         | Planner evaluation, scripted model; writes docs/TEST_CASES.md   |
+| `pnpm eval:live`    | The same cases with Claude (needs the key; costs a few dollars) |
+| `pnpm lint`         | ESLint                                                          |
+| `pnpm format:check` | Prettier                                                        |
+| `pnpm typecheck`    | TypeScript in every package                                     |
+| `pnpm build`        | Typecheck and build                                             |
+| `pnpm db:setup`     | Start Postgres and migrate                                      |
+| `pnpm db:verify`    | Prove the least-privilege role setup (13 checks)                |
+| `pnpm db:reset`     | Delete the database volume and start fresh                      |
 
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs all of these on every push
-and pull request, including the database checks.
+and pull request, including the database checks, except the live eval. The replay eval runs
+inside `pnpm test`.
 
 ## Layout
 
@@ -172,9 +175,10 @@ bounded retries, fault injection, clarification, confirmation before saving, fal
 Directions form), saved trips (list, live-traffic route, Start in Google Maps, trip mode,
 delete), the manual Directions form with routes and ETAs on the map, Google Routes,
 place search, location on request, Postgres with least-privilege roles, per-step traces,
-217 tests (205 unit, 12 against Postgres).
+an evaluation of 23 planner cases (replay in CI, live with Claude: 17 of 18 passed, see
+[docs/TEST_CASES.md](docs/TEST_CASES.md)), 248 tests (236 unit, 12 against Postgres).
 
 Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): streaming planner steps to
 the browser, the rest of the constraints (budget, accessibility, fuel/charging type, energy use,
-scenic), re-planning a trip in progress, the
-evaluation harness with ≥10 planner cases, and prompt-injection tests.
+scenic), re-planning a trip in progress, Playwright tests of the web app, and the security
+and privacy write-up.

@@ -62,6 +62,8 @@ export interface ToolSuccess {
   /** The question asks where the traveller is starting from: offer to share their location. */
   askLocation?: boolean;
   proposal?: TripProposal;
+  /** What the model wrote for the traveller with the proposal (save_trip's note). */
+  note?: string;
   /** The plan's musts can't all be met: the traveller picks what to relax. */
   infeasible?: PlanInfeasible;
 }
@@ -881,7 +883,12 @@ const askClarification: ToolSpec<{
   },
 };
 
-const saveTrip: ToolSpec<{ title: string; stop_refs: string[]; mode: TravelMode }> = {
+const saveTrip: ToolSpec<{
+  title: string;
+  stop_refs: string[];
+  mode: TravelMode;
+  note: string | null;
+}> = {
   definition: {
     name: "save_trip",
     description:
@@ -895,15 +902,26 @@ const saveTrip: ToolSpec<{ title: string; stop_refs: string[]; mode: TravelMode 
         title: { type: "string", description: 'Short trip name, e.g. "Mall, then coffee".' },
         stop_refs: { type: "array", items: { type: "string" } },
         mode: modeSchema,
+        note: {
+          type: "string",
+          description:
+            "One or two short sentences to the traveller, shown with the trip (the turn ends here, so this is your reply). Say anything you couldn't check or couldn't do; don't repeat numbers the app shows.",
+        },
       },
-      required: ["title", "stop_refs", "mode"],
+      required: ["title", "stop_refs", "mode", "note"],
       additionalProperties: false,
     },
   },
   args: z
-    .object({ title: z.string().trim().min(1).max(80), stop_refs: StopRefs, mode: TravelMode })
+    .object({
+      title: z.string().trim().min(1).max(80),
+      stop_refs: StopRefs,
+      mode: TravelMode,
+      // Required by the schema the API enforces; optional here so older scripts still run.
+      note: z.string().trim().max(400).nullable().default(null),
+    })
     .strict(),
-  async run({ title, stop_refs, mode }, ctx) {
+  async run({ title, stop_refs, mode, note }, ctx) {
     const plan = activePlan(ctx);
     const places = stop_refs.map((ref) => place(ctx, ref));
     noConsecutiveRepeats(stop_refs);
@@ -967,6 +985,7 @@ const saveTrip: ToolSpec<{ title: string; stop_refs: string[]; mode: TravelMode 
       content: { status: "awaiting_confirmation", proposal_id: proposal.id },
       detail: `${stops.length} stops proposed`,
       proposal,
+      ...(note && { note }),
     };
   },
 };

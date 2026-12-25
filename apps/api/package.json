@@ -12,7 +12,9 @@
     "test:int": "vitest run test/db.int.test.ts",
     "test:watch": "vitest",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "drizzle-kit migrate",
+    "eval": "tsx eval/run.ts",
+    "eval:live": "tsx eval/run.ts --mode live"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.23.0",

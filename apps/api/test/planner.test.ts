@@ -800,3 +800,19 @@ describe("planner HTTP endpoints", () => {
     expect(saveTrip).toHaveBeenCalledOnce();
   });
 });
+
+describe("planner: save_trip's note", () => {
+  it("is shown as the reply when the model writes no text", async () => {
+    const model = scripted(...PLAN_STEPS.slice(0, 2), (m) => [
+      toolUse("save_trip", {
+        title: "Coffee, then the mall",
+        stop_refs: ["here", refOf(m, "Jumping Bean"), refOf(m, "Avalon Mall")],
+        mode: "drive",
+        note: "Coffee first, then the mall.",
+      }),
+    ]);
+    const res = await setup(model).planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
+    expect(res.proposal).toBeDefined();
+    expect(res.reply).toBe("Coffee first, then the mall.");
+  });
+});

@@ -547,3 +547,82 @@ were standing in.
 - _`offer_location` relies on the model for one path._ A model that forgets it on a
   "where from?" question only loses the shortcut, because typing a start still works. A model
   that sets it on another question can't cause a prompt once a location is shared.
+
+## 28. The evaluation runs the real planner against fixtures, in two modes
+
+**Decision.** `apps/api/eval/` holds 23 planner cases. Each one sends one or more messages
+through the real `createPlanner`: the same tools, argument checks, solver, bounded retries,
+fallbacks and confirmation step as the app. Only the outside world is swapped out, for
+synthetic fixtures. Those are invented St. John's businesses with made-up opening hours (one
+pharmacy closed today, one café whose listing carries a prompt injection), travel times from a
+straight-line formula, and a clock fixed at 12:30 on a Tuesday. The cases run in two modes:
+
+- **Replay:** a scripted model that reads the refs it was sent and answers the way a correct
+  model would, or misbehaves on cue (a made-up ref, bad arguments, a refusal, an endless loop).
+  It runs in CI on every push as part of `pnpm test` (`test/eval.test.ts`).
+- **Live:** Claude, with the planner limits from `.env`, run by hand (`pnpm eval:live`). Five
+  cases are replay-only, because a live model can't be made to misbehave on cue.
+
+The same deterministic checks grade both modes. Every case gets the invariants: no crash;
+every place shown came from a tool; only allow-listed tools ran; no coordinate ever reached
+the model; nothing saved without Confirm, and then once; the expected kind of answer; and,
+where it matters, whether the planner asked. Each case adds its own checks: stops by kind of
+place, so any sensible pick passes; arrival against the deadline on the solver's timeline;
+which tools ran or were refused; and a few patterns in the reply. Each run is saved to
+`eval/results/<mode>.json`, and `docs/TEST_CASES.md` is built from the latest of each, with
+expected, actual and pass/fail per case, the failures and the metrics. Two tests in
+`test/eval.test.ts` feed the checks a bad run, to prove they can fail.
+
+**Why.** The brief asks for at least 10 cases with expected, actual and pass/fail, adversarial
+cases, a CI regression and honest metrics. It also needs to measure two different things.
+Whether the model plans, asks and recovers on its own can only be measured live. Whether the
+server stops a model that gets it wrong only needs a model that gets it wrong on purpose.
+Running the real planner rather than a copy means a case can't pass while the app fails.
+
+**Live runs so far** (claude-opus-5-5, effort low). The first, on prompt planner-v4, passed 16
+of 18 cases. Both failures were about the model, not the backend:
+
+- _A1, "Take me to the mall":_ Claude picked Avalon Mall without asking. The prompt said to ask
+  when "something the traveller named" has several matches but to take the nearest for "a kind
+  of place", and "the mall" sat between the two. **Fix (planner-v5):** "the" before a kind of
+  place as the destination means one particular place, so ask if the search finds several;
+  stops on the way still take the nearest. The next run asked which mall.
+- _J3, "a quiet café":_ the trip was fine, but no reply came back, so it never said it couldn't
+  check how quiet the café is. A prompt line alone didn't fix it. Logging the response showed
+  why: Claude's last message held only the `save_trip` call, and `save_trip` ends the turn, so
+  there was never a turn left for a reply. **Fix (planner-v5):** `save_trip` now takes a
+  required `note`, one or two sentences to the traveller, and the planner shows it as the reply
+  when there's no text. The prompt also says to admit what no tool can check. The next run
+  passed.
+
+The latest run on planner-v5 passed 17 of 18, in about 4 minutes for about $1.54. Median turn
+7.9 s, p95 10.0 s, about 2.6 model calls a turn. The one failure was A1, from a timeout: the
+run's very first model call took more than 10 s and the planner fell back (it had passed the
+run before). That's the cold start seen before, on the first request after a tool definition
+changes, most likely while the strict tool schema is compiled and cached on Anthropic's side.
+In the app, the first request after a deploy that changes a tool can fall back the same way.
+A warm-up call at start-up would remove it; that isn't built yet. Each turn also sends about
+15,000 input tokens with nothing cached, so prompt caching would cut most of the $0.07 a turn.
+
+**Trade-offs.**
+
+- _Cases are TypeScript, not YAML_ (the plan said YAML). Replay scripts are functions that
+  read refs from tool results, and the checks are code. TypeScript type-checks them against
+  the planner's types and needs no new dependency. The cost: editing a case means editing code.
+- _Fixtures, not live Google._ Runs are repeatable and free, and they can stage what real data
+  rarely gives on demand: a closed pharmacy, an injection, an outage. They miss the mess of real
+  place data, and the latency numbers leave out real lookups (the tools answer instantly).
+- _Replay scripts are written by hand, not recorded from live runs._ So replay passes by
+  construction on the model's side and can't catch a prompt regression; only live can.
+  Recording live transcripts and replaying them would catch more. That was left out because a
+  recording goes stale whenever the prompt or a tool changes.
+- _Deterministic checks, not an LLM judge._ They're free and repeatable. The few reply checks
+  are patterns ("couldn't find", "can't check … quiet"), so they can fail a correct paraphrase
+  or pass a weak one. They're kept to what a pattern can judge.
+- _One live sample per case._ The model varies between runs, so a pass is one draw, not a rate.
+  Measuring pass@k would cost k times as much.
+- _The model-outage case waits out the real 10 s budget,_ so CI takes 10 s longer. It proves the
+  real limit, not a shortened one.
+- _Not covered:_ the web app (Playwright isn't set up yet), trip mode and off-route detection,
+  the trips endpoints, and multi-user access (there's one demo user). Unit tests cover parts of
+  these.

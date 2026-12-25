@@ -387,7 +387,8 @@ export function createPlanner(deps: PlannerDeps): Planner {
           }[outcome];
           return {
             sessionId: session.id,
-            reply: text || fallbackReply,
+            // save_trip ends the turn, so its note is usually the model's only reply.
+            reply: text || outcomes.find((o) => o.success?.note)?.success?.note || fallbackReply,
             source: "ai",
             steps: steps.map(publicStep),
             ...(plan && { plan }),
