@@ -2,7 +2,8 @@
 
 This describes the code as it is now. The full target design is in
 [DEVELOPMENT_PLAN.md §4](DEVELOPMENT_PLAN.md#4-architecture); what is still missing is listed
-at the end under [Not built yet](#not-built-yet).
+at the end under [Not built yet](#not-built-yet). How the model is used (settings, prompt,
+latency, cost, weaknesses) is in [AI_DESIGN.md](AI_DESIGN.md).
 
 ## Components
 
