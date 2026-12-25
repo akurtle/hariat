@@ -113,6 +113,12 @@ sequenceDiagram
   Google Places' along-route search with the route's polyline, or with Photon, a search
   around the route's midpoint sorted by distance to the path. If routing is down, the straight
   line between the ends stands in. See DECISIONS 32.
+- **Roads to avoid go to Google.** "No tolls" or "avoid the highway" goes into the plan's
+  `avoid` (driving only), and every route for the plan asks Google Routes to avoid those
+  roads. Google reports whether a route still has tolls, so the card checks that; it says
+  nothing about highways, so that check reads "couldn't check". Saved trips keep the avoids
+  for later routes. Route Matrix can't avoid, so the solver ranks on ordinary times and the
+  final route's own legs set the card's timeline. See DECISIONS 34.
 - **Constraints are solved by code.** The plan marks a deadline, a detour limit, opening
   hours, optional stops, order and objective as must or prefer. When it has any of them,
   `optimize_trip` runs the solver on Route Matrix times, and `save_trip` must propose exactly
@@ -231,7 +237,7 @@ These are in the plan but not in the code. Nothing in the app claims them.
   numbers, not meaning (DECISIONS 30). Steps are streamed, but the reply text isn't streamed
   token by token (DECISIONS 31).
 - **The rest of capability B:** budget, accessibility, fuel or charging type, energy use and
-  scenic routes; the destination's own opening hours; a "leave at" time instead of now.
+  scenic routes; avoiding ferries, and an avoid toggle in the Directions form; the destination's own opening hours; a "leave at" time instead of now.
 - **Preferences, accounts and auth.** Saved trips belong to one demo user, and the trips
   endpoints have no sign-in in front of them. Trip-mode progress isn't saved (a reload loses
   which stops were reached), and there's no re-planning of a trip in progress yet.

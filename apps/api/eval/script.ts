@@ -104,6 +104,7 @@ export interface PlanOpts {
   arriveBy?: string;
   openOnArrival?: "must" | "prefer" | "ignore";
   objective?: "fastest" | "fewest_stops";
+  avoid?: ("tolls" | "highways")[];
 }
 
 export const draftPlan = (slots: ReturnType<typeof slot>[], o: PlanOpts = {}) =>
@@ -117,6 +118,7 @@ export const draftPlan = (slots: ReturnType<typeof slot>[], o: PlanOpts = {}) =>
       arrive_by: o.arriveBy ? { time: o.arriveBy, strength: "must" } : null,
       max_detour_minutes: null,
       open_on_arrival: o.openOnArrival ?? "ignore",
+      avoid: o.avoid ?? [],
     },
     objective: o.objective ?? "fastest",
   });

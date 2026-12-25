@@ -1,5 +1,6 @@
 import {
   roundLatLng,
+  RouteAvoid,
   TravelMode,
   type SavedTrip,
   type SavedTripSummary,
@@ -29,6 +30,8 @@ const LIST_LIMIT = 50;
  */
 const StoredPlan = z.object({
   mode: TravelMode,
+  // Trips saved before avoiding roads existed have none.
+  avoid: z.array(RouteAvoid).default([]),
   stops: z
     .array(
       z.object({
@@ -91,6 +94,7 @@ export function createDbTripStore(db: Db): TripStore {
       title: row.title ?? "Trip",
       status: row.status as TripStatus,
       mode: plan.data.mode,
+      avoid: plan.data.avoid,
       stops: stopsOf(plan.data),
       planned: {
         distanceMeters: plan.data.route.distanceMeters,

@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { FallbackReason, PlaceHours } from "./chat";
 import { CHAT_LIMITS } from "./chat";
 import { LatLng } from "./geo";
-import { TravelMode, type RouteLeg } from "./route";
+import { RouteAvoid, TravelMode, type RouteLeg } from "./route";
 
 /**
  * The AI trip planner's API. The model proposes; the server validates every
@@ -98,6 +98,8 @@ export const TripConstraints = z
       .nullable(),
     /** Stops should be open when the traveller gets there (and stay open for the visit). */
     open_on_arrival: z.enum(["must", "prefer", "ignore"]),
+    /** Roads to stay off when driving ("no tolls", "avoid the highway"); empty if not asked. */
+    avoid: z.array(RouteAvoid).max(2).default([]),
   })
   .strict();
 export type TripConstraints = z.infer<typeof TripConstraints>;
@@ -154,6 +156,11 @@ export const TripDraft = z
       (first.source === "here" || first.query?.toLowerCase() === last.query?.toLowerCase());
     // A round trip (back to the start) is fine, but only with somewhere to go in between.
     if (same && slots.length === 2) issue("origin and destination are the same place");
+    const { avoid } = draft.constraints;
+    if (new Set(avoid).size !== avoid.length) issue("constraints.avoid lists something twice");
+    if (avoid.length > 0 && draft.mode !== "drive") {
+      issue("constraints.avoid applies to driving only; leave it empty for this mode");
+    }
   });
 export type TripDraft = z.infer<typeof TripDraft>;
 
@@ -213,6 +220,10 @@ export interface TripProposal {
   dwellMinutes: number;
   status: "pending" | "confirmed" | "rejected" | "expired";
   expiresAt: string;
+  /** Roads the route was asked to stay off; kept with the saved trip for re-routing. */
+  avoid: RouteAvoid[];
+  /** One check per road avoided: whether the route stays off it, as far as Google says. */
+  avoidChecks: ConstraintCheck[];
   /** When the solver chose the stops and order: timings, constraint checks and why. */
   solution?: TripSolution;
 }

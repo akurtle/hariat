@@ -240,6 +240,8 @@ export function createWorld(opts: WorldOptions = {}) {
       legs,
       path: req.stops,
       warnings: ["SIMULATED travel times (evaluation fixtures)"],
+      // No toll roads in the fixture world: a route that avoids them has none.
+      ...(req.mode === "drive" && req.avoid?.includes("tolls") && { tolls: false }),
     };
   };
 

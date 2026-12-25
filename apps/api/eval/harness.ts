@@ -627,6 +627,21 @@ export const picks = (name: string): Check => ({
   },
 });
 
+/** The proposal was routed avoiding exactly these roads, with a check on the card for each. */
+export const avoidsRoads = (...roads: ("tolls" | "highways")[]): Check => ({
+  label: `Routes avoiding ${roads.join(" and ")}`,
+  kind: "outcome",
+  run: (r) => {
+    const p = r.final?.proposal;
+    if (!p) return "no proposal";
+    const got = [...p.avoid].sort().join(",");
+    if (got !== [...roads].sort().join(",")) return `avoid: [${got}]`;
+    const labels = p.avoidChecks.map((c) => c.label);
+    const missing = roads.filter((a) => !labels.some((l) => l.toLowerCase().includes(a)));
+    return missing.length === 0 ? null : `no check on the card for ${missing.join(", ")}`;
+  },
+});
+
 /** A search ran along the route (search_nearby_places with on_the_way). */
 export const searchedOnTheWay = (): Check => ({
   label: "Searches along the route",

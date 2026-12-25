@@ -1257,3 +1257,106 @@ describe("planner: searching on the way", () => {
     expect(errors).toEqual(["invalid_args", "plan_mismatch"]);
   });
 });
+
+describe("planner: avoiding tolls and highways", () => {
+  const avoidPlan = (avoid: string[], mode = "drive") =>
+    toolUse("draft_plan", {
+      summary: "Test trip",
+      mode,
+      slots: [slot("s1", "origin", "here"), slot("s2", "destination", "named", "Signal Hill")],
+      ...NO_CONSTRAINTS,
+      constraints: { ...NO_CONSTRAINTS.constraints, avoid },
+    });
+  const hillRefs = (m: Msg[]) => ["here", refOf(m, "Signal Hill")];
+
+  it("routes avoiding them, tells the model about tolls, and puts a check on the card for each", async () => {
+    let sent: Msg[] = [];
+    const model = scripted(
+      () => [
+        avoidPlan(["tolls", "highways"]),
+        toolUse("geocode_place", { slot: "s2", query: "Signal Hill" }),
+      ],
+      (m) => [toolUse("compute_route", { stop_refs: hillRefs(m), mode: "drive" })],
+      (m) => {
+        sent = m;
+        return [
+          toolUse("save_trip", {
+            title: "Hill",
+            stop_refs: hillRefs(m),
+            mode: "drive",
+            note: null,
+          }),
+        ];
+      },
+    );
+    const { planner, route } = setup(model);
+    route.mockImplementation(async (req) => ({ ...fakeRoute(req), tolls: true }));
+    const res = await planner.turn({ message: "Signal Hill, no tolls or highways", here: HERE });
+
+    expect(route).toHaveBeenCalledTimes(1); // save_trip reused the cached route
+    expect(route.mock.calls[0]![0].avoid).toEqual(["tolls", "highways"]);
+    const computed = results(sent).find((r) => r.body.stop_refs)!.body;
+    expect(computed).toMatchObject({ avoiding: ["tolls", "highways"], has_tolls: true });
+    expect(res.proposal?.avoid).toEqual(["tolls", "highways"]);
+    expect(res.proposal?.avoidChecks).toEqual([
+      expect.objectContaining({ label: "Avoid tolls", status: "missed", strength: "prefer" }),
+      expect.objectContaining({ label: "Avoid highways", status: "unknown" }),
+    ]);
+  });
+
+  it("marks tolls met when the route has none, and sends no avoid when none was asked", async () => {
+    const run = async (avoid: string[]) => {
+      const model = scripted(
+        () => [avoidPlan(avoid), toolUse("geocode_place", { slot: "s2", query: "Signal Hill" })],
+        (m) => [
+          toolUse("save_trip", {
+            title: "Hill",
+            stop_refs: hillRefs(m),
+            mode: "drive",
+            note: null,
+          }),
+        ],
+      );
+      const { planner, route } = setup(model);
+      route.mockImplementation(async (req) => ({
+        ...fakeRoute(req),
+        ...(req.avoid?.includes("tolls") && { tolls: false }),
+      }));
+      const res = await planner.turn({ message: "Signal Hill", here: HERE });
+      return { res, req: route.mock.calls[0]![0] };
+    };
+    const tolls = await run(["tolls"]);
+    expect(tolls.res.proposal?.avoidChecks).toEqual([
+      expect.objectContaining({ label: "Avoid tolls", status: "met" }),
+    ]);
+    const none = await run([]);
+    expect(none.req).not.toHaveProperty("avoid");
+    expect(none.res.proposal?.avoidChecks).toEqual([]);
+  });
+
+  it("refuses avoid for a walk, and re-routes when a revised plan drops it", async () => {
+    let first: Msg[] = [];
+    const model = scripted(
+      () => [avoidPlan(["highways"], "walk")],
+      (m) => {
+        first = m;
+        return [
+          avoidPlan(["highways"]),
+          toolUse("geocode_place", { slot: "s2", query: "Signal Hill" }),
+        ];
+      },
+      (m) => [toolUse("compute_route", { stop_refs: hillRefs(m), mode: "drive" })],
+      () => [avoidPlan([])],
+      (m) => [toolUse("compute_route", { stop_refs: hillRefs(m), mode: "drive" })],
+      () => [text("Done.")],
+    );
+    const { planner, route } = setup(model);
+    await planner.turn({ message: "Walk to Signal Hill, no highways", here: HERE });
+
+    const refused = results(first)[0]!;
+    expect(refused.isError).toBe(true);
+    expect(JSON.stringify(refused.body)).toMatch(/driving only/);
+    // Same stops, different avoids: two routes, not one from the cache.
+    expect(route.mock.calls.map((c) => c[0].avoid)).toEqual([["highways"], undefined]);
+  });
+});

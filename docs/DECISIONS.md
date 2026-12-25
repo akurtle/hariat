@@ -887,3 +887,62 @@ Routes, with fault injection on, a four-call plan streamed its 19 events over 9.
 - _The ordering inside a batch costs a little time._ Geocode calls run before an on-the-way
   search instead of in parallel with it, which adds one geocode latency (a few hundred ms) to
   that batch. Batches without an on-the-way search run as before.
+
+## 34. "No tolls" and "avoid the highway" go into the plan, and Google routes around them
+
+**Decision.**
+
+- **A list in the plan's constraints.** `TripConstraints.avoid` holds `"tolls"` and/or
+  `"highways"`, empty unless the traveller asked. It's for driving only: a walk or a cycle with
+  anything in it fails `draft_plan` with "applies to driving only", and the model revises.
+- **Google Routes does the avoiding.** Every route for the plan (`compute_route`, `save_trip`,
+  the route an on-the-way search runs along) sends `routeModifiers` (`avoidTolls`,
+  `avoidHighways`). The session's route cache is keyed by the avoids too, so a revised plan
+  that drops one gets a new route.
+- **Tolls are checked, highways aren't.** When tolls are avoided, the request also asks for
+  `extraComputations: ["TOLLS"]` and `routes.travelAdvisory.tollInfo`. Google sets `tollInfo`
+  only when the route has tolls, so `Route.tolls` is true or false. Nothing in a Routes
+  response says whether a route uses a highway.
+- **A check per road on the card.** The proposal carries `avoid` and `avoidChecks`, shown with
+  the solver's checks (or alone, when there's no solver). "Avoid tolls" is met or missed from
+  `tollInfo`. "Avoid highways" is always "couldn't check". Both are marked prefer, because
+  Google avoids them "where reasonable", not always. The model hears `avoiding` and
+  `has_tolls` from `compute_route`, and the prompt tells it never to say a route has no
+  highways.
+- **Saved trips keep it.** The stored plan has `avoid`, so a reopened trip and trip mode's
+  re-routes (`POST /api/route`, which now accepts `avoid`) avoid the same roads. Trips saved
+  before this read as avoiding nothing.
+
+**Why.**
+
+- _It's what Google offers._ Route modifiers are the provider's own way to do this, and the
+  route on the map is the one Google drew with them. Working out toll roads ourselves would
+  mean road data we don't have.
+- _Say what was checked._ Google's own docs say a modifier "does not necessarily eliminate
+  routes that include the restricted feature". So the card reports what the response shows
+  (tolls) and says plainly what it can't show (highways), and the model is told not to fill
+  the gap.
+- _No strength._ Every other constraint has must or prefer. Here a must would have nothing to
+  act on: Google has already avoided the road where it reasonably could, and there's no other
+  route to try. So the plan only says which roads, and the checks are prefers.
+
+**Measured.** Replay eval: 28 of 28 passed. The new B9 ("Drive me to Signal Hill, but stay
+off the highway") passes only if the proposal was routed avoiding highways, the card has a
+check for it, and the reply doesn't claim the route has none. Not run live yet: the API
+account is out of credit (DECISIONS 32).
+
+**Trade-offs.**
+
+- _The solver doesn't see the avoids._ Route Matrix doesn't support avoiding ("Avoiding route
+  features is not supported by the Compute Route Matrix feature"), so the solver ranks options
+  on ordinary travel times. `save_trip` recomputes the timeline and checks on the final route's
+  own legs, which do avoid the roads, so the card is right. But a tight deadline could pass in
+  the solver and then show as missed on the card.
+- _Avoiding tolls costs more per route._ Toll computation is billed at a higher rate, so it's
+  requested only when the traveller avoids tolls.
+- _One more required field in `draft_plan`._ It's required, not optional, for the same
+  latency reason as `on_the_way` (DECISIONS 32). An empty list is a few output tokens.
+- _Not in the Directions form yet._ `POST /api/route` accepts `avoid`, but the manual form has
+  no toggle for it. That's a small change if it's wanted.
+- _Ferries are left out._ Google can avoid them too, but only the route's steps would show
+  whether one is used. That would mean asking for every step on every route.

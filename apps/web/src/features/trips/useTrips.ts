@@ -84,7 +84,11 @@ export function useTrips(active: boolean): TripsState {
         if (openId.current !== id) return;
         setTrip(t);
         setLoadingRoute(true);
-        return fetchRoute({ stops: t.stops.map(({ lat, lng }) => ({ lat, lng })), mode: t.mode })
+        return fetchRoute({
+          stops: t.stops.map(({ lat, lng }) => ({ lat, lng })),
+          mode: t.mode,
+          ...(t.avoid.length > 0 && { avoid: t.avoid }),
+        })
           .then((r) => openId.current === id && setRoute(r))
           .catch((err: unknown) => openId.current === id && setRouteError(message(err)))
           .finally(() => setLoadingRoute(false));

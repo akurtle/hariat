@@ -282,6 +282,8 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
       dwellMinutes: 15,
       status: "pending",
       expiresAt: new Date().toISOString(),
+      avoid: ["tolls"],
+      avoidChecks: [],
     });
 
     const [demo] = await database.db
@@ -317,6 +319,8 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
     // "Your location" is coarsened in the stored plan too; named places keep full precision.
     expect(plan.stops[0]).toMatchObject({ lat: 47.562, lng: -52.713 });
     expect(plan.stops[2]).toMatchObject({ lat: 47.5613, lng: -52.7539 });
+    // The roads avoided are kept, so the saved trip is routed the same way later.
+    expect(await createDbTripStore(database.db).get(tripId)).toMatchObject({ avoid: ["tolls"] });
   });
 
   it("claims an Idempotency-Key with the trip and replays it instead of saving twice", async () => {
@@ -362,6 +366,8 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
       dwellMinutes: 15,
       status: "pending" as const,
       expiresAt: new Date().toISOString(),
+      avoid: [],
+      avoidChecks: [],
     };
     expect(await lookup(key)).toBeUndefined();
 
@@ -425,6 +431,8 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
       dwellMinutes: 0,
       status: "pending",
       expiresAt: new Date().toISOString(),
+      avoid: [],
+      avoidChecks: [],
     });
     createdTrips.push(tripId);
 
@@ -439,6 +447,12 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
     // A named origin comes back exact (from the stored plan), not the trip row's ~100 m copy.
     expect(trip!.stops[0]).toMatchObject({ lat: 47.5613, lng: -52.7539, isDeviceLocation: false });
     expect(trip!.planned).toEqual({ distanceMeters: 6000, durationSeconds: 4500, dwellMinutes: 0 });
+    // A trip saved before avoiding roads existed has no avoid in its plan: it reads as none.
+    await database.db
+      .update(tripRevisions)
+      .set({ plan: sql`${tripRevisions.plan} - 'avoid'` })
+      .where(eq(tripRevisions.tripId, tripId));
+    expect((await store.get(tripId))!.avoid).toEqual([]);
 
     expect((await store.setStatus(tripId, "active"))!.status).toBe("active");
     const done = await store.setStatus(tripId, "completed");

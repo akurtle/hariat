@@ -2,7 +2,7 @@ import type { TripProposal } from "@hariat/shared";
 import { stopColor, pinLetter } from "@/features/places/pins";
 import { formatDistance, formatDuration } from "@/lib/format";
 import type { ProposalState } from "../useChat";
-import { clockTime, OPENING_LABEL, SolutionDetails } from "./SolutionDetails";
+import { CheckList, clockTime, OPENING_LABEL, SolutionDetails } from "./SolutionDetails";
 
 interface Props {
   proposal: TripProposal;
@@ -67,7 +67,15 @@ export function ProposalCard({ proposal, state, onConfirm, onReject, onOpenTrips
         {formatDistance(route.distanceMeters)}
         {traffic && ` · ${traffic}`}
       </p>
-      {solution && <SolutionDetails solution={solution} />}
+      {solution ? (
+        <SolutionDetails solution={solution} extraChecks={proposal.avoidChecks} />
+      ) : (
+        proposal.avoidChecks.length > 0 && (
+          <div className="solution">
+            <CheckList checks={proposal.avoidChecks} />
+          </div>
+        )
+      )}
       {route.warnings.map((w) => (
         <p key={w} className="notice">
           {w}
