@@ -12,10 +12,20 @@ export function sendPlan(body: PlanRequest): Promise<PlanResponse> {
   return postJson<PlanResponse>("/api/plan", body, { timeoutMs: config.chatTimeoutMs });
 }
 
-export function confirmProposal(id: string, body: ProposalAction): Promise<ConfirmResponse> {
+/**
+ * Saves a proposed trip. Send the same idempotencyKey when retrying the same
+ * confirm: the server then answers with the trip it already saved instead of
+ * saving a second one.
+ */
+export function confirmProposal(
+  id: string,
+  body: ProposalAction,
+  idempotencyKey: string,
+): Promise<ConfirmResponse> {
   return postJson<ConfirmResponse>(`/api/plan/proposals/${id}/confirm`, body, {
     timeoutMs: 10_000,
     service: "the server",
+    headers: { "Idempotency-Key": idempotencyKey },
   });
 }
 

@@ -18,7 +18,7 @@ Built for the Hariat Technologies Associate AI Engineer assessment (see [Status]
 | Stop durations                                       | **Estimates** from a fixed table (coffee 15 min, fuel 10 min, …), labelled as estimates.                                                                                                    |
 | Saved trips                                          | **Real** rows in Postgres, listed in the **Trips** tab, but owned by a shared **demo user** until sign-in exists.                                                                           |
 | Starting a trip                                      | **Google Maps** (real turn-by-turn), or **trip mode** in the app: real position and live re-routing, but arrival is judged by a 75 m radius and there's no voice guidance.                  |
-| Your location                                        | **Real**, from the browser, only after you tap the locate button.                                                                                                                           |
+| Your location                                        | **Real**, from the browser, after you tap the locate button or **Use my location**. Used without asking only if you allowed it before and a trip needs a start.                             |
 | Routes, travel times, traffic                        | **Real** from the Google Routes API when `ROUTING_PROVIDER=google` (traffic-aware when driving), drawn on the map from the Directions tab. Off by default.                                  |
 | Constraints (deadline, detour, opening hours, order) | **Computed** by a deterministic solver on Google Route Matrix times; Claude only reads them from your message. Traffic is a snapshot at departure.                                          |
 
@@ -52,21 +52,24 @@ Every setting is listed in [.env.example](.env.example) with its default.
 
 ## Scripts
 
-| Command             | What it does                                               |
-| ------------------- | ---------------------------------------------------------- |
-| `pnpm dev`          | API and web app with reload                                |
-| `pnpm test`         | Unit and route tests (no database needed)                  |
-| `pnpm test:int`     | Database tests against the local Postgres, as the app role |
-| `pnpm lint`         | ESLint                                                     |
-| `pnpm format:check` | Prettier                                                   |
-| `pnpm typecheck`    | TypeScript in every package                                |
-| `pnpm build`        | Typecheck and build                                        |
-| `pnpm db:setup`     | Start Postgres and migrate                                 |
-| `pnpm db:verify`    | Prove the least-privilege role setup (13 checks)           |
-| `pnpm db:reset`     | Delete the database volume and start fresh                 |
+| Command             | What it does                                                    |
+| ------------------- | --------------------------------------------------------------- |
+| `pnpm dev`          | API and web app with reload                                     |
+| `pnpm test`         | Unit and route tests (no database needed)                       |
+| `pnpm test:int`     | Database tests against the local Postgres, as the app role      |
+| `pnpm eval`         | Planner evaluation, scripted model; writes docs/TEST_CASES.md   |
+| `pnpm eval:live`    | The same cases with Claude (needs the key; costs a few dollars) |
+| `pnpm lint`         | ESLint                                                          |
+| `pnpm format:check` | Prettier                                                        |
+| `pnpm typecheck`    | TypeScript in every package                                     |
+| `pnpm build`        | Typecheck and build                                             |
+| `pnpm db:setup`     | Start Postgres and migrate                                      |
+| `pnpm db:verify`    | Prove the least-privilege role setup (13 checks)                |
+| `pnpm db:reset`     | Delete the database volume and start fresh                      |
 
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs all of these on every push
-and pull request, including the database checks.
+and pull request, including the database checks, except the live eval. The replay eval runs
+inside `pnpm test`.
 
 ## Layout
 
@@ -137,7 +140,10 @@ and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
 
 ## Privacy and security
 
-- Location is asked for only on tap and held in memory. Once you've shared it, it goes to
+- Location is asked for only when you tap the locate button or **Use my location** (offered
+  when you ask for a trip without saying where from). If you allowed it on an earlier visit,
+  that offer uses it without asking; if you blocked it, the app doesn't ask. It's held in
+  memory. Once you've shared it, it goes to
   the server with planner messages (and with a Directions route that starts there), so routes
   can start from it. The model only ever sees the ref `here`, never the coordinates. It isn't
   logged; it's stored only as part of a trip you confirm, rounded to about 100 m. In trip mode
@@ -165,13 +171,15 @@ and capability B phase 1: must/prefer constraints solved by code: deadline, deto
 hours via Google Places, optional stops, order, fastest or fewest stops, with explanations and
 relax options when nothing fits;
 place registry, argument validation,
-bounded retries, fault injection, clarification, confirmation before saving, fallback to the
+bounded retries, fault injection, clarification, confirmation before saving with an
+Idempotency-Key, a check that the reply's numbers came from the tools, fallback to the
 Directions form), saved trips (list, live-traffic route, Start in Google Maps, trip mode,
 delete), the manual Directions form with routes and ETAs on the map, Google Routes,
 place search, location on request, Postgres with least-privilege roles, per-step traces,
-217 tests (205 unit, 12 against Postgres).
+an evaluation of 25 planner cases (replay in CI, live with Claude: 19 of 19 passed, see
+[docs/TEST_CASES.md](docs/TEST_CASES.md)), 273 tests (260 unit, 13 against Postgres).
 
 Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): streaming planner steps to
 the browser, the rest of the constraints (budget, accessibility, fuel/charging type, energy use,
-scenic), re-planning a trip in progress, the
-evaluation harness with ≥10 planner cases, and prompt-injection tests.
+scenic), re-planning a trip in progress, Playwright tests of the web app, and the security
+and privacy write-up.

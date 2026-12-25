@@ -62,6 +62,9 @@ export function ChatView({ chat, onPrefill, onOpenTrips }: Props) {
                     selectedKey={chat.selectedKey}
                     onSelect={(pinKey) => chat.select(turn.id, pinKey)}
                     onChoose={(text) => void chat.send(text)}
+                    locating={chat.locating}
+                    locationAccess={chat.locationAccess}
+                    onShareLocation={() => void chat.shareLocation()}
                     proposalState={chat.proposalState}
                     onConfirm={(p) => void chat.confirm(p)}
                     onReject={(p) => void chat.reject(p)}

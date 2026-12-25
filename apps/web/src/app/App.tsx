@@ -37,7 +37,7 @@ export function App() {
   // The planner may start from "Your location", but only once the user has shared it.
   const here = location.position;
   const getHere = useCallback(() => here, [here]);
-  const chat = useChat(getCenter, getHere);
+  const chat = useChat(getCenter, getHere, location.locate);
   const directions = useDirections();
   const trips = useTrips(view === "trips");
   const running = trips.screen === "running";

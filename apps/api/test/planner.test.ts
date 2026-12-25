@@ -4,7 +4,13 @@ import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app";
 import type { PlannerModel } from "../src/planner/model";
-import { createPlanner, type PlannerOptions, type TripSaver } from "../src/planner/service";
+import {
+  createPlanner,
+  IdempotencyReplay,
+  type PlannerOptions,
+  type PlannerTrace,
+  type TripSaver,
+} from "../src/planner/service";
 import { SessionStore } from "../src/planner/session";
 import { DWELL_MINUTES, TOOL_DEFINITIONS } from "../src/planner/tools";
 
@@ -161,15 +167,19 @@ function refOf(messages: Msg[], name: string): string {
 function setup(model: PlannerModel | undefined, overrides: Partial<PlannerOptions> = {}) {
   const saveTrip = vi.fn<TripSaver>(async () => "trip-1");
   const route = vi.fn(async (req: RouteRequest) => fakeRoute(req));
+  const traces: PlannerTrace[] = [];
   const planner = createPlanner({
     model,
     sessions: new SessionStore({ ttlMs: 60_000, maxSessions: 10 }),
     geocode: fakeGeocode,
     route,
     saveTrip,
+    trace: async (t) => {
+      traces.push(t);
+    },
     options: { ...OPTIONS, ...overrides },
   });
-  return { planner, saveTrip, route };
+  return { planner, saveTrip, route, traces };
 }
 
 /** The happy path: find the mall and a coffee stop, estimate, route, propose. */
@@ -197,6 +207,60 @@ const PLAN_STEPS: Step[] = [
 ];
 
 // ---------------------------------------------------------------------------
+
+describe("planner: numeric grounding of the reply", () => {
+  /** PLAN_STEPS, but the model's last reply is the given text. */
+  const planWithReply = (reply: string): Step[] => [
+    ...PLAN_STEPS.slice(0, 2),
+    (m) => [
+      text(reply),
+      toolUse("save_trip", {
+        title: "Coffee, then the mall",
+        stop_refs: ["here", refOf(m, "Jumping Bean"), refOf(m, "Avalon Mall")],
+        mode: "drive",
+      }),
+    ],
+  ];
+
+  it("keeps a reply whose numbers come from the tools", async () => {
+    const reply = `About 10 minutes of driving, plus ${DWELL_MINUTES.coffee} min for coffee.`;
+    const { planner, traces } = setup(scripted(...planWithReply(reply)));
+    const res = await planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
+    expect(res.reply).toBe(reply);
+    expect(traces.at(-1)!.replyCheck).toEqual({ numbers: 2, ungrounded: 0, replaced: false });
+  });
+
+  it("replaces a reply that states a travel time no tool returned, and keeps the proposal", async () => {
+    const { planner, traces } = setup(scripted(...planWithReply("It's a 40 minute drive.")));
+    const res = await planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
+    expect(res.reply).not.toContain("40");
+    expect(res.reply).toMatch(/Confirm it to save it/);
+    expect(res.proposal?.route.durationSeconds).toBe(600);
+    expect(traces.at(-1)!.replyCheck).toEqual({ numbers: 1, ungrounded: 1, replaced: true });
+  });
+
+  it("checks a clarification question the same way", async () => {
+    const model = scripted(
+      () => [COFFEE_PLAN(), toolUse("search_nearby_places", { slot: "s2", query: "coffee" })],
+      (m) => [
+        toolUse("ask_clarification", {
+          question: "Jumping Bean is 3 km away. That one?",
+          option_refs: [refOf(m, "Jumping Bean")],
+          offer_location: false,
+        }),
+      ],
+    );
+    const res = await setup(model).planner.turn({ message: "Coffee then the mall", here: HERE });
+    expect(res.clarification?.question).toBe("Which of these did you mean?");
+    expect(res.reply).toBe("Which of these did you mean?");
+  });
+
+  it("treats a time the traveller gave as grounded", async () => {
+    const model = scripted(() => [text("Sure, I'll plan for arriving by 5 pm. Where from?")]);
+    const res = await setup(model).planner.turn({ message: "Get me to the mall by 5" });
+    expect(res.reply).toBe("Sure, I'll plan for arriving by 5 pm. Where from?");
+  });
+});
 
 describe("planner: multi-step plan and confirmation", () => {
   it("plans across several tool calls and proposes a trip built only from tool results", async () => {
@@ -448,6 +512,48 @@ describe("planner: the backend validates every tool call", () => {
   });
 });
 
+describe("planner: offering to share the location", () => {
+  const askStart = (offer: boolean) => () => [
+    toolUse("ask_clarification", {
+      question: "Where will you be starting from?",
+      option_refs: [],
+      offer_location: offer,
+    }),
+  ];
+
+  it('offers it when a plan needed "here" and none was shared', async () => {
+    const model = scripted(() => [HILL_PLAN()], askStart(false));
+    const res = await setup(model).planner.turn({ message: "Take me to Signal Hill" });
+    expect(res.clarification?.question).toMatch(/starting from/);
+    expect(res.askLocation).toBe(true);
+  });
+
+  it("offers it when the model asks for the start before drafting", async () => {
+    const res = await setup(scripted(askStart(true))).planner.turn({ message: "Signal Hill" });
+    expect(res.askLocation).toBe(true);
+  });
+
+  it("offers it when the model answers in plain text after the plan was refused", async () => {
+    const model = scripted(
+      () => [HILL_PLAN()],
+      () => [text("Where are you starting from?")],
+    );
+    const res = await setup(model).planner.turn({ message: "Take me to Signal Hill" });
+    expect(res.askLocation).toBe(true);
+  });
+
+  it("doesn't offer it for other questions, or once a location is shared", async () => {
+    const other = await setup(scripted(askStart(false))).planner.turn({ message: "x" });
+    expect(other.askLocation).toBeUndefined();
+
+    const shared = await setup(scripted(askStart(true))).planner.turn({
+      message: "x",
+      here: HERE,
+    });
+    expect(shared.askLocation).toBeUndefined();
+  });
+});
+
 describe("planner: the typed plan comes first", () => {
   /** Runs one batch of calls as the model's first step and returns their results. */
   async function firstResults(calls: Block[], here = true) {
@@ -507,7 +613,7 @@ describe("planner: the typed plan comes first", () => {
 
   it('rejects "here" when the traveller hasn\'t shared their location', async () => {
     const [r] = await firstResults([HILL_PLAN()], false);
-    expect(r).toMatchObject({ isError: true, body: { error: "invalid_plan" } });
+    expect(r).toMatchObject({ isError: true, body: { error: "needs_location" } });
     expect(r!.body.message).toMatch(/hasn't shared their location/);
   });
 
@@ -738,6 +844,7 @@ describe("planner HTTP endpoints", () => {
     const id = "00000000-0000-4000-8000-000000000000";
     const res = await request(app)
       .post(`/api/plan/proposals/${id}/confirm`)
+      .set("Idempotency-Key", "test-key-0001")
       .send({ sessionId: id });
     expect(res.status).toBe(404);
     expect(res.body.error).toMatch(/no longer available/);
@@ -752,9 +859,117 @@ describe("planner HTTP endpoints", () => {
     const proposal = plan.body.proposal as TripProposal;
     const res = await request(app)
       .post(`/api/plan/proposals/${proposal.id}/confirm`)
+      .set("Idempotency-Key", "test-key-0002")
       .send({ sessionId: plan.body.sessionId });
     expect(res.status).toBe(200);
     expect(res.body.tripId).toBe("trip-1");
     expect(saveTrip).toHaveBeenCalledOnce();
+    expect(saveTrip.mock.calls[0]![1]).toMatchObject({ key: "test-key-0002" });
+  });
+
+  it("confirm needs a valid Idempotency-Key header", async () => {
+    const app = createApp({ planner: setup(undefined).planner });
+    const id = "00000000-0000-4000-8000-000000000000";
+    const send = (key?: string) => {
+      const req = request(app).post(`/api/plan/proposals/${id}/confirm`);
+      return (key ? req.set("Idempotency-Key", key) : req).send({ sessionId: id });
+    };
+    expect((await send()).status).toBe(400);
+    expect((await send("short")).status).toBe(400);
+    expect((await send("has spaces in it")).status).toBe(400);
+    expect((await send("a-good-key-123")).status).toBe(404);
+  });
+});
+
+describe("planner: save_trip's note", () => {
+  it("is shown as the reply when the model writes no text", async () => {
+    const model = scripted(...PLAN_STEPS.slice(0, 2), (m) => [
+      toolUse("save_trip", {
+        title: "Coffee, then the mall",
+        stop_refs: ["here", refOf(m, "Jumping Bean"), refOf(m, "Avalon Mall")],
+        mode: "drive",
+        note: "Coffee first, then the mall.",
+      }),
+    ]);
+    const res = await setup(model).planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
+    expect(res.proposal).toBeDefined();
+    expect(res.reply).toBe("Coffee first, then the mall.");
+  });
+});
+
+describe("planner: idempotent confirm", () => {
+  const KEY = "confirm-key-0001";
+
+  it("confirms arriving together save once", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const saveTrip = vi.fn<TripSaver>(async () => {
+      await gate;
+      return "trip-1";
+    });
+    const planner = createPlanner({
+      model: scripted(...PLAN_STEPS),
+      sessions: new SessionStore({ ttlMs: 60_000, maxSessions: 10 }),
+      geocode: fakeGeocode,
+      route: async (r) => fakeRoute(r),
+      saveTrip,
+      options: OPTIONS,
+    });
+    const res = await planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
+    const a = planner.confirm(res.proposal!.id, res.sessionId, KEY);
+    const b = planner.confirm(res.proposal!.id, res.sessionId, KEY);
+    release();
+    expect((await a).tripId).toBe("trip-1");
+    expect((await b).tripId).toBe("trip-1");
+    expect(saveTrip).toHaveBeenCalledOnce();
+  });
+
+  it("replays a recorded confirmation after a restart, without the session", async () => {
+    const { planner, saveTrip } = setup(scripted(...PLAN_STEPS));
+    const res = await planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
+    const first = await planner.confirm(res.proposal!.id, res.sessionId, KEY);
+    const requestHash = (saveTrip.mock.calls[0]![1] as { requestHash: string }).requestHash;
+
+    // A new process: no sessions, but the key's response is in the database.
+    const recorded = { requestHash, response: { ...first, proposal: { ...first.proposal } } };
+    const restarted = createPlanner({
+      sessions: new SessionStore({ ttlMs: 60_000, maxSessions: 10 }),
+      geocode: fakeGeocode,
+      saveTrip,
+      findConfirmation: async (key) => (key === KEY ? recorded : undefined),
+      options: OPTIONS,
+    });
+    const again = await restarted.confirm(res.proposal!.id, res.sessionId, KEY);
+    expect(again.tripId).toBe("trip-1");
+    expect(saveTrip).toHaveBeenCalledOnce();
+
+    // The same key for a different proposal is a conflict, not a replay.
+    const other = "00000000-0000-4000-8000-000000000001";
+    await expect(restarted.confirm(other, res.sessionId, KEY)).rejects.toMatchObject({
+      kind: "idempotency_conflict",
+    });
+  });
+
+  it("replays when the saver finds the key already claimed", async () => {
+    const { planner } = setup(scripted(...PLAN_STEPS));
+    const res = await planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
+    const claimedElsewhere = createPlanner({
+      model: scripted(...PLAN_STEPS),
+      sessions: new SessionStore({ ttlMs: 60_000, maxSessions: 10 }),
+      geocode: fakeGeocode,
+      route: async (r) => fakeRoute(r),
+      saveTrip: async (_p, claim) => {
+        throw new IdempotencyReplay({
+          requestHash: claim!.requestHash,
+          response: { tripId: "trip-other-process", proposal: res.proposal! },
+        });
+      },
+      options: OPTIONS,
+    });
+    const mine = await claimedElsewhere.turn({ message: "Coffee then Avalon Mall", here: HERE });
+    const out = await claimedElsewhere.confirm(mine.proposal!.id, mine.sessionId, KEY);
+    expect(out.tripId).toBe("trip-other-process");
+    expect(out.proposal.id).toBe(mine.proposal!.id);
+    expect(out.proposal.status).toBe("confirmed");
   });
 });

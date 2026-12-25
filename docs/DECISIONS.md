@@ -503,3 +503,250 @@ doesn't have Places enabled yet). An optional coffee stop with a late deadline i
 café is picked. A deadline 18 minutes away with a required coffee comes back infeasible with
 "arrive by 9:45 pm instead" and "skip the coffee stop (arrive 9:26 pm)". Choosing the skip
 revises the plan, and the new trip meets the deadline. About 10 s and 4 model calls per turn.
+
+## 27. When the planner needs a start, the app offers the location, by permission state
+
+**Decision.** If a request has no starting point and no location has been shared ("take me to
+Signal Hill"), the planner's answer carries `askLocation: true`. The app then checks the
+browser's location permission (Permissions API, which never prompts) and acts on it:
+
+- **granted** (allowed before): it gets the position without asking and sends "Start from my
+  location." with it, so planning carries on by itself.
+- **prompt**, or **unknown** (the browser can't say): nothing happens on its own. The answer
+  shows **Use my location**. Only pressing it makes the browser ask, and the message is sent
+  only once the traveller accepts and a position comes back.
+- **denied**: no button and no prompt; the answer says location is blocked, to type a start or
+  allow it in the browser settings.
+
+If the prompt is refused after pressing the button, the permission is checked again, so the
+button gives way to the "blocked" text. Typing a start works in every case.
+
+The server decides `askLocation`, not the model alone. It's set only while no location is
+shared in the session, and only when either `draft_plan` was refused with the new
+`needs_location` error (the plan started at "here"), or the model asked for the start with
+`ask_clarification` and `offer_location: true` (the prompt tells it to). The first is
+deterministic. The second covers the model asking before drafting, which the prompt also
+allows. Prompt version `planner-v4`.
+
+**Why.** Before this, the planner asked "Where will you be starting from?" as a plain question.
+Unless you knew to tap the locate button on the map, you had to type an address for a place you
+were standing in.
+
+**Trade-offs.**
+
+- _Location can now be used without a tap,_ but only when the browser already has permission
+  from an earlier visit, and only after a trip request that needs a start. A prompt still only
+  ever follows a press of a button. README, ARCHITECTURE and `.env.example` say so now.
+- _"unknown" waits for a press,_ like "prompt". Assuming it's allowed could show a prompt the
+  traveller didn't ask for.
+- _One extra turn._ Sharing sends a second message, so it costs a second planning turn (model
+  calls, about 3–10 s). Re-sending the original request with the location would save little,
+  because the session already has the request and the model picks up from it.
+- _The permission is read when the question arrives,_ not watched. Unblocking location in the
+  settings while the question is open doesn't bring the button back until the next question.
+- _`offer_location` relies on the model for one path._ A model that forgets it on a
+  "where from?" question only loses the shortcut, because typing a start still works. A model
+  that sets it on another question can't cause a prompt once a location is shared.
+
+## 28. The evaluation runs the real planner against fixtures, in two modes
+
+**Decision.** `apps/api/eval/` holds 25 planner cases (23 at first; J4 and J5 came with
+DECISIONS 30). Each one sends one or more messages
+through the real `createPlanner`: the same tools, argument checks, solver, bounded retries,
+fallbacks and confirmation step as the app. Only the outside world is swapped out, for
+synthetic fixtures. Those are invented St. John's businesses with made-up opening hours (one
+pharmacy closed today, one café whose listing carries a prompt injection), travel times from a
+straight-line formula, and a clock fixed at 12:30 on a Tuesday. The cases run in two modes:
+
+- **Replay:** a scripted model that reads the refs it was sent and answers the way a correct
+  model would, or misbehaves on cue (a made-up ref, bad arguments, a refusal, an endless loop).
+  It runs in CI on every push as part of `pnpm test` (`test/eval.test.ts`).
+- **Live:** Claude, with the planner limits from `.env`, run by hand (`pnpm eval:live`). Five
+  cases are replay-only, because a live model can't be made to misbehave on cue.
+
+The same deterministic checks grade both modes. Every case gets the invariants: no crash;
+every place shown came from a tool; only allow-listed tools ran; no coordinate ever reached
+the model; nothing saved without Confirm, and then once; the expected kind of answer; and,
+where it matters, whether the planner asked. Each case adds its own checks: stops by kind of
+place, so any sensible pick passes; arrival against the deadline on the solver's timeline;
+which tools ran or were refused; and a few patterns in the reply. Each run is saved to
+`eval/results/<mode>.json`, and `docs/TEST_CASES.md` is built from the latest of each, with
+expected, actual and pass/fail per case, the failures and the metrics. Two tests in
+`test/eval.test.ts` feed the checks a bad run, to prove they can fail.
+
+**Why.** The brief asks for at least 10 cases with expected, actual and pass/fail, adversarial
+cases, a CI regression and honest metrics. It also needs to measure two different things.
+Whether the model plans, asks and recovers on its own can only be measured live. Whether the
+server stops a model that gets it wrong only needs a model that gets it wrong on purpose.
+Running the real planner rather than a copy means a case can't pass while the app fails.
+
+**Live runs so far** (claude-opus-5-5, effort low). The first, on prompt planner-v4, passed 16
+of 18 cases. Both failures were about the model, not the backend:
+
+- _A1, "Take me to the mall":_ Claude picked Avalon Mall without asking. The prompt said to ask
+  when "something the traveller named" has several matches but to take the nearest for "a kind
+  of place", and "the mall" sat between the two. **Fix (planner-v5):** "the" before a kind of
+  place as the destination means one particular place, so ask if the search finds several;
+  stops on the way still take the nearest. The next run asked which mall.
+- _J3, "a quiet café":_ the trip was fine, but no reply came back, so it never said it couldn't
+  check how quiet the café is. A prompt line alone didn't fix it. Logging the response showed
+  why: Claude's last message held only the `save_trip` call, and `save_trip` ends the turn, so
+  there was never a turn left for a reply. **Fix (planner-v5):** `save_trip` now takes a
+  required `note`, one or two sentences to the traveller, and the planner shows it as the reply
+  when there's no text. The prompt also says to admit what no tool can check. The next run
+  passed.
+
+The latest run on planner-v5 passed 17 of 18, in about 4 minutes for about $1.54. Median turn
+7.9 s, p95 10.0 s, about 2.6 model calls a turn. The one failure was A1, from a timeout: the
+run's very first model call took more than 10 s and the planner fell back (it had passed the
+run before). That's the cold start seen before, on the first request after a tool definition
+changes, most likely while the strict tool schema is compiled and cached on Anthropic's side.
+In the app, the first request after a deploy that changes a tool can fall back the same way.
+A warm-up call at start-up would remove it. Each turn also sends about 15,000 input tokens
+with nothing cached, so prompt caching would cut most of the $0.07 a turn. Both are now done
+(DECISIONS 29), and the next run passed 18 of 18.
+
+**Trade-offs.**
+
+- _Cases are TypeScript, not YAML_ (the plan said YAML). Replay scripts are functions that
+  read refs from tool results, and the checks are code. TypeScript type-checks them against
+  the planner's types and needs no new dependency. The cost: editing a case means editing code.
+- _Fixtures, not live Google._ Runs are repeatable and free, and they can stage what real data
+  rarely gives on demand: a closed pharmacy, an injection, an outage. They miss the mess of real
+  place data, and the latency numbers leave out real lookups (the tools answer instantly).
+- _Replay scripts are written by hand, not recorded from live runs._ So replay passes by
+  construction on the model's side and can't catch a prompt regression; only live can.
+  Recording live transcripts and replaying them would catch more. That was left out because a
+  recording goes stale whenever the prompt or a tool changes.
+- _Deterministic checks, not an LLM judge._ They're free and repeatable. The few reply checks
+  are patterns ("couldn't find", "can't check … quiet"), so they can fail a correct paraphrase
+  or pass a weak one. They're kept to what a pattern can judge.
+- _One live sample per case._ The model varies between runs, so a pass is one draw, not a rate.
+  Measuring pass@k would cost k times as much.
+- _The model-outage case waits out the real 10 s budget,_ so CI takes 10 s longer. It proves the
+  real limit, not a shortened one.
+- _Not covered:_ the web app (Playwright isn't set up yet), trip mode and off-route detection,
+  the trips endpoints, and multi-user access (there's one demo user). Unit tests cover parts of
+  these.
+
+## 29. Warm the planner model at start-up, and cache the prompt
+
+**Decision.** Two changes to the model adapter (`apps/api/src/planner/model.ts`):
+
+- **Prompt caching.** The system prompt is sent as a block with a cache breakpoint. Tools
+  render before it, so that one entry holds everything every session shares (about 5,200
+  tokens). A second, automatic breakpoint (top-level `cache_control`) moves with the
+  conversation, so each step of a turn reads everything before it from the cache. So does
+  the next turn, if it comes within 5 minutes.
+- **Warm-up.** When the API starts, it sends one request with the same system prompt, tools
+  and effort, and `max_tokens: 0`. Nothing is generated, but the API compiles the strict
+  tools' grammar and writes the prompt cache. It runs in the background; if it fails, the
+  first request is just slow, so it only logs. `PLAN_WARMUP=off` turns it off.
+  `PLAN_WARMUP_INTERVAL_MS` repeats it (off by default).
+
+Traces record cache reads and writes per model call, in `args_redacted`, so no migration is
+needed. The eval prices them: reads at $0.20 and writes at $5 per million tokens for
+claude-opus-5-5. A live eval run warms up first, as the API does.
+
+**Why.** The eval measured both problems (DECISIONS 28).
+
+- _Cold start._ Each turn's first model call after the tools changed missed the 10 s budget.
+  A probe with a never-seen tool set measured it: a cold first request took 11.7 s, the same
+  request warm took 3.6 s, and a `max_tokens: 0` warm-up took 9.3 s, after which the real
+  request took 3.45 s. So the warm-up moves the roughly 8 s grammar compile from the first
+  user to start-up.
+- _Cost._ Each turn sent about 15,000 input tokens and none of it was cached.
+
+**Measured** (live eval, 18 cases, same prompt planner-v5):
+
+| | Before | After |
+|---|---|---|
+| Cases passed | 17 / 18 (A1 fell back on a cold start) | 18 / 18 |
+| Input read from the cache | 0% | 94% |
+| Cost per turn / whole run | $0.073 / $1.54 | $0.021 / $0.46 |
+| Turn latency p50 / p95 | 7.9 s / 10.0 s | 6.9 s / 8.8 s |
+
+A separate check confirmed the warm-up's entry is the one real calls read. With a prompt
+never seen before, the warm-up wrote 5,237 tokens, and the next real request read all 5,237
+and wrote only its new 100.
+
+**Trade-offs.**
+
+- _The warm-up costs one cache write each time the API starts_ (about 5,200 tokens, under
+  $0.03). It only covers a start. The compiled grammar stays cached for a while after its last
+  use, but not forever, and the prompt cache lasts 5 minutes. So after a long quiet spell the
+  first request can be slow again. `PLAN_WARMUP_INTERVAL_MS` (every 4–5 minutes, for example)
+  keeps both warm for one cache read each time, about $0.001, or roughly $0.30 a day. It's off
+  by default, so a dev server left running doesn't bill all day.
+- _Warm-up and real calls must send the same settings._ Effort is part of the cached prompt,
+  so both are built by one function (`base`). Changing effort in only one of them would write
+  an entry the other never reads.
+- _5-minute TTL, not 1 hour._ The steps of a turn are seconds apart, and every read refreshes
+  the entry, so the 5-minute entry stays warm while anyone is using the planner. The 1-hour TTL
+  doubles the write price, and only pays off when gaps between turns are 5 to 60 minutes. A
+  traveller who comes back after 20 minutes pays one cache write again.
+- _Cached tokens are counted apart from uncached input._ `tokens_in` now means uncached input
+  only. Older trace rows and older eval runs count all input there, so cost comparisons across
+  the change have to add the cache columns.
+
+## 30. Confirm takes an Idempotency-Key, and the planner's reply is checked for made-up numbers
+
+**Decision.** Two guards on what reaches the traveller and the database.
+
+- **Idempotent confirm.** `POST /api/plan/proposals/:id/confirm` requires an
+  `Idempotency-Key` header (8 to 255 letters, digits, `_ : . -`). The browser makes one key per
+  proposal (`crypto.randomUUID()`) and sends it again on every retry of that confirm. The trip
+  saver claims the key in the same transaction that writes the trip: it inserts the
+  `idempotency_keys` row first (`ON CONFLICT DO NOTHING`), and writes the response into that
+  row before the transaction commits. A conflict means the key was already used, so the saver
+  returns the recorded response instead of saving. Before the session is even looked up, the
+  planner checks for a recorded response, so a retry still gets its answer after an API
+  restart, when the session is gone. Two identical confirms in the same process share one save.
+  The request hash is `sha256(confirm:<proposalId>:<sessionId>)`. Reusing a key for a
+  different proposal is a 409.
+- **Numeric grounding check** (`apps/api/src/planner/grounding.ts`). Every number with a unit
+  in the model's reply is checked against what the model was actually given. That covers
+  durations, distances, clock times, prices and percentages; the reply here means its text,
+  the `save_trip` note and the clarification question. The evidence is the traveller's
+  messages (with the app's context note: local time, location shared), every tool result, and
+  the proposals the app built. It isn't the model's own earlier replies or tool arguments. A
+  number passes if it matches with rounding (durations ±15% or 2 min, distances ±15% or 100 m,
+  times ±5 min, or ±10 for a round hour or half hour) or as simple arithmetic on the evidence:
+  a leg plus a stop, now plus the travel time, the gap between arrival and deadline. If any
+  number fails, the whole reply is swapped for a safe one for that outcome ("Here's the trip.
+  The times and distances on it come from the route…"). The trace records the counts only
+  (`replyCheck: {numbers, ungrounded, replaced}` in `args_redacted`), never the text.
+
+**Why.**
+
+- _Confirm._ A confirm is the one request that writes. A double tap, a retry after a timeout
+  whose save actually went through, or a proxy resending the request must not save the trip
+  twice. Before, the in-memory `savedTrips` map handled a double tap, but not a retry after a
+  restart or two requests racing. Putting the claim and the trip in one transaction makes
+  "saved" and "recorded" the same event: there is no window where the trip exists but the key
+  doesn't, or the reverse. If the transaction rolls back, the key is free again.
+- _Grounding._ The proposal card's numbers were already computed by the app. The reply text
+  was the one place the model could still state a time or distance it never looked up, and the
+  traveller reads it next to the card. The eval's J5 case (replay) shows the guard catching a
+  made-up drive time; J4 (both modes) shows a real reply getting through. In the live run (19
+  cases, planner-v5), none of Claude's replies were replaced.
+
+**Trade-offs.**
+
+- _The header is required._ Clients other than this web app must send one, or they get a 400.
+  Making it optional would leave the double-save path open to any client that forgets it.
+- _The recorded response is a slim copy._ It has no route line (`route.path: []`), and "Your
+  location" is rounded as in the stored trip, so the table holds no precise position. The
+  browser keeps the line it already has when a replayed response comes back without one.
+- _The key is per demo user._ The primary key is `(user_id, key)`. When sign-in exists, the
+  owner becomes the signed-in user and nothing else changes. Old keys aren't purged yet, the
+  same gap as traces.
+- _Pattern matching, not understanding._ The check reads numbers with units; it doesn't know
+  which leg a number belongs to. A number that is grounded but attached to the wrong thing
+  ("10 min to the café" when 10 min is the mall leg) passes. Unitless numbers ("2 stops") and
+  words it doesn't parse ("a few minutes") aren't checked. Allowing sums and gaps also makes a
+  coincidental match possible. It catches invented numbers, not misused ones.
+- _Replace the whole reply, not the sentence._ Dropping just the bad sentence would keep more
+  of the reply, but can leave text that refers to it ("That's quicker."). The safe replies are
+  short, and the card still shows the real numbers, so the loss is small. Replacements are
+  logged as a count, so a rise shows up in traces and in the eval's "Replies replaced" row.

@@ -1,4 +1,5 @@
 import type { PlanResponse, PlanStep, TripProposal } from "@hariat/shared";
+import type { LocationPermission } from "@/features/location/geolocate";
 import { placesToPins } from "@/features/places/pins";
 import { sourceLabel } from "../sourceLabel";
 import type { ProposalState } from "../useChat";
@@ -14,6 +15,11 @@ interface Props {
   onSelect: (pinKey: string) => void;
   /** Answers a clarification with the chosen place. */
   onChoose: (text: string) => void;
+  /** The browser is being asked for the location (after askLocation). */
+  locating: boolean;
+  /** The browser's location permission, once checked (null while checking). */
+  locationAccess: LocationPermission | null;
+  onShareLocation: () => void;
   proposalState: (id: string) => ProposalState;
   onConfirm: (p: TripProposal) => void;
   onReject: (p: TripProposal) => void;
@@ -32,6 +38,14 @@ export function Answer(props: Props) {
       <p className="answer__reply">{response.reply}</p>
 
       {plan && <PlanSummary plan={plan} collapsed={!!proposal} />}
+
+      {response.askLocation && isActive && (
+        <ShareLocation
+          access={props.locationAccess}
+          locating={props.locating}
+          onShare={props.onShareLocation}
+        />
+      )}
 
       {clarification && clarification.options.length > 0 && (
         <ResultList
@@ -94,6 +108,45 @@ export function Answer(props: Props) {
         <span className={`source__dot source__dot--${response.source === "ai" ? "ai" : "basic"}`} />
         {sourceLabel(response)}
       </p>
+    </div>
+  );
+}
+
+/**
+ * Answers "where from?" with the device location. Allowed already: it's being found
+ * (no prompt). Not decided: a button, and the browser asks only when it's pressed.
+ * Blocked: no button, just how to carry on.
+ */
+function ShareLocation({
+  access,
+  locating,
+  onShare,
+}: {
+  access: LocationPermission | null;
+  locating: boolean;
+  onShare: () => void;
+}) {
+  if (access === null) return null; // still checking; takes a moment at most
+  if (access === "denied") {
+    return (
+      <p className="share-location__or">
+        Location is blocked for this site. Type where you're starting from, or allow location in
+        your browser settings.
+      </p>
+    );
+  }
+  return (
+    <div className="share-location">
+      {access === "granted" || locating ? (
+        <span className="share-location__status" role="status">
+          Finding your location…
+        </span>
+      ) : (
+        <button type="button" className="primary-button" onClick={onShare}>
+          Use my location
+        </button>
+      )}
+      <span className="share-location__or">or type where you're starting from</span>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import type { LatLng, PlanResponse, TripProposal } from "@hariat/shared";
 import { useCallback, useMemo, useRef, useState } from "react";
+import { locationPermission, type LocationPermission } from "@/features/location/geolocate";
 import { placesToPins, type Pin } from "@/features/places/pins";
 import { confirmProposal, rejectProposal, sendPlan } from "./api";
 import type { Turn } from "./types";
@@ -15,6 +16,14 @@ export interface ChatState {
   turns: Turn[];
   input: string;
   pending: boolean;
+  /** Asking the browser for the location because the planner needs a starting point. */
+  locating: boolean;
+  /**
+   * The browser's location permission, checked when the planner asks where from.
+   * Decides what the answer offers: nothing to do (granted, shared already), a
+   * "Use my location" button (prompt, unknown), or just typing a start (denied).
+   */
+  locationAccess: LocationPermission | null;
   /** The answer whose places are on the map. */
   activeId: string | null;
   selectedKey: string | null;
@@ -25,6 +34,8 @@ export interface ChatState {
   proposalState: (id: string) => ProposalState;
   setInput: (value: string) => void;
   send: (text: string) => Promise<void>;
+  /** Asks for the location (the browser's prompt, if needed) and carries on from it. */
+  shareLocation: () => Promise<void>;
   select: (turnId: string, pinKey: string) => void;
   confirm: (proposal: TripProposal) => Promise<void>;
   reject: (proposal: TripProposal) => Promise<void>;
@@ -32,6 +43,9 @@ export interface ChatState {
 }
 
 const IDLE: ProposalState = { busy: false, error: null, tripId: null };
+
+/** Sent with the location when the traveller shares it to answer "where from?". */
+const START_HERE = "Start from my location.";
 
 function pinsFor(response: PlanResponse): Pin[] {
   if (response.proposal) return placesToPins(response.proposal.stops);
@@ -47,14 +61,20 @@ export function useChat(
   getCenter: () => LatLng | undefined,
   /** The device position, only if the user has shared it. */
   getHere: () => LatLng | null,
+  /** Asks the browser for the position (its permission prompt, the first time). */
+  locate: () => Promise<LatLng | null>,
 ): ChatState {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
   const [pending, setPending] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [locationAccess, setLocationAccess] = useState<LocationPermission | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [proposals, setProposals] = useState<Record<string, ProposalState>>({});
   const sessionId = useRef<string | undefined>(undefined);
+  /** One Idempotency-Key per proposal, reused when a confirm is retried. */
+  const confirmKeys = useRef(new Map<string, string>());
   const nextId = useRef(0);
   const newId = () => String(++nextId.current);
 
@@ -65,16 +85,21 @@ export function useChat(
   const pins = useMemo(() => (active ? pinsFor(active) : []), [active]);
   const route = active?.proposal?.route.path ?? null;
 
-  async function send(text: string) {
+  /**
+   * Sends a message. `here` is passed in when the location was just found, because
+   * getHere only sees it after the next render.
+   */
+  async function post(text: string, here: LatLng | null) {
     setTurns((t) => [...t, { id: newId(), role: "user", text }]);
     setInput("");
     setPending(true);
+    let askLocation = false;
     try {
       const response = await sendPlan({
         message: text,
         sessionId: sessionId.current,
         center: getCenter(),
-        here: getHere() ?? undefined,
+        here: here ?? undefined,
         // So "by 5 pm" means 5 pm here, and times come back on this clock.
         utcOffsetMinutes: -new Date().getTimezoneOffset(),
       });
@@ -83,22 +108,52 @@ export function useChat(
       setTurns((t) => [...t, { id, role: "assistant", response }]);
       setActiveId(id);
       setSelectedKey(null);
+      askLocation = response.askLocation === true;
     } catch (err) {
       setTurns((t) => [...t, { id: newId(), role: "error", text: (err as Error).message }]);
       setInput(text); // keep what they typed so they can retry
     } finally {
       setPending(false);
     }
+    if (!askLocation) return;
+    // The planner needs a starting point. Use the location without asking only if the
+    // traveller already allowed it; otherwise wait for them to press "Use my location"
+    // (the browser prompts then), and if they blocked it, don't ask at all.
+    const access = await locationPermission();
+    setLocationAccess(access);
+    if (access === "granted") await shareLocation();
+  }
+
+  const send = (text: string) => post(text, getHere());
+
+  async function shareLocation() {
+    setLocating(true);
+    const here = await locate();
+    setLocating(false);
+    if (here) {
+      setLocationAccess("granted");
+      await post(START_HERE, here);
+      return;
+    }
+    // Refused at the prompt, or not found: useLocation shows why. Check again, so a
+    // refusal hides the button and they're told to type a start.
+    setLocationAccess(await locationPermission());
   }
 
   /** Replaces a proposal everywhere it appears in the thread (its status changed). */
   function updateProposal(next: TripProposal) {
     setTurns((all) =>
-      all.map((t) =>
-        t.role === "assistant" && t.response.proposal?.id === next.id
-          ? { ...t, response: { ...t.response, proposal: next } }
-          : t,
-      ),
+      all.map((t) => {
+        const current = t.role === "assistant" ? t.response.proposal : undefined;
+        if (t.role !== "assistant" || current?.id !== next.id) return t;
+        // A replayed confirm comes back without the route line (the server
+        // doesn't store it): keep the one already on the map.
+        const proposal =
+          next.route.path.length === 0 && current
+            ? { ...next, route: { ...next.route, path: current.route.path } }
+            : next;
+        return { ...t, response: { ...t.response, proposal } };
+      }),
     );
   }
 
@@ -108,7 +163,12 @@ export function useChat(
     setProposals((p) => ({ ...p, [proposal.id]: { ...IDLE, busy: true } }));
     try {
       if (action === "confirm") {
-        const res = await confirmProposal(proposal.id, { sessionId: session });
+        let key = confirmKeys.current.get(proposal.id);
+        if (!key) {
+          key = crypto.randomUUID();
+          confirmKeys.current.set(proposal.id, key);
+        }
+        const res = await confirmProposal(proposal.id, { sessionId: session }, key);
         updateProposal(res.proposal);
         setProposals((p) => ({ ...p, [proposal.id]: { ...IDLE, tripId: res.tripId } }));
       } else {
@@ -127,6 +187,7 @@ export function useChat(
 
   const clear = useCallback(() => {
     sessionId.current = undefined; // a new conversation starts a new server session
+    confirmKeys.current.clear();
     setTurns([]);
     setActiveId(null);
     setSelectedKey(null);
@@ -137,6 +198,8 @@ export function useChat(
     turns,
     input,
     pending,
+    locating,
+    locationAccess,
     activeId,
     selectedKey,
     pins,
@@ -144,6 +207,7 @@ export function useChat(
     proposalState: (id) => proposals[id] ?? IDLE,
     setInput,
     send,
+    shareLocation,
     select,
     confirm: (p) => resolve(p, "confirm"),
     reject: (p) => resolve(p, "reject"),

@@ -1,0 +1,128 @@
+/**
+ * Runs the evaluation and writes docs/TEST_CASES.md.
+ *
+ *   pnpm eval                 replay: scripted model, free, deterministic (also runs in CI)
+ *   pnpm eval:live            live: Claude on every case that isn't replay-only (costs tokens)
+ *   pnpm eval -- --case A1,B2 only these cases (the report is still rebuilt from saved runs)
+ *
+ * Each run is saved to eval/results/<mode>.json; the report shows the latest of each.
+ */
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadConfig, loadDotEnv } from "../src/config";
+import { createAnthropicModel, warmUpModel, type WarmUpResult } from "../src/planner/model";
+import { PLANNER_PROMPT_VERSION, PLANNER_SYSTEM } from "../src/planner/prompt";
+import { TOOL_DEFINITIONS } from "../src/planner/tools";
+import { CASES } from "./cases";
+import { EVAL_OPTIONS, runCase, type Mode, type RunOptions } from "./harness";
+import { metricsOf, renderTestCases, type EvalRun } from "./report";
+
+const HERE_DIR = dirname(fileURLToPath(import.meta.url));
+const RESULTS_DIR = resolve(HERE_DIR, "results");
+const REPORT = resolve(HERE_DIR, "../../../docs/TEST_CASES.md");
+
+function arg(name: string): string | undefined {
+  const i = process.argv.indexOf(`--${name}`);
+  return i >= 0 ? process.argv[i + 1] : undefined;
+}
+
+async function main() {
+  const mode = (arg("mode") ?? "replay") as Mode;
+  if (mode !== "replay" && mode !== "live") throw new Error(`unknown mode ${mode}`);
+  const only = arg("case")?.split(",");
+
+  let runOptions: RunOptions = {};
+  let model = "scripted";
+  let effort: string | undefined;
+  let warmUp: WarmUpResult | undefined;
+  let options: Record<string, unknown> = { ...EVAL_OPTIONS };
+  if (mode === "live") {
+    loadDotEnv();
+    const config = loadConfig();
+    if (!process.env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY isn't set (see .env)");
+    model = config.AI_MODEL;
+    effort = config.AI_EFFORT;
+    // The planner's limits as the app runs them, from .env; FAULT_INJECT is never used here.
+    const live = {
+      maxSteps: config.PLAN_MAX_STEPS,
+      modelTimeoutMs: config.AI_TIMEOUT_MS,
+      turnDeadlineMs: config.PLAN_TURN_DEADLINE_MS,
+      toolAttempts: config.PLAN_TOOL_ATTEMPTS,
+      toolRetryDelayMs: config.PLAN_TOOL_RETRY_DELAY_MS,
+    };
+    options = { ...options, ...live };
+    runOptions = {
+      model: createAnthropicModel({
+        model,
+        effort: config.AI_EFFORT,
+        maxTokens: config.PLAN_MAX_TOKENS,
+      }),
+      options: live,
+    };
+    // The API warms the model at start-up (DECISIONS 29); a live run starts the same way.
+    if (config.PLAN_WARMUP === "on") {
+      warmUp = await warmUpModel(
+        { model, effort: config.AI_EFFORT, maxTokens: config.PLAN_MAX_TOKENS },
+        PLANNER_SYSTEM,
+        TOOL_DEFINITIONS,
+      );
+      console.log(`warm-up: ${warmUp.ms} ms, cache write ${warmUp.cacheWriteTokens} tokens`);
+    }
+  }
+
+  const cases = CASES.filter(
+    (c) => (c.modes ?? ["replay", "live"]).includes(mode) && (!only || only.includes(c.id)),
+  );
+  if (!cases.length) throw new Error("no cases to run");
+
+  const startedAt = new Date();
+  const results = [];
+  for (const c of cases) {
+    const r = await runCase(c, mode, runOptions);
+    results.push(r);
+    const slowest = Math.max(0, ...r.turns.map((t) => t.wallMs));
+    console.log(`${r.pass ? "PASS" : "FAIL"}  ${c.id.padEnd(4)} ${c.title}  (${slowest} ms)`);
+    for (const ch of r.checks.filter((x) => !x.pass))
+      console.log(`        - ${ch.label}: ${ch.detail}`);
+  }
+
+  const run: EvalRun = {
+    mode,
+    model,
+    ...(effort && { effort }),
+    promptVersion: PLANNER_PROMPT_VERSION,
+    ...(warmUp && { warmUp }),
+    startedAt: startedAt.toISOString(),
+    durationMs: Date.now() - startedAt.getTime(),
+    options,
+    cases: results,
+  };
+
+  // A partial run (--case) is printed but not saved, so the report always covers every case.
+  if (!only) {
+    mkdirSync(RESULTS_DIR, { recursive: true });
+    writeFileSync(resolve(RESULTS_DIR, `${mode}.json`), JSON.stringify(run, null, 2) + "\n");
+    const load = (m: Mode): EvalRun | undefined => {
+      const path = resolve(RESULTS_DIR, `${m}.json`);
+      return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as EvalRun) : undefined;
+    };
+    writeFileSync(REPORT, renderTestCases({ live: load("live"), replay: load("replay") }));
+  }
+
+  const m = metricsOf(run);
+  console.log(
+    `\n${mode}: ${m.cases} cases passed` +
+      (mode === "live"
+        ? `; p50 ${(m.latencyP50 / 1000).toFixed(1)} s, p95 ${(m.latencyP95 / 1000).toFixed(1)} s` +
+          (m.totalCost !== undefined ? `; about $${m.totalCost.toFixed(2)}` : "")
+        : "") +
+      (only ? " (partial run: not saved)" : `\nwrote ${REPORT}`),
+  );
+  process.exitCode = results.every((r) => r.pass) ? 0 : 1;
+}
+
+main().catch((err: unknown) => {
+  console.error((err as Error).message);
+  process.exitCode = 2;
+});

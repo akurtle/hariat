@@ -99,6 +99,24 @@
   font-size: 15.5px;
 }
 
+/* "Use my location", offered when the planner needs a starting point. */
+.share-location {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.share-location__status {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.share-location__or {
+  color: var(--slate);
+  font-size: 14px;
+}
+
 .stop {
   display: flex;
   flex-direction: column;
