@@ -23,12 +23,31 @@ export const ChatRequest = z
   .strict();
 export type ChatRequest = z.infer<typeof ChatRequest>;
 
+/** One opening period in the place's local time. Day 0 is Sunday. */
+export interface OpeningPeriod {
+  open: { day: number; hour: number; minute: number };
+  /** Missing when the place is always open (Google: open day 0, 00:00, no close). */
+  close?: { day: number; hour: number; minute: number };
+}
+
+/** Opening hours, when the provider knows them. */
+export interface PlaceHours {
+  /** Empty means never open (e.g. closed this week). */
+  periods: OpeningPeriod[];
+  /** The place's offset from UTC, to read the periods in its local time. */
+  utcOffsetMinutes: number;
+}
+
 export interface Place {
   id: string;
   name: string;
   address: string;
   lat: number;
   lng: number;
+  /** Who supplied the place; Photon (OpenStreetMap) when absent. */
+  provider?: "google" | "photon";
+  /** Opening hours, when known. Absent means unknown, never "always open". */
+  hours?: PlaceHours;
 }
 
 export interface SearchGroup {

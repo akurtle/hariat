@@ -131,7 +131,7 @@ export function parseRoutesResponse(
   };
 }
 
-function kindForStatus(status: number): RoutingError["kind"] {
+export function kindForStatus(status: number): RoutingError["kind"] {
   if (status === 400) return "bad_request";
   if (status === 401 || status === 403) return "auth";
   if (status === 429) return "quota";

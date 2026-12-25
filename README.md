@@ -10,16 +10,17 @@ Built for the Hariat Technologies Associate AI Engineer assessment (see [Status]
 
 ## What's real and what isn't
 
-| Part                          | Status                                                                                                                                                                                    |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Places and addresses          | **Real**: live OpenStreetMap data from the public Photon geocoder.                                                                                                                        |
-| Map                           | **Real**: OpenFreeMap vector tiles.                                                                                                                                                       |
-| Trip planning                 | **Claude** (`claude-opus-5-5`) when `MODEL_PROVIDER=anthropic`, calling six server-side tools. Without it, the planner says so and opens the Directions form with your request filled in. |
-| Stop durations                | **Estimates** from a fixed table (coffee 15 min, fuel 10 min, …), labelled as estimates.                                                                                                  |
-| Saved trips                   | **Real** rows in Postgres, listed in the **Trips** tab, but owned by a shared **demo user** until sign-in exists.                                                                         |
-| Starting a trip               | **Google Maps** (real turn-by-turn), or **trip mode** in the app: real position and live re-routing, but arrival is judged by a 75 m radius and there's no voice guidance.                |
-| Your location                 | **Real**, from the browser, only after you tap the locate button.                                                                                                                         |
-| Routes, travel times, traffic | **Real** from the Google Routes API when `ROUTING_PROVIDER=google` (traffic-aware when driving), drawn on the map from the Directions tab. Off by default.                                |
+| Part                                                 | Status                                                                                                                                                                                      |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Places and addresses                                 | **Real**: live OpenStreetMap data from the public Photon geocoder. The planner can use **Google Places** instead (`PLACES_PROVIDER=google`), which adds opening hours.                      |
+| Map                                                  | **Real**: OpenFreeMap vector tiles.                                                                                                                                                         |
+| Trip planning                                        | **Claude** (`claude-opus-5-5`) when `MODEL_PROVIDER=anthropic`, calling eight server-side tools. Without it, the planner says so and opens the Directions form with your request filled in. |
+| Stop durations                                       | **Estimates** from a fixed table (coffee 15 min, fuel 10 min, …), labelled as estimates.                                                                                                    |
+| Saved trips                                          | **Real** rows in Postgres, listed in the **Trips** tab, but owned by a shared **demo user** until sign-in exists.                                                                           |
+| Starting a trip                                      | **Google Maps** (real turn-by-turn), or **trip mode** in the app: real position and live re-routing, but arrival is judged by a 75 m radius and there's no voice guidance.                  |
+| Your location                                        | **Real**, from the browser, only after you tap the locate button.                                                                                                                           |
+| Routes, travel times, traffic                        | **Real** from the Google Routes API when `ROUTING_PROVIDER=google` (traffic-aware when driving), drawn on the map from the Directions tab. Off by default.                                  |
+| Constraints (deadline, detour, opening hours, order) | **Computed** by a deterministic solver on Google Route Matrix times; Claude only reads them from your message. Traffic is a snapshot at departure.                                          |
 
 The app makes no claims about live traffic, predictive accuracy, safety or production
 readiness.
@@ -85,11 +86,16 @@ The **Ask** tab is the planner. The model proposes; the server validates and exe
 1. The browser sends your message, the conversation id, the map centre rounded to about
    110 m, and your location only if you've shared it.
 2. Claude first writes the trip down as a typed plan (`draft_plan`): start, stops, destination
-   and travel mode. The server checks it, and every later step must match it: a route that
+   and travel mode, plus what you asked for beyond the places ("there by 5", "if there's time",
+   "must be open", "any order"), each marked must or prefer. The server checks it, and every later step must match it: a route that
    drops, adds or reorders a planned stop is rejected. Changing the trip means a new plan
    version, shown under "What I understood".
-3. Claude then fills the plan with `geocode_place`, `search_nearby_places`, `compute_route`,
-   `estimate_stop_duration`, `ask_clarification` and `save_trip`. Each call is checked against
+3. Claude then fills the plan with `geocode_place`, `search_nearby_places`, `optimize_trip`,
+   `compute_route`, `estimate_stop_duration`, `ask_clarification` and `save_trip`. With any
+   constraint, `optimize_trip` hands the arithmetic to a solver: it picks the café, which
+   optional stops fit and the order, checks the deadline and opening hours, and explains why. If
+   the musts can't all be met, it says why and offers what to relax ("arrive by 9:45 pm instead",
+   "skip the coffee stop"). Each call is checked against
    an allow-list and its arguments validated before anything runs.
 4. Tools return places as refs (`p1`, `here`), never coordinates, so every stop in a plan is a
    place a tool found. Distances and times come from Google Routes; stop durations from a fixed
@@ -98,7 +104,9 @@ The **Ask** tab is the planner. The model proposes; the server validates and exe
    (another try, another match, or a question). Each model call gets 10 s and the whole turn
    30 s; past that, the Directions form opens with your request filled in.
 6. The turn ends with a question (place options as buttons and pins), or a proposed trip:
-   stops, route on the map, per-leg times, estimated stop times and totals. **Confirm** saves
+   stops, route on the map, per-leg times, estimated stop times and totals, and, when the solver
+   chose the trip, arrival times, a met / missed / couldn't-check line per constraint and "why
+   this route". **Confirm** saves
    it; **Reject** discards it. `save_trip` itself never writes anything.
 7. "How this was planned" under each answer lists every model and tool call, with retries and
    failures.
@@ -153,13 +161,17 @@ and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
 ## Status
 
 Done: the AI trip planner (capability A: a typed plan written first and enforced, tool loop,
+and capability B phase 1: must/prefer constraints solved by code: deadline, detour, opening
+hours via Google Places, optional stops, order, fastest or fewest stops, with explanations and
+relax options when nothing fits;
 place registry, argument validation,
 bounded retries, fault injection, clarification, confirmation before saving, fallback to the
 Directions form), saved trips (list, live-traffic route, Start in Google Maps, trip mode,
 delete), the manual Directions form with routes and ETAs on the map, Google Routes,
 place search, location on request, Postgres with least-privilege roles, per-step traces,
-174 tests (162 unit, 12 against Postgres).
+217 tests (205 unit, 12 against Postgres).
 
 Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): streaming planner steps to
-the browser, the constraint solver (deadlines, stop order), re-planning a trip in progress, the
+the browser, the rest of the constraints (budget, accessibility, fuel/charging type, energy use,
+scenic), re-planning a trip in progress, the
 evaluation harness with ≥10 planner cases, and prompt-injection tests.

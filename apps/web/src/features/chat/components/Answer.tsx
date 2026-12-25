@@ -25,7 +25,7 @@ interface Props {
 /** The planner's reply: a question with options, a proposed trip, or a fallback. */
 export function Answer(props: Props) {
   const { response, isActive, selectedKey, onSelect, onChoose, proposalState } = props;
-  const { clarification, proposal, prefill, plan } = response;
+  const { clarification, proposal, prefill, plan, infeasible } = response;
 
   return (
     <div className={`answer${isActive ? "" : " answer--past"}`}>
@@ -45,6 +45,31 @@ export function Answer(props: Props) {
             }
           }}
         />
+      )}
+
+      {infeasible && (
+        <section className="infeasible" aria-label="Can't fit everything">
+          <ul className="infeasible__reasons">
+            {infeasible.reasons.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+          {infeasible.options.length > 0 && (
+            <div className="infeasible__options">
+              {infeasible.options.map((o) => (
+                <button
+                  key={o.label}
+                  type="button"
+                  className="chip"
+                  disabled={!isActive}
+                  onClick={() => onChoose(o.message)}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
       )}
 
       {proposal && (

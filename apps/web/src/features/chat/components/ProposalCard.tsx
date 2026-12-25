@@ -2,6 +2,7 @@ import type { TripProposal } from "@hariat/shared";
 import { stopColor, pinLetter } from "@/features/places/pins";
 import { formatDistance, formatDuration } from "@/lib/format";
 import type { ProposalState } from "../useChat";
+import { clockTime, OPENING_LABEL, SolutionDetails } from "./SolutionDetails";
 
 interface Props {
   proposal: TripProposal;
@@ -20,7 +21,7 @@ const MODE_LABEL = { drive: "Drive", walk: "Walk", bicycle: "Cycle" } as const;
  * Nothing is saved until Confirm.
  */
 export function ProposalCard({ proposal, state, onConfirm, onReject, onOpenTrips }: Props) {
-  const { route, stops } = proposal;
+  const { route, stops, solution } = proposal;
   const travelSeconds = route.durationSeconds;
   const totalSeconds = travelSeconds + proposal.dwellMinutes * 60;
   const traffic =
@@ -53,6 +54,7 @@ export function ProposalCard({ proposal, state, onConfirm, onReject, onOpenTrips
                   {s.dwellMinutes != null && ` · about ${s.dwellMinutes} min here (estimate)`}
                 </span>
               )}
+              {solution?.timeline[i] && i > 0 && <TimelineLine entry={solution.timeline[i]!} />}
             </span>
           </li>
         ))}
@@ -65,6 +67,7 @@ export function ProposalCard({ proposal, state, onConfirm, onReject, onOpenTrips
         {formatDistance(route.distanceMeters)}
         {traffic && ` · ${traffic}`}
       </p>
+      {solution && <SolutionDetails solution={solution} />}
       {route.warnings.map((w) => (
         <p key={w} className="notice">
           {w}
@@ -103,5 +106,22 @@ export function ProposalCard({ proposal, state, onConfirm, onReject, onOpenTrips
       )}
       {state.error && <p className="notice notice--error">{state.error}</p>}
     </section>
+  );
+}
+
+/** Arrival time at a stop, any wait for it to open, and its opening status. */
+function TimelineLine({
+  entry,
+}: {
+  entry: NonNullable<TripProposal["solution"]>["timeline"][number];
+}) {
+  const status = entry.opening && OPENING_LABEL[entry.opening];
+  const warn = entry.opening === "closed" || entry.opening === "closes_during_visit";
+  return (
+    <span className={`proposal__time${warn ? " proposal__time--warn" : ""}`}>
+      Arrive {clockTime(entry.arriveAt)}
+      {entry.waitMinutes > 0 && ` · wait ${entry.waitMinutes} min for it to open`}
+      {status && ` · ${status}`}
+    </span>
   );
 }

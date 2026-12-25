@@ -4,9 +4,14 @@ import type { PlanResponse } from "@hariat/shared";
  * Says who planned the answer and where its data came from, so a fallback is
  * never presented as AI output.
  */
-export function sourceLabel(r: Pick<PlanResponse, "source" | "fallbackReason">): string {
+export function sourceLabel(
+  r: Pick<PlanResponse, "source" | "fallbackReason" | "proposal" | "clarification">,
+): string {
   if (r.source === "ai") {
-    return "Planned by Claude. Places from OpenStreetMap; routes and times from Google Routes.";
+    const places = [...(r.proposal?.stops ?? []), ...(r.clarification?.options ?? [])];
+    // Attribution follows the data actually shown.
+    const from = places.some((p) => p.provider === "google") ? "Google Maps" : "OpenStreetMap";
+    return `Planned by Claude. Places from ${from}; routes and times from Google Routes.`;
   }
   switch (r.fallbackReason) {
     case "timeout":

@@ -43,7 +43,7 @@ export function createDbTripSaver(db: Db): TripSaver {
           tripId,
           seq: i,
           role: i === rest.length - 1 ? "destination" : "waypoint",
-          provider: s.providerId === "device" ? "device" : "photon",
+          provider: s.provider,
           providerPlaceId: s.providerId,
           name: s.name,
           address: s.address || null,

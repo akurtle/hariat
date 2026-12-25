@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { FallbackReason } from "./chat";
+import type { FallbackReason, PlaceHours } from "./chat";
 import { CHAT_LIMITS } from "./chat";
 import { LatLng } from "./geo";
 import { TravelMode, type RouteLeg } from "./route";
@@ -26,6 +26,8 @@ export const PlanRequest = z
      * "Your location" place the planner can start from.
      */
     here: LatLng.optional(),
+    /** The browser's offset from UTC, to read "by 5 pm" in local time. */
+    utcOffsetMinutes: z.number().int().min(-720).max(840).optional(),
   })
   .strict();
 export type PlanRequest = z.infer<typeof PlanRequest>;
@@ -62,6 +64,10 @@ export const DraftSlot = z
     query: z.string().trim().min(2).max(120).nullable(),
     /** For stops in between: what kind of stop, for the dwell estimate. */
     kind: StopKind.nullable(),
+    /** False for a stop the traveller only wants "if there's time"; the solver may leave it out. */
+    required: z.boolean(),
+    /** Minutes the traveller said they'll spend there; null to use the estimate table. */
+    visit_minutes: z.number().int().min(1).max(480).nullable(),
   })
   .strict();
 export type DraftSlot = z.infer<typeof DraftSlot>;
@@ -71,12 +77,46 @@ export type DraftSlot = z.infer<typeof DraftSlot>;
  * is enforced by the API (strict tool schema); the rules below are checked here.
  * Every later route and proposal must match it, slot for slot.
  */
+export const Strength = z.enum(["must", "prefer"]);
+export type Strength = z.infer<typeof Strength>;
+
+/** What the traveller asked for, beyond the places. Must = hard, prefer = soft. */
+export const TripConstraints = z
+  .object({
+    /** Arrive at the destination by this local time, "HH:MM" (24 h), today. */
+    arrive_by: z
+      .object({
+        time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "HH:MM, 24-hour"),
+        strength: Strength,
+      })
+      .strict()
+      .nullable(),
+    /** At most this many minutes longer than going straight from origin to destination. */
+    max_detour_minutes: z
+      .object({ minutes: z.number().int().min(1).max(240), strength: Strength })
+      .strict()
+      .nullable(),
+    /** Stops should be open when the traveller gets there (and stay open for the visit). */
+    open_on_arrival: z.enum(["must", "prefer", "ignore"]),
+  })
+  .strict();
+export type TripConstraints = z.infer<typeof TripConstraints>;
+
+export const TRIP_OBJECTIVES = ["fastest", "fewest_stops"] as const;
+export type TripObjective = (typeof TRIP_OBJECTIVES)[number];
+
 export const TripDraft = z
   .object({
     summary: z.string().trim().min(3).max(200),
     mode: TravelMode,
     /** In visiting order: the origin, any stops, then the destination. */
     slots: z.array(DraftSlot).min(2).max(10),
+    /** fixed: visit the stops in the order given; flexible: the solver may reorder them. */
+    order: z.enum(["fixed", "flexible"]),
+    /** With a flexible order: stops that must come before others. */
+    order_rules: z.array(z.object({ before: z.string(), after: z.string() }).strict()).max(10),
+    constraints: TripConstraints,
+    objective: z.enum(TRIP_OBJECTIVES),
   })
   .strict()
   .superRefine((draft, ctx) => {
@@ -95,7 +135,19 @@ export const TripDraft = z
       if (s.role === "stop" && s.kind === null) issue(`stop ${s.slot} needs a kind`);
       if (s.source === "here" && s.role === "stop")
         issue(`"here" can only be the origin or destination`);
+      if (s.role !== "stop" && !s.required) issue(`the ${s.role} is always required`);
+      if (s.role !== "stop" && s.visit_minutes !== null)
+        issue(`visit_minutes is only for stops in between`);
     });
+    const stopIds = new Set(slots.filter((s) => s.role === "stop").map((s) => s.slot));
+    if (draft.order === "fixed" && draft.order_rules.length > 0) {
+      issue("order_rules are only for a flexible order");
+    }
+    for (const r of draft.order_rules) {
+      if (!stopIds.has(r.before) || !stopIds.has(r.after) || r.before === r.after) {
+        issue(`order rule ${r.before} → ${r.after} must name two different stops in between`);
+      }
+    }
     const [first, last] = [slots[0]!, slots.at(-1)!];
     const same =
       first.source === last.source &&
@@ -110,8 +162,12 @@ export interface PlanView {
   version: number;
   summary: string;
   mode: TravelMode;
+  order: "fixed" | "flexible";
+  constraints: TripConstraints;
+  objective: TripObjective;
   slots: (DraftSlot & {
-    status: "pending" | "found" | "chosen";
+    /** skipped: an optional stop the solver left out. */
+    status: "pending" | "found" | "chosen" | "skipped";
     /** The place that fills the slot, once the trip is proposed. */
     place?: string;
   })[];
@@ -123,6 +179,9 @@ export type ProposalAction = z.infer<typeof ProposalAction>;
 /** A place the planner may use, as the user sees it. Coordinates come only from tools. */
 export interface PlanPlace {
   ref: string;
+  provider: "google" | "photon" | "device";
+  /** Opening hours, when the provider knows them. */
+  hours?: PlaceHours;
   /** The geocoder's own id (OpenStreetMap), or "device" for "Your location". */
   providerId: string;
   name: string;
@@ -154,6 +213,53 @@ export interface TripProposal {
   dwellMinutes: number;
   status: "pending" | "confirmed" | "rejected" | "expired";
   expiresAt: string;
+  /** When the solver chose the stops and order: timings, constraint checks and why. */
+  solution?: TripSolution;
+}
+
+/** How opening hours look at the planned arrival. */
+export type OpeningStatus =
+  | "open"
+  | "opens_later" // closed on arrival, opens within the wait limit: the timeline waits
+  | "closed"
+  | "closes_during_visit"
+  | "unknown"; // the provider has no hours
+
+/** One stop on the solved timeline. Times are ISO strings; every number comes from code. */
+export interface TimelineStop {
+  name: string;
+  arriveAt: string;
+  waitMinutes: number;
+  leaveAt: string;
+  /** Null for the origin and destination. */
+  opening: OpeningStatus | null;
+}
+
+export interface ConstraintCheck {
+  label: string;
+  strength: Strength;
+  status: "met" | "missed" | "unknown";
+  detail: string;
+}
+
+/** The solver's answer, attached to the proposal it produced. */
+export interface TripSolution {
+  objective: TripObjective;
+  timeline: TimelineStop[];
+  checks: ConstraintCheck[];
+  /** Plain sentences built from the solver's numbers: why this route. */
+  reasons: string[];
+  /** Optional stops left out, by what was asked for. */
+  skipped: string[];
+  /** How many complete options were compared. */
+  considered: number;
+}
+
+/** No option satisfies every "must": why, and what the traveller could relax. */
+export interface PlanInfeasible {
+  reasons: string[];
+  /** Each option, when chosen, is sent back as the traveller's next message. */
+  options: { label: string; message: string }[];
 }
 
 /** One step of a planner turn, for the "how this was planned" list. No user text or coordinates. */
@@ -189,6 +295,8 @@ export interface PlanResponse {
   proposal?: TripProposal;
   /** When the AI couldn't plan: place searches to pre-fill the Directions form with. */
   prefill?: string[];
+  /** The plan's "musts" can't all be met. */
+  infeasible?: PlanInfeasible;
 }
 
 export interface ConfirmResponse {

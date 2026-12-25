@@ -15,6 +15,35 @@ const kindLabel = (kind: string) =>
 const differs = (a: string | null | undefined, b: string | null) =>
   !!a && a.trim().toLowerCase() !== (b ?? "").trim().toLowerCase();
 
+/** "17:00" → "5:00 pm", like the times shown everywhere else. */
+const twelveHour = (hhmm: string) => {
+  const [h, m] = hhmm.split(":").map(Number) as [number, number];
+  return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "am" : "pm"}`;
+};
+
+/** The plan's constraints in a line: "Arrive by 5:00 pm (must) · Open on arrival (prefer)". */
+function constraintsOf(plan: PlanView): string[] {
+  const c = plan.constraints;
+  const out: string[] = [];
+  if (c.arrive_by) out.push(`Arrive by ${twelveHour(c.arrive_by.time)} (${c.arrive_by.strength})`);
+  if (c.max_detour_minutes)
+    out.push(
+      `At most ${c.max_detour_minutes.minutes} min extra (${c.max_detour_minutes.strength})`,
+    );
+  if (c.open_on_arrival !== "ignore") out.push(`Stops open on arrival (${c.open_on_arrival})`);
+  if (plan.order === "flexible") out.push("Any order");
+  if (plan.objective === "fewest_stops") out.push("Fewest stops");
+  return out;
+}
+
+const MARK = { pending: "○", found: "✓", chosen: "✓", skipped: "–" } as const;
+const STATUS_TEXT = {
+  pending: " (not found yet)",
+  found: " (found)",
+  chosen: " (found)",
+  skipped: " (left out)",
+} as const;
+
 /**
  * "What I understood": the typed plan the planner wrote before looking anything
  * up, and how far each slot has got. Collapsed once a trip is proposed, since
@@ -31,7 +60,7 @@ export function PlanSummary({ plan, collapsed }: { plan: PlanView; collapsed: bo
         {plan.slots.map((s) => (
           <li key={s.slot} className={`plan__slot plan__slot--${s.status}`}>
             <span className="plan__mark" aria-hidden="true">
-              {s.status === "pending" ? "○" : "✓"}
+              {MARK[s.status]}
             </span>
             <span className="plan__role">{ROLE[s.role]}</span>
             <span className="plan__what">
@@ -42,14 +71,16 @@ export function PlanSummary({ plan, collapsed }: { plan: PlanView; collapsed: bo
               {s.source !== "here" && differs(s.place, s.query) && (
                 <span className="plan__place"> → {s.place}</span>
               )}
-              <span className="visually-hidden">
-                {s.status === "pending" ? " (not found yet)" : " (found)"}
-              </span>
+              {!s.required && <span className="plan__kind"> · if there's time</span>}
+              {s.visit_minutes !== null && (
+                <span className="plan__kind"> · {s.visit_minutes} min there</span>
+              )}
+              <span className="visually-hidden">{STATUS_TEXT[s.status]}</span>
             </span>
           </li>
         ))}
       </ol>
-      <p className="plan__mode">{MODE[plan.mode]}</p>
+      <p className="plan__mode">{[MODE[plan.mode], ...constraintsOf(plan)].join(" · ")}</p>
     </details>
   );
 }

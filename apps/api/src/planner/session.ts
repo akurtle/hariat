@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
+import type { Option, SolveInput } from "../solver/solve";
 import type {
   LatLng,
   Place,
@@ -31,6 +32,8 @@ export class PlaceRegistry {
       address: place.address,
       lat: place.lat,
       lng: place.lng,
+      provider: place.provider ?? "photon",
+      ...(place.hours ? { hours: place.hours } : {}),
     };
     this.byRef.set(entry.ref, entry);
     this.byProviderId.set(place.id, entry.ref);
@@ -42,6 +45,7 @@ export class PlaceRegistry {
     const entry: PlanPlace = {
       ref: "here",
       providerId: "device",
+      provider: "device",
       name: "Your location",
       address: "",
       ...position,
@@ -78,6 +82,22 @@ export interface SessionPlan {
   candidates: Map<string, Set<string>>;
 }
 
+/** What optimize_trip chose for the current plan; save_trip must propose exactly this. */
+export interface SessionSolution {
+  planVersion: number;
+  mode: TravelMode;
+  /** Visiting order, origin to destination. */
+  refs: string[];
+  /** Slot id → the ref the solver put there (skipped slots are absent). */
+  assignment: Map<string, string>;
+  /** Slot ids of optional stops left out. */
+  skipped: string[];
+  input: SolveInput;
+  option: Option;
+  reasons: string[];
+  considered: number;
+}
+
 export interface PlannerSession {
   id: string;
   /** The Claude conversation, append-only (thinking blocks must be passed back unchanged). */
@@ -88,6 +108,7 @@ export interface PlannerSession {
   routes: CachedRoute[];
   /** The current typed plan; every route and proposal must match it. */
   plan?: SessionPlan;
+  solution?: SessionSolution;
   proposals: Map<string, TripProposal>;
   /** Fault injection: failed attempts so far, per tool. */
   faults: Map<string, number>;

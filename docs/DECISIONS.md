@@ -418,3 +418,88 @@ browser, the position leaves only when a re-route is actually needed.
 
 **Fixed on the way.** Starting a new run kept the previous run's route until the first re-route
 came back. It mattered once off-route checks used that line, so a new run now clears the route.
+
+## 26. Constraints are solved by code, with Google Places for opening hours
+
+**Decision.** The typed plan (decision 23) now carries what the traveller asked for beyond the
+places, each marked **must** (hard) or **prefer** (soft): an arrival deadline, a detour limit,
+"stops should be open", optional stops ("if there's time"), how long they'll stay, a fixed or
+flexible order with "X before Y" rules, and an objective (fastest or fewest stops). Claude only
+_reads_ these from the request. A new tool, `optimize_trip`, hands them to a deterministic solver
+([solve.ts](../apps/api/src/solver/solve.ts)) that does all the arithmetic. It picks which found
+place fills each category stop, which optional stops to keep, and the order. Then it either
+returns the visiting order for `save_trip` or ends the turn with "can't fit everything" and the
+options to relax. The proposal card shows the arrival time at each stop, a check per constraint
+(met, missed or couldn't check, labelled must or prefer), and "why this route" sentences.
+
+**How the solver works.**
+
+- _Exhaustive, not clever._ It tries every subset of optional stops × every allowed order × every
+  candidate per category stop, simulating each timeline: travel, a wait if a stop opens within
+  `PLAN_MAX_WAIT_MINUTES`, then the visit (`visit_minutes`, else the estimate table). Plans are
+  small (at most 8 stops in between, at most 4 candidates each), so this takes milliseconds and the
+  answer is the true optimum, not a heuristic's. A cap (50,000 options) bounds the worst case and
+  is reported when hit.
+- _Musts filter, prefers cost._ An option that breaks a must is out. Soft constraints add a cost
+  in minute-equivalents, on top of the arrival time: 3 per minute late, 2 per minute of detour
+  over the limit, 60 for a stop that's closed on arrival, 30 for one that closes during the visit,
+  10 for unknown hours, and 60 for leaving out an optional stop. So "if there's time" keeps a
+  stop unless it breaks a must or costs over an hour. "Fewest stops" ranks by stop count first.
+  The weights are in one table (`PENALTY`). They're a judgement call, and tests pin their effect.
+- _Detour means extra travel._ It's measured against driving straight from origin to destination
+  and doesn't count the time spent at the stop.
+- _Infeasible is explained, and each fix is checked._ When nothing meets every must, the reasons
+  are computed (for example "the earliest you can arrive is 9:42 pm"). Each relax option (a later
+  deadline, a bigger detour, allowing closed stops, skipping one stop) is solved again before it's
+  offered. Choosing one sends its text as the next message, and Claude revises the plan.
+- _Sentences are templates over computed numbers._ "Picked X for the coffee stop: 3 min sooner
+  than Y" compares the chosen option with the best one that used Y. Claude never writes a time,
+  distance or opening fact.
+
+**Travel times come from Google Route Matrix.** It's one request for every pair of places (at most
+25, so 625 elements, Google's limit for one request), on the same key and API as Routes. Ranking
+on the matrix, then routing only the winner with computeRoutes, costs one matrix call plus one
+route call, instead of a route call per option. The timeline and checks shown on the card are
+recomputed from that final route's own legs, so they agree with the map. If the matrix and the
+real route disagree enough to break a must, the card says "missed" honestly.
+
+**Places come from Google Places (New) Text Search when `PLACES_PROVIDER=google`.** Photon
+(OpenStreetMap) has no reliable opening hours, and opening hours are the constraint people mean
+most often. Google returns this week's hours (holidays included) in the place's own UTC offset.
+The hours check in [hours.ts](../apps/api/src/solver/hours.ts) works in minutes of the week, which
+covers overnight periods, the Saturday-to-Sunday wrap and 24-hour places. Only the planner uses
+Places. The Directions form keeps Photon, which is free and fine for typing an address.
+
+**Trade-offs.**
+
+- _Cost._ Asking for opening hours puts every Places search in the Enterprise SKU, the priciest
+  tier, and the matrix bills per element. A plan with two category stops costs about 3 searches,
+  1 matrix call (up to about 100 elements) and 1 route. Budget alerts are a must. A cheaper split
+  is possible: search with the Pro mask, then fetch hours only for the few candidates the solver
+  uses.
+- _Unknown hours are never "met"._ A place without hours (most parks, all of Photon) shows
+  "couldn't check" and costs a little, so a place with known open hours wins a near tie. It
+  doesn't break a must, because "closed" can't be proven. Treating unknown as closed would make
+  every Photon plan with "must be open" impossible.
+- _Traffic is a snapshot._ Matrix and route times are for leaving now. A leg an hour into the
+  trip uses now's traffic, so a deadline far ahead is less certain than one close by.
+- _Departure is now, and "by 5" is the next 5 o'clock._ The browser sends its UTC offset, and the
+  turn tells Claude the local time so it can read "by 5" as 17:00. There's no "leave at" yet.
+- _Opening hours are checked for stops in between, not the destination._ Arriving at a closed
+  museum isn't caught yet.
+- _Google's terms._ Google Maps Platform content (Places, Routes) is shown here on a MapLibre/OSM
+  map, and saved trips keep Google place names and coordinates. Google's terms restrict both:
+  showing Google results on a non-Google map, and caching coordinates beyond 30 days (place IDs
+  may be kept). Fine for a demo; a product would show these results on a Google map, or store only
+  place IDs and refresh the details. The answer credits "Places from Google Maps" when that's
+  where the places came from.
+- _Plans without constraints don't change._ Fixed order, no deadline, fastest: the old
+  compute_route → save_trip path still works, and `optimize_trip` is optional there. A plan
+  that needs the solver can't be proposed without it. `save_trip` must use exactly the order
+  the solver returned.
+
+**Verified live** (Claude Opus 5.5, Google Route Matrix and Routes, Photon places, since the key
+doesn't have Places enabled yet). An optional coffee stop with a late deadline is kept and the best
+café is picked. A deadline 18 minutes away with a required coffee comes back infeasible with
+"arrive by 9:45 pm instead" and "skip the coffee stop (arrive 9:26 pm)". Choosing the skip
+revises the plan, and the new trip meets the deadline. About 10 s and 4 model calls per turn.

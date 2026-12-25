@@ -8,13 +8,17 @@ import {
   type DraftSlot,
   type LatLng,
   type PlanClarification,
+  type PlanInfeasible,
   type PlanPlace,
   type Route,
   type TripProposal,
 } from "@hariat/shared";
 import { z } from "zod";
 import type { Geocoder } from "../chat/geocode";
+import { MATRIX_MAX_POINTS, type Matrix } from "../routing/matrix";
 import { RoutingError, type Router } from "../routing/types";
+import { infeasibleOf, nextClock, reasonsFor, solutionOf } from "../solver/explain";
+import { evaluate, solve, type SolveInput, type SolverStop } from "../solver/solve";
 import type { PlannerSession, SessionPlan } from "./session";
 
 // ---------------------------------------------------------------------------
@@ -54,14 +58,24 @@ export interface ToolSuccess {
   /** Tools that end the turn: the user has to answer or confirm before planning goes on. */
   clarification?: PlanClarification;
   proposal?: TripProposal;
+  /** The plan's musts can't all be met: the traveller picks what to relax. */
+  infeasible?: PlanInfeasible;
 }
 
 export interface ToolContext {
   session: PlannerSession;
   geocode: Geocoder;
   route?: Router;
+  /** Travel times between every pair of places, for optimize_trip. */
+  matrix?: Matrix;
   /** Map centre for this turn: searches without a known place start here. */
   center?: LatLng;
+  /** The traveller's clock, for "by 5 pm" and the times shown. */
+  utcOffsetMinutes: number;
+  /** Longest wait for a stop to open that still counts as a plan. */
+  maxWaitMinutes: number;
+  /** Places compared per category stop. */
+  maxCandidates: number;
   proposalTtlMs: number;
   now: () => Date;
 }
@@ -129,17 +143,21 @@ async function routeFor(ctx: ToolContext, refs: string[], mode: TravelMode): Pro
     ctx.session.routes.push({ refs, mode, route });
     return route;
   } catch (err) {
-    if (!(err instanceof RoutingError)) throw err;
-    const code: ToolErrorCode =
-      err.kind === "timeout"
-        ? "timeout"
-        : err.kind === "no_route" || err.kind === "bad_request"
-          ? "no_route"
-          : err.kind === "upstream"
-            ? "upstream"
-            : "unavailable";
-    throw new ToolError(code, `Routing failed (${err.kind}).`);
+    throw routingToolError(err, "Routing");
   }
+}
+
+function routingToolError(err: unknown, what: string): unknown {
+  if (!(err instanceof RoutingError)) return err;
+  const code: ToolErrorCode =
+    err.kind === "timeout"
+      ? "timeout"
+      : err.kind === "no_route" || err.kind === "bad_request"
+        ? "no_route"
+        : err.kind === "upstream"
+          ? "upstream"
+          : "unavailable";
+  return new ToolError(code, `${what} failed (${err.kind}).`);
 }
 
 function noConsecutiveRepeats(refs: string[]) {
@@ -207,6 +225,53 @@ function matchPlan(plan: SessionPlan, refs: string[], mode: TravelMode) {
       );
     }
   });
+}
+
+/**
+ * Plans with a choice to make (a flexible order, an optional stop, a deadline,
+ * a detour limit, opening hours, fewest stops) go through the solver.
+ */
+export function needsSolver(draft: TripDraft): boolean {
+  const c = draft.constraints;
+  return (
+    draft.order === "flexible" ||
+    draft.slots.some((s) => !s.required) ||
+    c.arrive_by !== null ||
+    c.max_detour_minutes !== null ||
+    c.open_on_arrival !== "ignore" ||
+    draft.objective !== "fastest"
+  );
+}
+
+/** The current solution, if it was made for this version of the plan. */
+function currentSolution(ctx: ToolContext, plan: SessionPlan) {
+  const sol = ctx.session.solution;
+  return sol && sol.planVersion === plan.version ? sol : undefined;
+}
+
+/** Routes and proposals: the solver's answer when there is one, else the plan slot for slot. */
+function matchRoute(ctx: ToolContext, plan: SessionPlan, refs: string[], mode: TravelMode) {
+  const sol = currentSolution(ctx, plan);
+  if (sol) {
+    if (
+      mode !== sol.mode ||
+      refs.length !== sol.refs.length ||
+      refs.some((r, i) => r !== sol.refs[i])
+    ) {
+      throw new ToolError(
+        "plan_mismatch",
+        `optimize_trip chose ${sol.refs.join(", ")} (${sol.mode}) for plan v${plan.version}. Use exactly those stop_refs, or revise the plan with draft_plan.`,
+      );
+    }
+    return;
+  }
+  if (needsSolver(plan.draft)) {
+    throw new ToolError(
+      "plan_mismatch",
+      `Plan v${plan.version} has constraints or choices (order, optional stops, deadline, detour, opening hours or objective), so the solver picks the stops and order. Call optimize_trip first, then use its stop_refs.`,
+    );
+  }
+  matchPlan(plan, refs, mode);
 }
 
 /** Records which refs a search returned for a slot. */
@@ -301,13 +366,95 @@ const draftPlan: ToolSpec<TripDraft> = {
                 anyOf: [{ type: "string", enum: [...STOP_KINDS] }, { type: "null" }],
                 description: "Required for stops in between; null for the origin and destination.",
               },
+              required: {
+                type: "boolean",
+                description:
+                  'false only for a stop the traveller wants "if there\'s time" or "if it fits"; the origin and destination are always true.',
+              },
+              visit_minutes: {
+                anyOf: [{ type: "integer" }, { type: "null" }],
+                description:
+                  "Minutes at this stop if the traveller said (1-480); null to use the estimate table. Always null for the origin and destination.",
+              },
             },
-            required: ["slot", "role", "source", "query", "kind"],
+            required: ["slot", "role", "source", "query", "kind", "required", "visit_minutes"],
             additionalProperties: false,
           },
         },
+        order: {
+          type: "string",
+          enum: ["fixed", "flexible"],
+          description:
+            'fixed: visit the stops in the order given (the default, and whenever the traveller says "then"). flexible: the traveller doesn\'t mind the order of the stops in between.',
+        },
+        order_rules: {
+          type: "array",
+          description:
+            'With a flexible order, stops that must come before others ("the pharmacy before groceries"). Empty otherwise.',
+          items: {
+            type: "object",
+            properties: {
+              before: { type: "string", description: "Slot id of the earlier stop." },
+              after: { type: "string", description: "Slot id of the later stop." },
+            },
+            required: ["before", "after"],
+            additionalProperties: false,
+          },
+        },
+        constraints: {
+          type: "object",
+          description:
+            'must = the traveller said it has to happen ("I need to be there by 5"); prefer = a wish ("ideally", "if possible").',
+          properties: {
+            arrive_by: {
+              anyOf: [
+                {
+                  type: "object",
+                  properties: {
+                    time: { type: "string", description: 'Local time, 24-hour "HH:MM".' },
+                    strength: { type: "string", enum: ["must", "prefer"] },
+                  },
+                  required: ["time", "strength"],
+                  additionalProperties: false,
+                },
+                { type: "null" },
+              ],
+              description: "When they need to reach the destination; null if they didn't say.",
+            },
+            max_detour_minutes: {
+              anyOf: [
+                {
+                  type: "object",
+                  properties: {
+                    minutes: { type: "integer", description: "1-240." },
+                    strength: { type: "string", enum: ["must", "prefer"] },
+                  },
+                  required: ["minutes", "strength"],
+                  additionalProperties: false,
+                },
+                { type: "null" },
+              ],
+              description:
+                'Most extra minutes the stops may add compared with going straight there ("no more than 10 minutes out of the way"); null if they didn\'t say.',
+            },
+            open_on_arrival: {
+              type: "string",
+              enum: ["must", "prefer", "ignore"],
+              description:
+                'Should stops be open when they get there? "must" if they said so, "prefer" for stops that obviously need to be open (a shop, a café) when there is a time constraint, otherwise "ignore".',
+            },
+          },
+          required: ["arrive_by", "max_detour_minutes", "open_on_arrival"],
+          additionalProperties: false,
+        },
+        objective: {
+          type: "string",
+          enum: ["fastest", "fewest_stops"],
+          description:
+            'fastest unless the traveller asks to keep stops to a minimum ("as few stops as possible").',
+        },
       },
-      required: ["summary", "mode", "slots"],
+      required: ["summary", "mode", "slots", "order", "order_rules", "constraints", "objective"],
       additionalProperties: false,
     },
   },
@@ -337,12 +484,18 @@ const draftPlan: ToolSpec<TripDraft> = {
     }
     const version = (prev?.version ?? 0) + 1;
     ctx.session.plan = { version, draft, candidates };
+    ctx.session.solution = undefined;
+    const solver = needsSolver(draft);
     return {
       content: {
         status: "accepted",
         plan_version: version,
         slots: draft.slots.map(describeSlot),
-        next: "Find each named or category slot with geocode_place or search_nearby_places, passing its slot id.",
+        next:
+          "Find each named or category slot with geocode_place or search_nearby_places, passing its slot id." +
+          (solver
+            ? " This plan has choices or constraints: then call optimize_trip, and save_trip with the stop_refs it returns."
+            : ""),
       },
       detail: `v${version}: ${draft.slots.length} slots${version > 1 ? " (revised)" : ""}`,
     };
@@ -439,7 +592,7 @@ const computeRoute: ToolSpec<{ stop_refs: string[]; mode: TravelMode }> = {
     const plan = activePlan(ctx);
     stop_refs.forEach((ref) => place(ctx, ref));
     noConsecutiveRepeats(stop_refs);
-    matchPlan(plan, stop_refs, mode);
+    matchRoute(ctx, plan, stop_refs, mode);
     const route = await routeFor(ctx, stop_refs, mode);
     return {
       content: {
@@ -505,6 +658,175 @@ const estimateStopDuration: ToolSpec<{ stop_ref: string; kind: StopKind }> = {
   },
 };
 
+const optimizeTrip: ToolSpec<{ choices: { slot: string; ref: string }[] }> = {
+  definition: {
+    name: "optimize_trip",
+    description:
+      "Let the solver choose the trip: which found place to use for each category stop, which " +
+      "optional stops to keep, and the visiting order (when the plan's order is flexible), to meet " +
+      "the plan's constraints and objective. It computes the timings and opening hours itself. " +
+      "Call it after every slot has been searched. Returns the visiting order to pass to " +
+      "save_trip, or, when the must constraints can't all be met, shows the traveller what " +
+      "they could relax and ends your turn.",
+    strict: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        choices: {
+          type: "array",
+          description:
+            "The ref to use for a slot, when you or the traveller chose one (a named place with several matches). Slots left out: a named slot uses its first match; a category slot lets the solver compare what was found.",
+          items: {
+            type: "object",
+            properties: { slot: slotSchema, ref: { type: "string" } },
+            required: ["slot", "ref"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["choices"],
+      additionalProperties: false,
+    },
+  },
+  args: z
+    .object({ choices: z.array(z.object({ slot: Slot, ref: Ref }).strict()).max(10) })
+    .strict(),
+  async run({ choices }, ctx) {
+    const plan = activePlan(ctx);
+    const { draft } = plan;
+    if (!ctx.matrix) {
+      throw new ToolError("unavailable", "Trip optimisation isn't configured on this server.");
+    }
+    const chosen = new Map(choices.map((c) => [c.slot, c.ref]));
+    for (const [slot, ref] of chosen) {
+      slotOf(plan, slot);
+      if (!plan.candidates.get(slot)?.has(ref)) {
+        throw new ToolError("plan_mismatch", `${ref} wasn't returned for slot ${slot}.`);
+      }
+    }
+
+    // Each slot's candidates: one place for "here", named slots and choices; the
+    // nearest few for a category, so the matrix stays within one request.
+    const pool = (s: DraftSlot) => [...(plan.candidates.get(s.slot) ?? [])];
+    const open = draft.slots.filter((s) => s.source === "category" && !chosen.has(s.slot));
+    const fixedCount = draft.slots.length - open.length;
+    const perCategory = Math.max(
+      1,
+      Math.min(
+        ctx.maxCandidates,
+        Math.floor((MATRIX_MAX_POINTS - fixedCount) / Math.max(1, open.length)),
+      ),
+    );
+    const stops: SolverStop[] = draft.slots.map((s) => {
+      let refs: string[];
+      if (s.source === "here") refs = ["here"];
+      else if (chosen.has(s.slot)) refs = [chosen.get(s.slot)!];
+      else refs = pool(s).slice(0, s.source === "category" ? perCategory : 1);
+      if (refs.length === 0) {
+        throw new ToolError(
+          "plan_mismatch",
+          `Slot ${describeSlot(s)} has no places yet. Search for it first, or revise the plan.`,
+        );
+      }
+      const candidates = refs.map((ref) => {
+        const p = place(ctx, ref);
+        return { ref, name: p.name, ...(p.hours && { hours: p.hours }) };
+      });
+      const label =
+        s.role !== "stop"
+          ? candidates[0]!.name
+          : s.source === "category"
+            ? `the ${s.query} stop`
+            : candidates[0]!.name;
+      return {
+        slot: s.slot,
+        role: s.role,
+        label,
+        required: s.required,
+        dwellMinutes: s.role === "stop" ? (s.visit_minutes ?? DWELL_MINUTES[s.kind ?? "other"]) : 0,
+        candidates,
+      };
+    });
+
+    const refs = [...new Set(stops.flatMap((s) => s.candidates.map((c) => c.ref)))];
+    let cells;
+    try {
+      cells = await ctx.matrix(
+        refs.map((r) => {
+          const p = place(ctx, r);
+          return { lat: p.lat, lng: p.lng };
+        }),
+        draft.mode,
+      );
+    } catch (err) {
+      throw routingToolError(err, "Travel-time lookup");
+    }
+    const index = new Map(refs.map((r, i) => [r, i]));
+    const nowMs = ctx.now().getTime();
+    const tz = ctx.utcOffsetMinutes;
+    const c = draft.constraints;
+    const input: SolveInput = {
+      stops,
+      order: draft.order,
+      rules: draft.order_rules,
+      arriveBy: c.arrive_by && {
+        atMs: nextClock(c.arrive_by.time, nowMs, tz),
+        strength: c.arrive_by.strength,
+      },
+      maxDetour: c.max_detour_minutes,
+      openOnArrival: c.open_on_arrival,
+      objective: draft.objective,
+      departMs: nowMs,
+      maxWaitMinutes: ctx.maxWaitMinutes,
+      travel: (a, b) => cells[index.get(a)!]?.[index.get(b)!] ?? null,
+    };
+
+    const result = solve(input);
+    if (result.status === "infeasible") {
+      const infeasible = infeasibleOf(input, result.nearest, result.all, tz);
+      ctx.session.solution = undefined;
+      return {
+        content: {
+          status: "infeasible_shown_to_traveller",
+          reasons: infeasible.reasons,
+          options: infeasible.options.map((o) => o.label),
+          note: "The traveller will pick what to relax. Wait for their answer, then revise the plan with draft_plan.",
+        },
+        detail: `no option meets every must (${result.considered} compared)`,
+        infeasible,
+      };
+    }
+
+    const best = result.best;
+    const reasons = reasonsFor(input, best, result.all, result.considered, tz);
+    const visitRefs = best.visits.map((v) => v.candidate.ref);
+    ctx.session.solution = {
+      planVersion: plan.version,
+      mode: draft.mode,
+      refs: visitRefs,
+      assignment: new Map(best.visits.map((v) => [stops[v.stopIndex]!.slot, v.candidate.ref])),
+      skipped: best.skipped.map((i) => stops[i]!.slot),
+      input,
+      option: best,
+      reasons,
+      considered: result.considered,
+    };
+    const solution = solutionOf(input, best, reasons, result.considered, tz);
+    return {
+      content: {
+        status: "solved",
+        stop_refs: visitRefs,
+        skipped_slots: ctx.session.solution.skipped,
+        // Summaries for you; the app shows the timeline and checks itself.
+        reasons,
+        checks: solution.checks.map((ch) => `${ch.label} (${ch.strength}): ${ch.status}`),
+        next: "Call save_trip with exactly these stop_refs and the plan's mode.",
+      },
+      detail: `${result.considered} option${result.considered === 1 ? "" : "s"} compared${result.truncated ? " (capped)" : ""}`,
+    };
+  },
+};
+
 const askClarification: ToolSpec<{ question: string; option_refs: string[] }> = {
   definition: {
     name: "ask_clarification",
@@ -546,7 +868,7 @@ const saveTrip: ToolSpec<{ title: string; stop_refs: string[]; mode: TravelMode 
     description:
       "Propose the finished trip to the traveller. Nothing is saved until they press Confirm in " +
       "the app, so this never commits anything by itself. The stops must fill the plan's slots in " +
-      "order, with the plan's mode. Ends your turn.",
+      "order, with the plan's mode; after optimize_trip, use exactly the stop_refs it returned. Ends your turn.",
     strict: true,
     input_schema: {
       type: "object",
@@ -566,16 +888,39 @@ const saveTrip: ToolSpec<{ title: string; stop_refs: string[]; mode: TravelMode 
     const plan = activePlan(ctx);
     const places = stop_refs.map((ref) => place(ctx, ref));
     noConsecutiveRepeats(stop_refs);
-    matchPlan(plan, stop_refs, mode);
+    matchRoute(ctx, plan, stop_refs, mode);
     // Recomputed (or reused from the cache) here, so the proposal's numbers always
     // match its stops: the model can't pair a route with different stops.
     const route = await routeFor(ctx, stop_refs, mode);
+    const sol = currentSolution(ctx, plan);
 
-    const stops = places.map((p, i) => ({
-      ...p,
+    const stops = places.map((p, i) => {
       // Only stops in between get a dwell time; the start and destination don't.
-      dwellMinutes: i > 0 && i < places.length - 1 ? (ctx.session.dwell.get(p.ref) ?? null) : null,
-    }));
+      if (i === 0 || i === places.length - 1) return { ...p, dwellMinutes: null };
+      if (sol) {
+        const stop = sol.input.stops[sol.option.visits[i]!.stopIndex]!;
+        return { ...p, dwellMinutes: stop.dwellMinutes };
+      }
+      const slot = plan.draft.slots[i];
+      return { ...p, dwellMinutes: slot?.visit_minutes ?? ctx.session.dwell.get(p.ref) ?? null };
+    });
+
+    // The solver ranked options on matrix times; the timeline and checks shown are
+    // recomputed on this route's own legs, so they match the route on the map.
+    const solution =
+      sol &&
+      solutionOf(
+        sol.input,
+        evaluate(
+          sol.input,
+          sol.option.visits,
+          route.legs.map((l) => ({ seconds: l.durationSeconds, meters: l.distanceMeters })),
+          sol.option.skipped,
+        ),
+        sol.reasons,
+        sol.considered,
+        ctx.utcOffsetMinutes,
+      );
     // A new proposal replaces any earlier one still waiting.
     for (const p of ctx.session.proposals.values()) {
       if (p.status === "pending") p.status = "expired";
@@ -596,6 +941,7 @@ const saveTrip: ToolSpec<{ title: string; stop_refs: string[]; mode: TravelMode 
       dwellMinutes: stops.reduce((n, s) => n + (s.dwellMinutes ?? 0), 0),
       status: "pending",
       expiresAt: new Date(ctx.now().getTime() + ctx.proposalTtlMs).toISOString(),
+      ...(solution && { solution }),
     };
     ctx.session.proposals.set(proposal.id, proposal);
     return {
@@ -615,6 +961,7 @@ export const TOOLS: Record<string, AnyTool> = Object.fromEntries(
     searchNearby,
     computeRoute,
     estimateStopDuration,
+    optimizeTrip,
     askClarification,
     saveTrip,
   ].map((t) => [t.definition.name, t as unknown as AnyTool]),
