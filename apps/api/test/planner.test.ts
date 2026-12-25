@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import type { Place, Route, RouteRequest, TripProposal } from "@hariat/shared";
+import type { Place, PlanStreamEvent, Route, RouteRequest, TripProposal } from "@hariat/shared";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app";
@@ -12,6 +12,7 @@ import {
   type TripSaver,
 } from "../src/planner/service";
 import { SessionStore } from "../src/planner/session";
+import { RoutingError } from "../src/routing/types";
 import { DWELL_MINUTES, TOOL_DEFINITIONS } from "../src/planner/tools";
 
 type Msg = Anthropic.Beta.BetaMessageParam;
@@ -971,5 +972,288 @@ describe("planner: idempotent confirm", () => {
     expect(out.tripId).toBe("trip-other-process");
     expect(out.proposal.id).toBe(mine.proposal!.id);
     expect(out.proposal.status).toBe("confirmed");
+  });
+});
+
+describe("planner: the 10 s turn deadline covers tool calls", () => {
+  /** A planner whose router takes `routeMs` to answer. */
+  function slowRouter(routeMs: number, turnDeadlineMs: number, model: PlannerModel) {
+    const route = vi.fn(async (req: RouteRequest) => {
+      await new Promise((r) => setTimeout(r, routeMs));
+      return fakeRoute(req);
+    });
+    const sessions = new SessionStore({ ttlMs: 60_000, maxSessions: 10 });
+    const planner = createPlanner({
+      model,
+      sessions,
+      geocode: fakeGeocode,
+      route,
+      options: { ...OPTIONS, turnDeadlineMs },
+    });
+    return { planner, sessions, route };
+  }
+
+  it("falls back at the deadline when a tool is still running, and keeps the session busy until it ends", async () => {
+    // The first two model calls are instant; compute_route takes 1.5 s against a 1.3 s turn.
+    const { planner, sessions } = slowRouter(1_500, 1_300, scripted(...PLAN_STEPS));
+    const started = performance.now();
+    const res = await planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
+    const took = performance.now() - started;
+
+    expect(res.source).toBe("fallback");
+    expect(res.fallbackReason).toBe("deadline");
+    expect(res.prefill).toBeDefined();
+    expect(took).toBeLessThan(1_450);
+    const unfinished = res.steps.find((s) => s.name === "compute_route");
+    expect(unfinished).toMatchObject({ ok: false, detail: "deadline" });
+
+    // The slow call still owns the session, so a new message can't interleave with it.
+    const session = sessions.get(res.sessionId)!;
+    expect(session.busy).toBe(true);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(session.busy).toBe(false);
+    // The failed turn left nothing in the conversation.
+    expect(session.messages).toHaveLength(0);
+  });
+
+  it("doesn't start a model call that can't finish in the time left", async () => {
+    const model = vi.fn(scripted(...PLAN_STEPS));
+    const { planner } = slowRouter(0, 500, model);
+    const res = await planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
+    expect(res.fallbackReason).toBe("deadline");
+    expect(model).not.toHaveBeenCalled();
+  });
+});
+
+describe("planner: streamed turns", () => {
+  const lines = (body: string) =>
+    body
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as PlanStreamEvent);
+
+  it("streams each model and tool call as it starts and ends, then the response", async () => {
+    const app = createApp({ planner: setup(scripted(...PLAN_STEPS)).planner });
+    const res = await request(app)
+      .post("/api/plan")
+      .set("Accept", "application/x-ndjson")
+      .send({ message: "Coffee then Avalon Mall", here: HERE });
+
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toMatch(/application\/x-ndjson/);
+    const events = lines(res.text);
+    const last = events.at(-1)!;
+    expect(last.type).toBe("done");
+    const response = (last as Extract<PlanStreamEvent, { type: "done" }>).response;
+    expect(response.proposal?.status).toBe("pending");
+
+    // Every finished step was streamed, and they're the steps the response lists.
+    const streamed = events.flatMap((e) => (e.type === "step" ? [e.step] : []));
+    expect(new Set(streamed.map((s) => JSON.stringify(s)))).toEqual(
+      new Set(response.steps.map((s) => JSON.stringify(s))),
+    );
+    // Each call is announced before it finishes.
+    const starts = events.filter((e) => e.type === "start");
+    expect(starts).toHaveLength(response.steps.length);
+    expect(events[0]).toEqual({ type: "start", kind: "model" });
+    expect(events[1]).toMatchObject({ type: "step", step: { kind: "model", ok: true } });
+  });
+
+  it("sends a planner error as an event, with the status the JSON endpoint would use", async () => {
+    let release!: () => void;
+    let calls = 0;
+    // The first turn answers at once; the second waits, so the session is busy.
+    const model: PlannerModel = async () => {
+      if (++calls > 1) await new Promise<void>((r) => (release = r));
+      return message([text("Where to?")]);
+    };
+    const app = createApp({ planner: setup(model).planner });
+    const { sessionId } = (await request(app).post("/api/plan").send({ message: "hi" })).body;
+    const first = request(app)
+      .post("/api/plan")
+      .send({ message: "again", sessionId })
+      .then((r) => r);
+    await new Promise((r) => setTimeout(r, 50));
+    const second = await request(app)
+      .post("/api/plan")
+      .set("Accept", "application/x-ndjson")
+      .send({ message: "hello", sessionId });
+    expect(lines(second.text)).toEqual([
+      { type: "error", status: 409, error: "Still working on your last message." },
+    ]);
+    release();
+    expect((await first).status).toBe(200);
+  });
+
+  it("keeps the plain JSON response for clients that don't ask for a stream", async () => {
+    const app = createApp({ planner: setup(scripted(...PLAN_STEPS)).planner });
+    const res = await request(app)
+      .post("/api/plan")
+      .send({ message: "Coffee then Avalon Mall", here: HERE });
+    expect(res.headers["content-type"]).toMatch(/application\/json/);
+    expect(res.body.proposal.status).toBe("pending");
+  });
+
+  it("stops the turn and its model call when the traveller goes away", async () => {
+    let seen: AbortSignal | undefined;
+    const model: PlannerModel = ({ signal }) =>
+      new Promise((_, reject) => {
+        seen = signal;
+        signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    const { planner } = setup(model);
+    const gone = new AbortController();
+    const turn = planner.turn({ message: "Take me to Signal Hill" }, { signal: gone.signal });
+    await new Promise((r) => setTimeout(r, 10));
+    gone.abort();
+    await expect(turn).rejects.toMatchObject({ kind: "cancelled" });
+    expect(seen?.aborted).toBe(true);
+  });
+
+  it("reports progress to a listener without letting a broken one break the turn", async () => {
+    const { planner } = setup(scripted(...PLAN_STEPS));
+    const seen: string[] = [];
+    const res = await planner.turn(
+      { message: "Coffee then Avalon Mall", here: HERE },
+      {
+        onEvent: (e) => {
+          seen.push(
+            e.type === "start" ? `start ${e.name ?? e.kind}` : `step ${e.step.name ?? e.step.kind}`,
+          );
+          throw new Error("listener closed");
+        },
+      },
+    );
+    expect(res.proposal).toBeDefined();
+    expect(seen.slice(0, 4)).toEqual([
+      "start model",
+      "step model",
+      "start draft_plan",
+      "step draft_plan",
+    ]);
+  });
+});
+
+describe("planner: model call timeouts", () => {
+  it("gives the model a whole number of milliseconds, the turn's time left", async () => {
+    const seen: number[] = [];
+    const model: PlannerModel = async ({ timeoutMs }) => {
+      seen.push(timeoutMs);
+      return message([text("Where to?")]);
+    };
+    await setup(model, { turnDeadlineMs: 9_999.5 }).planner.turn({ message: "hi" });
+    expect(Number.isInteger(seen[0])).toBe(true);
+    expect(seen[0]).toBeLessThanOrEqual(9_999);
+  });
+});
+
+describe("planner: searching on the way", () => {
+  /** A planner whose geocoder records how it was asked, and an optional failing router. */
+  function onTheWaySetup(model: PlannerModel, routeFails = false) {
+    const calls: { query: string; along?: { lat: number; lng: number }[] }[] = [];
+    const geocode = vi.fn(
+      async (q: string, _near?: unknown, opts?: { along?: { lat: number; lng: number }[] }) => {
+        calls.push({ query: q, along: opts?.along });
+        return PLACES[q.toLowerCase()] ?? [];
+      },
+    );
+    const route = vi.fn(async (req: RouteRequest) => {
+      if (routeFails) throw new RoutingError("upstream", "down");
+      return fakeRoute(req);
+    });
+    const planner = createPlanner({
+      model,
+      sessions: new SessionStore({ ttlMs: 60_000, maxSessions: 10 }),
+      geocode,
+      route,
+      options: OPTIONS,
+    });
+    return { planner, calls, route };
+  }
+
+  /** Captures the tool results the model was sent after its first batch. */
+  function firstBatch(...batch: Block[]) {
+    let sent: Msg[] = [];
+    const model = scripted(
+      () => batch,
+      (m) => {
+        sent = m;
+        return [text("Done.")];
+      },
+    );
+    return { model, results: () => results(sent) };
+  }
+
+  it("finds the destination first, routes start to destination, and searches along that route", async () => {
+    const { model, results: sent } = firstBatch(
+      COFFEE_PLAN(),
+      toolUse("search_nearby_places", { slot: "s2", query: "coffee", on_the_way: true }),
+      toolUse("geocode_place", { slot: "s3", query: "Avalon Mall" }),
+    );
+    const { planner, calls, route } = onTheWaySetup(model);
+    const res = await planner.turn({ message: "Coffee on the way to Avalon Mall", here: HERE });
+
+    // The geocode ran before the search, though the model listed it second.
+    expect(calls.map((c) => c.query)).toEqual(["Avalon Mall", "coffee"]);
+    // The route searched along is here → the mall's first match.
+    expect(route.mock.calls[0]![0].stops).toEqual([HERE, { lat: 47.5613, lng: -52.7539 }]);
+    expect(calls[1]!.along).toEqual([HERE, { lat: 47.5613, lng: -52.7539 }]);
+    const search = sent().find((r) => r.body.slot === "s2")!.body;
+    expect(search.near).toEqual({
+      on_the_way: { from: "here", to: expect.any(String) },
+      along: "route",
+    });
+    expect(search.places[0].name).toBe("Jumping Bean");
+    expect(res.steps.find((s) => s.name === "search_nearby_places")?.detail).toBe(
+      "1 place on the way",
+    );
+  });
+
+  it("asks for the destination first when it hasn't been found", async () => {
+    const { model, results: sent } = firstBatch(
+      COFFEE_PLAN(),
+      toolUse("search_nearby_places", { slot: "s2", query: "coffee", on_the_way: true }),
+    );
+    const { planner, calls } = onTheWaySetup(model);
+    await planner.turn({ message: "Coffee on the way to Avalon Mall", here: HERE });
+    const err = sent().find((r) => r.isError)!.body;
+    expect(err.error).toBe("plan_mismatch");
+    expect(err.message).toMatch(/start and the destination found first/);
+    expect(calls).toEqual([]);
+  });
+
+  it("searches along the straight line between the ends when routing is down", async () => {
+    const { model, results: sent } = firstBatch(
+      COFFEE_PLAN(),
+      toolUse("geocode_place", { slot: "s3", query: "Avalon Mall" }),
+      toolUse("search_nearby_places", { slot: "s2", query: "coffee", on_the_way: true }),
+    );
+    const { planner, calls } = onTheWaySetup(model, true);
+    await planner.turn({ message: "Coffee on the way to Avalon Mall", here: HERE });
+    expect(calls[1]!.along).toEqual([
+      { lat: HERE.lat, lng: HERE.lng },
+      { lat: 47.5613, lng: -52.7539 },
+    ]);
+    const search = sent().find((r) => r.body.slot === "s2")!.body;
+    expect(search.near.along).toMatch(/straight line/);
+  });
+
+  it("refuses on_the_way with near_ref, or for the destination itself", async () => {
+    const { model, results: sent } = firstBatch(
+      COFFEE_PLAN(),
+      toolUse("geocode_place", { slot: "s3", query: "Avalon Mall" }),
+      toolUse("search_nearby_places", {
+        slot: "s2",
+        query: "coffee",
+        on_the_way: true,
+        near_ref: "here",
+      }),
+      toolUse("search_nearby_places", { slot: "s3", query: "mall", on_the_way: true }),
+    );
+    await onTheWaySetup(model).planner.turn({ message: "x", here: HERE });
+    const errors = sent()
+      .filter((r) => r.isError)
+      .map((r) => r.body.error);
+    expect(errors).toEqual(["invalid_args", "plan_mismatch"]);
   });
 });

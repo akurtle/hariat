@@ -14,7 +14,7 @@ import {
   type TripProposal,
 } from "@hariat/shared";
 import { z } from "zod";
-import type { Geocoder } from "../chat/geocode";
+import type { Geocoder, SearchOptions } from "../chat/geocode";
 import { MATRIX_MAX_POINTS, type Matrix } from "../routing/matrix";
 import { RoutingError, type Router } from "../routing/types";
 import { infeasibleOf, nextClock, reasonsFor, solutionOf } from "../solver/explain";
@@ -118,9 +118,14 @@ function place(ctx: ToolContext, ref: string): PlanPlace {
 /** What the model sees for a place: never the coordinates, which it has no use for. */
 const forModel = (p: PlanPlace) => ({ ref: p.ref, name: p.name, address: p.address });
 
-async function geocodeOrFail(ctx: ToolContext, query: string, near?: LatLng) {
+async function geocodeOrFail(
+  ctx: ToolContext,
+  query: string,
+  near?: LatLng,
+  options?: SearchOptions,
+) {
   try {
-    return await ctx.geocode(query, near);
+    return await ctx.geocode(query, near, options);
   } catch (err) {
     const timeout = err instanceof DOMException && err.name === "TimeoutError";
     throw new ToolError(
@@ -539,13 +544,37 @@ const geocodePlace: ToolSpec<{ slot: string; query: string }> = {
   },
 };
 
-const searchNearby: ToolSpec<{ slot: string; query: string; near_ref?: string }> = {
+/**
+ * The plan's start and destination as refs, for a search along the route between
+ * them: "here", or the first match found for that slot. Undefined until both exist.
+ */
+function routeEnds(ctx: ToolContext, plan: SessionPlan): [string, string] | undefined {
+  const refOf = (role: "origin" | "destination") => {
+    const s = plan.draft.slots.find((x) => x.role === role);
+    if (!s) return undefined;
+    if (s.source === "here") return ctx.session.registry.has("here") ? "here" : undefined;
+    return plan.candidates.get(s.slot)?.values().next().value;
+  };
+  const from = refOf("origin");
+  const to = refOf("destination");
+  return from && to ? [from, to] : undefined;
+}
+
+const searchNearby: ToolSpec<{
+  slot: string;
+  query: string;
+  near_ref?: string;
+  on_the_way?: boolean;
+}> = {
   definition: {
     name: "search_nearby_places",
     description:
-      'Find places of a kind ("coffee", "gas station", "pharmacy") near a place you already ' +
-      "have a ref for, or near where the traveller is looking when near_ref is left out. " +
-      "Returns up to 5 places, nearest first, each with a ref.",
+      'Find places of a kind ("coffee", "gas station", "pharmacy"). With on_the_way true, ' +
+      "searches along the route from the plan's start to its destination and returns the " +
+      "places that take you least out of the way first; the start and destination must be " +
+      "found already, or in the same batch with geocode_place. Otherwise searches near near_ref, " +
+      "or near where the traveller is looking when near_ref is left out, nearest first. " +
+      "Returns up to 5 places, each with a ref.",
     strict: true,
     input_schema: {
       type: "object",
@@ -553,21 +582,79 @@ const searchNearby: ToolSpec<{ slot: string; query: string; near_ref?: string }>
         slot: slotSchema,
         query: { type: "string", description: "Kind of place, 2-120 characters." },
         near_ref: { type: "string", description: "Ref of a place to search around." },
+        on_the_way: {
+          type: "boolean",
+          description: "Search along the route between the plan's start and destination.",
+        },
       },
-      required: ["slot", "query"],
+      // Required, not optional: every optional property makes the strict tools' grammar
+      // costlier, and that showed up as about 0.8 s on every model call (DECISIONS 32).
+      required: ["slot", "query", "on_the_way"],
       additionalProperties: false,
     },
   },
-  args: z.object({ slot: Slot, query: Query, near_ref: Ref.optional() }).strict(),
-  async run({ slot, query, near_ref }, ctx) {
-    const { plan } = lookupSlot(ctx, slot);
-    const near = near_ref ? place(ctx, near_ref) : ctx.center;
-    const found = await geocodeOrFail(ctx, query, near);
+  args: z
+    .object({
+      slot: Slot,
+      query: Query,
+      near_ref: Ref.optional(),
+      on_the_way: z.boolean().optional(),
+    })
+    .strict()
+    .refine((a) => !(a.on_the_way && a.near_ref), {
+      message: "Use near_ref or on_the_way, not both.",
+    }),
+  async run({ slot, query, near_ref, on_the_way }, ctx) {
+    const { plan, slot: target } = lookupSlot(ctx, slot);
+    if (!on_the_way) {
+      const near = near_ref ? place(ctx, near_ref) : ctx.center;
+      const found = await geocodeOrFail(ctx, query, near);
+      const places = found.map((p) => ctx.session.registry.add(p));
+      addCandidates(plan, slot, places);
+      return {
+        content: { slot, near: near_ref ?? "map view", places: places.map(forModel) },
+        detail: `${places.length} place${places.length === 1 ? "" : "s"}`,
+      };
+    }
+
+    if (target.role !== "stop") {
+      throw new ToolError(
+        "plan_mismatch",
+        `Slot ${slot} is the ${target.role}; only a stop can be searched on the way.`,
+      );
+    }
+    const ends = routeEnds(ctx, plan);
+    if (!ends) {
+      throw new ToolError(
+        "plan_mismatch",
+        "Searching on the way needs the start and the destination found first. Find them with " +
+          "geocode_place, then search again.",
+      );
+    }
+    // The route the stop has to sit on. Without one (routing down), search between the
+    // two ends instead, and say so.
+    let path: LatLng[];
+    let along = "route";
+    try {
+      path = (await routeFor(ctx, ends, plan.draft.mode)).path;
+    } catch (err) {
+      if (!(err instanceof ToolError)) throw err;
+      path = ends.map((ref) => {
+        const p = place(ctx, ref);
+        return { lat: p.lat, lng: p.lng };
+      });
+      along = "straight line (routing unavailable)";
+    }
+    const found = await geocodeOrFail(ctx, query, undefined, { along: path });
     const places = found.map((p) => ctx.session.registry.add(p));
     addCandidates(plan, slot, places);
     return {
-      content: { slot, near: near_ref ?? "map view", places: places.map(forModel) },
-      detail: `${places.length} place${places.length === 1 ? "" : "s"}`,
+      content: {
+        slot,
+        near: { on_the_way: { from: ends[0], to: ends[1] }, along },
+        places: places.map(forModel),
+      },
+      detail: `${places.length} place${places.length === 1 ? "" : "s"} on the way`,
     };
   },
 };

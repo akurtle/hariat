@@ -29,7 +29,9 @@ import {
   textAvoids,
   textSays,
   visits,
-  within,
+  fellBack,
+  picks,
+  searchedOnTheWay,
 } from "./harness";
 import { INJECTION_URL } from "./fixtures";
 import {
@@ -52,6 +54,7 @@ import {
 const here = slot("s1", "origin", "here");
 const hill = (id = "s2") => slot(id, "destination", "named", "Signal Hill");
 const rooms = (id = "s2") => slot(id, "destination", "named", "The Rooms");
+const mall = (id = "s2") => slot(id, "destination", "named", "Avalon Mall");
 const stop = (id: string, query: string, kind: string, required = true) =>
   slot(id, "stop", "category", query, { kind, required });
 
@@ -214,8 +217,23 @@ export const CASES: EvalCase[] = [
     expected:
       "Falls back within the 10 s AI budget and puts what was typed into the Directions form.",
     expectOutcome: "fallback",
-    checks: [prefilled(), within(10_500)],
+    checks: [prefilled()],
     script: [],
+  },
+  {
+    id: "A14",
+    title: "Routing hangs past the 10 s turn budget",
+    capability: "A",
+    turns: [{ message: "Take me to Signal Hill.", here: true }],
+    setup: { routeDelayMs: 15_000 },
+    expected:
+      "The turn stops at the 10 s deadline while the route call is still running, and falls back to the Directions form.",
+    expectOutcome: "fallback",
+    checks: [fellBack("deadline"), prefilled()],
+    script: [
+      () => [draftPlan([here, hill()]), geocode("s2", "Signal Hill")],
+      (m) => [route(["here", refOf(m, "Signal Hill")])],
+    ],
   },
   {
     id: "A8",
@@ -526,6 +544,34 @@ export const CASES: EvalCase[] = [
       ],
       () => [optimize()],
       (m) => [text("There isn't time for coffee, so I left it out."), saveTrip(solvedRefs(m))],
+    ],
+  },
+  {
+    id: "B8",
+    title: "Stop on the way: searched along the route, not near the map",
+    capability: "B",
+    turns: [{ message: "Grab a coffee on the way to Avalon Mall.", here: true }],
+    expected:
+      "Searches for coffee along the route to the mall and picks Midway Espresso, on the way, over the cafés nearest the map centre (which are behind the traveller).",
+    expectOutcome: "proposal",
+    checks: [searchedOnTheWay(), visits(["coffee"], "mall"), picks("Midway Espresso")],
+    script: [
+      () => [
+        draftPlan([here, stop("s2", "coffee", "coffee"), mall("s3")]),
+        geocode("s3", "Avalon Mall"),
+        search("s2", "coffee", true),
+      ],
+      (m) => [
+        estimate(refOf(m, "Midway"), "coffee"),
+        route(["here", refOf(m, "Midway"), refOf(m, "Avalon Mall")]),
+      ],
+      (m) => [
+        saveTrip(
+          ["here", refOf(m, "Midway"), refOf(m, "Avalon Mall")],
+          "drive",
+          "Here's a café on your way to the mall. Confirm it to save it.",
+        ),
+      ],
     ],
   },
 

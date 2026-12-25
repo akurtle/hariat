@@ -6,6 +6,8 @@ export interface ModelRequest {
   messages: Anthropic.Beta.BetaMessageParam[];
   /** This call's share of the turn's time budget. */
   timeoutMs: number;
+  /** Aborts the call: the traveller has gone (closed the stream). */
+  signal?: AbortSignal;
 }
 
 /** One step of the planner: send the conversation, get the next assistant message. */
@@ -42,7 +44,7 @@ function base(opts: AnthropicModelOptions, system: string, tools: Anthropic.Beta
 export function createAnthropicModel(opts: AnthropicModelOptions): PlannerModel {
   // No SDK retries: a retry would blow the time budget. The loop decides instead.
   const client = new Anthropic({ maxRetries: 0 });
-  return ({ system, tools, messages, timeoutMs }) =>
+  return ({ system, tools, messages, timeoutMs, signal }) =>
     client.beta.messages.create(
       {
         ...base(opts, system, tools),
@@ -52,7 +54,7 @@ export function createAnthropicModel(opts: AnthropicModelOptions): PlannerModel 
         // next turn, within 5 minutes) reads the conversation so far from the cache.
         cache_control: EPHEMERAL,
       },
-      { timeout: timeoutMs },
+      { timeout: timeoutMs, ...(signal && { signal }) },
     );
 }
 

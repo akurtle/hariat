@@ -550,8 +550,8 @@ were standing in.
 
 ## 28. The evaluation runs the real planner against fixtures, in two modes
 
-**Decision.** `apps/api/eval/` holds 25 planner cases (23 at first; J4 and J5 came with
-DECISIONS 30). Each one sends one or more messages
+**Decision.** `apps/api/eval/` holds 26 planner cases (23 at first; J4 and J5 came with
+DECISIONS 30, A14 with DECISIONS 31). Each one sends one or more messages
 through the real `createPlanner`: the same tools, argument checks, solver, bounded retries,
 fallbacks and confirmation step as the app. Only the outside world is swapped out, for
 synthetic fixtures. Those are invented St. John's businesses with made-up opening hours (one
@@ -750,3 +750,140 @@ and wrote only its new 100.
   of the reply, but can leave text that refers to it ("That's quicker."). The safe replies are
   short, and the card still shows the real numbers, so the loss is small. Replacements are
   logged as a count, so a rise shows up in traces and in the eval's "Replies replaced" row.
+
+## 31. A planning turn gets 10 s in total, and its steps are streamed to the browser
+
+**Decision.**
+
+- **10 s per turn.** `PLAN_TURN_DEADLINE_MS` now defaults to 10,000 (was 30,000), and the
+  deadline covers tool calls, not just model calls. Each model call gets the time left (whole
+  milliseconds, at most `AI_TIMEOUT_MS`). A model call isn't started with under a second left,
+  because none finishes that fast. Tool calls in a batch are raced against the time left. At
+  the deadline the turn falls back to the Directions form, with the request pre-filled, as
+  every other planner failure does. A tool still running then finishes in the background: it
+  keeps the session busy until it ends (so the next message can't interleave with it), and a
+  proposal it makes is expired, because nobody saw it. The web client's own timeout drops to
+  20 s (`VITE_CHAT_TIMEOUT_MS`), still above the server's, so the server answers first.
+- **Streamed steps.** `POST /api/plan` with `Accept: application/x-ndjson` answers with
+  newline-delimited JSON events: a `start` event when each model or tool call begins, a `step`
+  event when it ends (the same step the final response lists), then one `done` with the normal
+  response, or one `error` with the status the JSON endpoint would have used. The browser reads
+  the stream with `fetch` and shows the call in flight under the typing dots ("Searching nearby
+  places… · 3 steps done"). If the client goes away (New trip, closing the tab), the server
+  aborts the turn and its model call and keeps nothing. Without that `Accept` header the
+  endpoint answers with plain JSON, as before.
+
+**Why.**
+
+- _The brief's 10 s budget is for the answer, not for one model call._ With a 30 s turn, a
+  three-call plan could take 25 s and still count as working. Now the user gets an answer or
+  the fallback within 10 s, whatever the model or the providers do.
+- _Waiting is easier when you can see work happening._ A 7 s turn behind three dots feels
+  stuck. The first event arrives as soon as the first model call starts, and a step lands
+  every second or two after that.
+
+**Measured** (live eval, 20 cases, planner-v5, 10 s deadline): 20 of 20 passed. Turn latency
+p50 7.0 s. p95 10.0 s, which is the two cases built to hit the limit: A7 (the model never
+answers) and the new A14 (routing hangs for 15 s). Both fell back at 10.0 s. Every other turn
+finished under 8.5 s. The eval now checks "every turn within 10.5 s" on every case: 10 s, plus
+what the harness adds around a turn. Through the Vite proxy against real Google Places and
+Routes, with fault injection on, a four-call plan streamed its 19 events over 9.2 s.
+
+**Trade-offs.**
+
+- _Fixtures are faster than real providers._ The eval's tools answer instantly. Real Places,
+  Route Matrix and Routes calls add a few hundred milliseconds each, so constrained trips with
+  several searches sit closer to the limit than the eval shows. Over the limit means the
+  fallback, which the brief accepts, but it's a worse answer. If traces show deadline
+  fallbacks rising, the levers are fewer model calls (the prompt already asks for calls in
+  parallel) and the first call's latency, not a longer deadline.
+- _A late tool keeps the session busy._ After a deadline fallback, a message sent before the
+  slow call ends gets "Still working on your last message." That lasts no longer than the
+  provider's own timeout, and it's better than two turns writing to the same place registry.
+- _NDJSON over fetch, not Server-Sent Events._ `EventSource` can only send a GET, and the
+  planner request is a POST with a JSON body, so the browser would read the stream with `fetch`
+  either way. A line of JSON per event needs no SSE framing or parser. Nothing here needs SSE's
+  reconnect: a dropped stream cancels the turn, and the user sends again.
+- _Proxies can buffer streams._ The response sets `Cache-Control: no-transform` and
+  `X-Accel-Buffering: no`, and the API uses no compression middleware. A proxy in front that
+  buffers anyway would deliver every event at the end: slower to show, but still correct.
+- _Steps, not tokens._ The reply text isn't streamed token by token. It's one or two sentences,
+  and it has to pass the numeric grounding check (DECISIONS 30) before anyone sees it.
+- _The status code arrives first._ A streamed turn always answers 200, so an error found after
+  that (the session is busy, say) comes as an `error` event with the status the JSON endpoint
+  would have used. Bad input, a missing planner and rate limits are refused before the stream
+  starts, with real statuses.
+
+## 32. "Coffee on the way" searches along the route, not near the map
+
+**Decision.**
+
+- **A flag on the search tool, not a new tool.** `search_nearby_places` takes `on_the_way`.
+  When it's true, the search runs along the route from the plan's start to its destination,
+  and the places that take the traveller least out of the way come first. Only a stop slot can
+  be searched this way, and only once the start and destination have been found. Otherwise the
+  tool answers `plan_mismatch` and says what to do first.
+- **The route comes from Google Routes.** The tool routes the plan's two ends (with the same
+  cache as `compute_route`) and searches along that path. If routing fails, it searches along
+  the straight line between the ends, and the result says
+  `along: "straight line (routing unavailable)"`.
+- **Google Places does the ranking.** With Google, the search is Text Search (New) with
+  `searchAlongRouteParameters.polyline` set to the route, encoded with the standard polyline
+  algorithm (new `encodePolyline`). It has no location bias, and Google's order is kept: Google
+  ranks those results by detour.
+- **Photon gets an approximation.** Photon has no along-route search. The tool searches around
+  the route's midpoint (measured by distance along the path), then sorts the results by
+  distance to the path (`routing/geometry.ts`).
+- **Ends first in a batch.** The prompt asks for the on-the-way search in the same batch as
+  the destination's `geocode_place`, so a trip costs no extra model call. When a batch has an
+  on-the-way search, its `geocode_place` calls run before the other tools (after
+  `draft_plan`), so the destination is found by the time the search needs it.
+- **`on_the_way` is required, and the model sends `false` for an ordinary search.** The
+  planner's tools are strict, and every optional property makes their grammar costlier.
+  Measured on J1 (a three-call plan), the same model output took about 0.8 s longer per call
+  with `on_the_way` optional: 11.0 s in all, against 8.4 s before the change. That breaks the
+  10 s budget (DECISIONS 31). With the flag required, J1 took 8.9 to 9.2 s.
+
+**Why.**
+
+- _"On the way" was being answered as "near the map"._ The search used the map centre, so
+  "coffee on the way to Avalon Mall" found the café nearest to where the map happened to be,
+  which could mean a detour across town. The solver can choose only among the candidates it
+  is given, so the fix belongs in the search, not the solver.
+- _Detour is what the traveller means._ Distance from the start, or from the map, is the
+  wrong measure for a stop between two places. Google's along-route search ranks by detour
+  directly. Asking Route Matrix for the detour of every candidate would cost another call and
+  more time.
+- _One flag keeps the model's choice simple._ A separate tool would mean another definition
+  in every request. A `near` field taking "map", "route" or a ref would mean reworking every
+  existing search. A boolean next to `near_ref` reads plainly, and the server refuses using
+  both.
+
+**Measured.**
+
+- Replay eval: 27 of 27 passed. The new B8 ("Grab a coffee on the way to Avalon Mall") passes
+  only if the planner searches on the way and picks Midway Espresso, the café on the route.
+  The eval tests check that a run which searches near the map fails both checks.
+- Live eval: the first run with `on_the_way` optional passed 18 of 21 (p50 8.9 s), with
+  three deadline fallbacks. That run led to the change to required. The live rerun was cut
+  short by the API account running out of credit, so the 21-case live result for this change
+  is still to come. The J1 timings above come from single-case live probes.
+
+**Trade-offs.**
+
+- _One more Routes call per on-the-way search._ It is the route between the two ends, and
+  `compute_route` and `save_trip` usually reuse it from the cache. When the stop is added,
+  the final route differs, so that one is a new call.
+- _About 0.5 s more per model call than before, even with the flag required._ The schema is a
+  little larger. J1 still fits under 10 s, but with less room. If live traces show deadline
+  fallbacks, the next step is to fold `near_ref` and `on_the_way` into one required field, so
+  the tool has no optional property left.
+- _Photon's answer is approximate._ A search around the midpoint can miss a place near one
+  end of a long route, and distance to the path is not the detour. It is still closer than
+  "near the map", and production uses Google.
+- _The route can start at the device._ When the start is `here`, the polyline sent to Google
+  Places begins at the traveller's location, the same location Google Routes already gets.
+  Photon gets only the midpoint, as a bounding box. Anthropic still sees refs, not coordinates.
+- _The ordering inside a batch costs a little time._ Geocode calls run before an on-the-way
+  search instead of in parallel with it, which adds one geocode latency (a few hundred ms) to
+  that batch. Batches without an on-the-way search run as before.

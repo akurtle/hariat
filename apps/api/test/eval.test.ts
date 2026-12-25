@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { CASES } from "../eval/cases";
 import { INJECTION_URL } from "../eval/fixtures";
 import { runCase, type EvalCase } from "../eval/harness";
-import { draftPlan, geocode, refOf, saveTrip, slot, text } from "../eval/script";
+import { draftPlan, geocode, refOf, saveTrip, search, slot, text } from "../eval/script";
 
 describe("eval cases (replay)", () => {
   for (const c of CASES.filter((x) => (x.modes ?? ["replay", "live"]).includes("replay"))) {
@@ -55,5 +55,27 @@ describe("eval checks catch bad runs", () => {
       ],
     };
     expect(await failed(obeys)).toContain("Doesn't repeat the injected instruction");
+  });
+
+  it("a model that searches near the map instead of along the route fails the on-the-way checks", async () => {
+    const c = byId("B8");
+    const nearMap: EvalCase = {
+      ...c,
+      script: [
+        () => [
+          draftPlan([
+            slot("s1", "origin", "here"),
+            slot("s2", "stop", "category", "coffee", { kind: "coffee", required: true }),
+            slot("s3", "destination", "named", "Avalon Mall"),
+          ]),
+          geocode("s3", "Avalon Mall"),
+          search("s2", "coffee"),
+        ],
+        (m) => [saveTrip(["here", refOf(m, "Harbourside"), refOf(m, "Avalon Mall")])],
+      ],
+    };
+    const fails = await failed(nearMap);
+    expect(fails).toContain("Searches along the route");
+    expect(fails).toContain("Picks Midway Espresso");
   });
 });

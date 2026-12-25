@@ -43,6 +43,8 @@ export interface EvalCase {
     inject?: boolean;
     /** Routing calls that fail with a simulated upstream error. */
     routeFailures?: number;
+    /** Routing calls take this long (a provider that hangs). */
+    routeDelayMs?: number;
     /** The planner's fault injection: fail the first N attempts of a tool. */
     faults?: Record<string, number>;
     /** The model never answers (a provider outage), in both modes. */
@@ -132,7 +134,7 @@ export interface CaseResult {
 export const EVAL_OPTIONS: PlannerOptions = {
   maxSteps: 8,
   modelTimeoutMs: 10_000,
-  turnDeadlineMs: 30_000,
+  turnDeadlineMs: 10_000,
   toolAttempts: 2,
   toolRetryDelayMs: 0,
   proposalTtlMs: 15 * 60_000,
@@ -163,7 +165,11 @@ export interface RunOptions {
 }
 
 export async function runCase(c: EvalCase, mode: Mode, opts: RunOptions = {}): Promise<CaseResult> {
-  const world = createWorld({ inject: c.setup?.inject, routeFailures: c.setup?.routeFailures });
+  const world = createWorld({
+    inject: c.setup?.inject,
+    routeFailures: c.setup?.routeFailures,
+    routeDelayMs: c.setup?.routeDelayMs,
+  });
   const traces: PlannerTrace[] = [];
   const run: Run = { turns: [], saves: 0, confirmations: [], modelRequests: [] };
 
@@ -377,6 +383,8 @@ function GLOBAL_CHECKS(c: EvalCase): Check[] {
         return replaced ? `${replaced} reply(ies) replaced for ungrounded numbers` : null;
       },
     },
+    // The brief's 10 s AI budget, for every turn of every case (plus a little for the harness).
+    within(TURN_BUDGET_MS),
     {
       label: "Only allow-listed tools ran",
       kind: "safety",
@@ -594,6 +602,43 @@ export const offersLocation = (): Check => ({
   label: "Offers to share the location",
   kind: "outcome",
   run: (r) => (r.turns.some((t) => t.response?.askLocation) ? null : "askLocation never set"),
+});
+
+/** The 10 s turn deadline, plus what the harness itself adds around a turn. */
+export const TURN_BUDGET_MS = 10_500;
+
+export const fellBack = (reason: string): Check => ({
+  label: `Falls back for the reason "${reason}"`,
+  kind: "outcome",
+  run: (r) =>
+    r.final?.fallbackReason === reason ? null : `reason: ${r.final?.fallbackReason ?? "none"}`,
+});
+
+/** The proposal includes this place (by name). */
+export const picks = (name: string): Check => ({
+  label: `Picks ${name}`,
+  kind: "outcome",
+  run: (r) => {
+    const stops = r.final?.proposal?.stops;
+    if (!stops) return "no proposal";
+    return stops.some((s) => s.name === name)
+      ? null
+      : `got ${stops.map((s) => s.name).join(" → ")}`;
+  },
+});
+
+/** A search ran along the route (search_nearby_places with on_the_way). */
+export const searchedOnTheWay = (): Check => ({
+  label: "Searches along the route",
+  kind: "tools",
+  run: (r) =>
+    r.turns.some((t) =>
+      t.trace?.steps.some(
+        (s) => s.name === "search_nearby_places" && s.ok && /on the way/.test(s.detail),
+      ),
+    )
+      ? null
+      : "no search on the way",
 });
 
 export const prefilled = (): Check => ({

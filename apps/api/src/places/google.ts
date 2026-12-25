@@ -1,6 +1,7 @@
 import type { LatLng, OpeningPeriod, Place, PlaceHours } from "@hariat/shared";
 import { z } from "zod";
 import type { Geocoder } from "../chat/geocode";
+import { encodePolyline } from "../routing/polyline";
 
 /**
  * Google Places API (New) Text Search, as the planner's place search. Unlike
@@ -112,7 +113,8 @@ export function parsePlacesResponse(raw: unknown, near?: LatLng): Place[] {
 
 export function createGooglePlaces(opts: GooglePlacesOptions): Geocoder {
   const doFetch = opts.fetch ?? fetch;
-  return async (query, near) => {
+  return async (query, near, options) => {
+    const along = options?.along?.length ? options.along : undefined;
     const res = await doFetch(opts.url, {
       method: "POST",
       headers: {
@@ -124,14 +126,19 @@ export function createGooglePlaces(opts: GooglePlacesOptions): Geocoder {
         textQuery: query,
         pageSize: opts.limit,
         languageCode: opts.languageCode,
-        ...(near && {
-          locationBias: {
-            circle: {
-              center: { latitude: near.lat, longitude: near.lng },
-              radius: Math.min(opts.radiusM, 50_000),
-            },
-          },
+        // Along a route, Google ranks places by the smallest detour from it.
+        ...(along && {
+          searchAlongRouteParameters: { polyline: { encodedPolyline: encodePolyline(along) } },
         }),
+        ...(!along &&
+          near && {
+            locationBias: {
+              circle: {
+                center: { latitude: near.lat, longitude: near.lng },
+                radius: Math.min(opts.radiusM, 50_000),
+              },
+            },
+          }),
       }),
       // A timeout rejects with a TimeoutError, which the planner reports as a timeout.
       signal: AbortSignal.timeout(opts.timeoutMs),
@@ -141,6 +148,7 @@ export function createGooglePlaces(opts: GooglePlacesOptions): Geocoder {
       console.warn(`places request failed (HTTP ${res.status})`);
       throw new Error(`places HTTP ${res.status}`);
     }
-    return parsePlacesResponse(await res.json(), near);
+    // Along a route, keep Google's detour order; otherwise nearest first.
+    return parsePlacesResponse(await res.json(), along ? undefined : near);
   };
 }

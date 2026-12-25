@@ -275,6 +275,20 @@ export interface PlanStep {
   attempts?: number;
 }
 
+/**
+ * One line of a streamed planner turn (`POST /api/plan` with
+ * `Accept: application/x-ndjson`): newline-delimited JSON, in this order:
+ * `start` and `step` as the turn works, then exactly one `done` or `error`.
+ */
+export type PlanStreamEvent =
+  /** A model call or a tool call has begun. */
+  | { type: "start"; kind: "model" | "tool"; name?: string }
+  /** A model call or a tool call has finished (the same step the final response lists). */
+  | { type: "step"; step: PlanStep }
+  | { type: "done"; response: PlanResponse }
+  /** What the plain JSON endpoint would have sent as an error status. */
+  | { type: "error"; status: number; error: string };
+
 export interface PlanClarification {
   question: string;
   /** Places from the registry the user can pick between. */
