@@ -146,6 +146,9 @@ and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
 
 ## Privacy and security
 
+The full note, with retention, deletion controls, prompt-injection controls and known gaps,
+is [docs/SECURITY_PRIVACY.md](docs/SECURITY_PRIVACY.md). In short:
+
 - Location is asked for only when you tap the locate button or **Use my location** (offered
   when you ask for a trip without saying where from). If you allowed it on an earlier visit,
   that offer uses it without asking; if you blocked it, the app doesn't ask. It's held in
@@ -188,5 +191,5 @@ of 20 with every turn within 10 s, before the on-the-way case was added; see
 [docs/TEST_CASES.md](docs/TEST_CASES.md)), 341 tests (328 unit, 13 against Postgres).
 
 Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the rest of the constraints (energy use,
-scenic), re-planning a trip in progress, Playwright tests of the web app, and the security
-and privacy write-up.
+scenic), re-planning a trip in progress, Playwright tests of the web app, and the gaps listed
+in [docs/SECURITY_PRIVACY.md](docs/SECURITY_PRIVACY.md#known-gaps) (sign-in first).
