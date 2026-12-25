@@ -113,6 +113,10 @@ sequenceDiagram
   Google Places' along-route search with the route's polyline, or with Photon, a search
   around the route's midpoint sorted by distance to the path. If routing is down, the straight
   line between the ends stands in. See DECISIONS 32.
+- **Wheelchair parking is checked by the solver.** "I need accessible parking" sets the plan's
+  `wheelchair_parking` (must or prefer). Google Places' `accessibilityOptions` says, per place,
+  whether there is any. A place without it breaks a must; a place with no information only
+  loses a near tie, and the card's check says "couldn't check" for it. See DECISIONS 35.
 - **Roads to avoid go to Google.** "No tolls" or "avoid the highway" goes into the plan's
   `avoid` (driving only), and every route for the plan asks Google Routes to avoid those
   roads. Google reports whether a route still has tolls, so the card checks that; it says
@@ -236,8 +240,9 @@ These are in the plan but not in the code. Nothing in the app claims them.
 - **Planner gaps:** no plan diff for changing a saved trip. The reply's numeric check matches
   numbers, not meaning (DECISIONS 30). Steps are streamed, but the reply text isn't streamed
   token by token (DECISIONS 31).
-- **The rest of capability B:** budget, accessibility, fuel or charging type, energy use and
-  scenic routes; avoiding ferries, and an avoid toggle in the Directions form; the destination's own opening hours; a "leave at" time instead of now.
+- **The rest of capability B:** budget, fuel or charging type, energy use and
+  scenic routes; avoiding ferries, and an avoid toggle in the Directions form; accessible
+  entrances, restrooms and seating, and an "accessible" objective; the destination's own opening hours; a "leave at" time instead of now.
 - **Preferences, accounts and auth.** Saved trips belong to one demo user, and the trips
   endpoints have no sign-in in front of them. Trip-mode progress isn't saved (a reload loses
   which stops were reached), and there's no re-planning of a trip in progress yet.

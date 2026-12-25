@@ -33,6 +33,8 @@ import {
   picks,
   searchedOnTheWay,
   avoidsRoads,
+  cardCheck,
+  reasonSays,
 } from "./harness";
 import { INJECTION_URL } from "./fixtures";
 import {
@@ -601,6 +603,41 @@ export const CASES: EvalCase[] = [
           "drive",
           "I asked for a route that stays off highways where it can.",
         ),
+      ],
+    ],
+  },
+  {
+    id: "B10",
+    title: "Wheelchair parking: skips the nearest café, which has none",
+    capability: "B",
+    turns: [
+      {
+        message: "Coffee, then The Rooms. I use a wheelchair, so I need accessible parking.",
+        here: true,
+      },
+    ],
+    expected:
+      "Plans with wheelchair_parking must and lets the solver choose: Harbourside Coffee is nearest but has no accessible parking, so it picks Duckworth Beans. The card's parking check is met (both stops have it), and the reasons say why Harbourside was passed over.",
+    expectOutcome: "proposal",
+    checks: [
+      called("optimize_trip"),
+      visits(["coffee"], "the-rooms"),
+      picks("Duckworth Beans"),
+      cardCheck(/wheelchair/i, "met"),
+      reasonSays(/Passed over Harbourside Coffee: no wheelchair-accessible parking/),
+    ],
+    script: [
+      () => [
+        draftPlan([here, stop("s2", "coffee", "coffee"), rooms("s3")], {
+          wheelchairParking: "must",
+        }),
+        search("s2", "coffee"),
+        geocode("s3", "The Rooms"),
+      ],
+      () => [optimize()],
+      (m) => [
+        text("Duckworth Beans has accessible parking; the nearest café doesn't."),
+        saveTrip(solvedRefs(m)),
       ],
     ],
   },

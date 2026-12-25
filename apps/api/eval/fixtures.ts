@@ -49,13 +49,15 @@ const p = (
   hours?: PlaceHours,
 ): FixturePlace => ({ tag, id, name, address, lat, lng, provider: "google", hours });
 
-export const AVALON_MALL = p(
-  "mall",
-  "F-mall-1",
-  "Avalon Mall",
-  "48 Kenmount Road",
-  47.5606,
-  -52.7516,
+/** Wheelchair-accessible parking, as Google's accessibilityOptions would report it. */
+const parking = (place: FixturePlace, wheelchairParking: boolean): FixturePlace => ({
+  ...place,
+  wheelchairParking,
+});
+
+export const AVALON_MALL = parking(
+  p("mall", "F-mall-1", "Avalon Mall", "48 Kenmount Road", 47.5606, -52.7516),
+  true,
 );
 const VILLAGE = p(
   "mall",
@@ -81,25 +83,36 @@ export const SIGNAL_HILL = p(
   47.5702,
   -52.6817,
 );
-export const THE_ROOMS = p(
-  "the-rooms",
-  "F-rooms",
-  "The Rooms",
-  "9 Bonaventure Avenue",
-  47.5713,
-  -52.7108,
+export const THE_ROOMS = parking(
+  p("the-rooms", "F-rooms", "The Rooms", "9 Bonaventure Avenue", 47.5713, -52.7108),
+  true,
 );
 
+/** The nearest café has no accessible parking; the next one does; Midway has no data. */
 const COFFEE = [
-  p("coffee", "F-cof-1", "Harbourside Coffee", "120 Water Street", 47.5629, -52.7079, daily(7, 18)),
-  p(
-    "coffee",
-    "F-cof-2",
-    "Duckworth Beans",
-    "200 Duckworth Street",
-    47.5651,
-    -52.7041,
-    daily(8, 17),
+  parking(
+    p(
+      "coffee",
+      "F-cof-1",
+      "Harbourside Coffee",
+      "120 Water Street",
+      47.5629,
+      -52.7079,
+      daily(7, 18),
+    ),
+    false,
+  ),
+  parking(
+    p(
+      "coffee",
+      "F-cof-2",
+      "Duckworth Beans",
+      "200 Duckworth Street",
+      47.5651,
+      -52.7041,
+      daily(8, 17),
+    ),
+    true,
   ),
   // Out west, on the way to Avalon Mall: far from the map centre, but no detour on that trip.
   p("coffee", "F-cof-3", "Midway Espresso", "300 Freshwater Road", 47.5622, -52.733, daily(7, 19)),

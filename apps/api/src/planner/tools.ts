@@ -279,7 +279,7 @@ function matchPlan(plan: SessionPlan, refs: string[], mode: TravelMode) {
 
 /**
  * Plans with a choice to make (a flexible order, an optional stop, a deadline,
- * a detour limit, opening hours, fewest stops) go through the solver.
+ * a detour limit, opening hours, wheelchair parking, fewest stops) go through the solver.
  */
 export function needsSolver(draft: TripDraft): boolean {
   const c = draft.constraints;
@@ -289,6 +289,7 @@ export function needsSolver(draft: TripDraft): boolean {
     c.arrive_by !== null ||
     c.max_detour_minutes !== null ||
     c.open_on_arrival !== "ignore" ||
+    c.wheelchair_parking !== "ignore" ||
     draft.objective !== "fastest"
   );
 }
@@ -318,7 +319,7 @@ function matchRoute(ctx: ToolContext, plan: SessionPlan, refs: string[], mode: T
   if (needsSolver(plan.draft)) {
     throw new ToolError(
       "plan_mismatch",
-      `Plan v${plan.version} has constraints or choices (order, optional stops, deadline, detour, opening hours or objective), so the solver picks the stops and order. Call optimize_trip first, then use its stop_refs.`,
+      `Plan v${plan.version} has constraints or choices (order, optional stops, deadline, detour, opening hours, wheelchair parking or objective), so the solver picks the stops and order. Call optimize_trip first, then use its stop_refs.`,
     );
   }
   matchPlan(plan, refs, mode);
@@ -499,8 +500,20 @@ const draftPlan: ToolSpec<TripDraft> = {
               description:
                 'Roads to stay off when driving: "tolls" ("no toll roads"), "highways" ("avoid the highway"). Empty unless they asked.',
             },
+            wheelchair_parking: {
+              type: "string",
+              enum: ["must", "prefer", "ignore"],
+              description:
+                'Wheelchair-accessible parking where they stop and at the destination: "must" if they need it, "prefer" if they\'d like it, otherwise "ignore".',
+            },
           },
-          required: ["arrive_by", "max_detour_minutes", "open_on_arrival", "avoid"],
+          required: [
+            "arrive_by",
+            "max_detour_minutes",
+            "open_on_arrival",
+            "avoid",
+            "wheelchair_parking",
+          ],
           additionalProperties: false,
         },
         objective: {
@@ -872,7 +885,12 @@ const optimizeTrip: ToolSpec<{ choices: { slot: string; ref: string }[] }> = {
       }
       const candidates = refs.map((ref) => {
         const p = place(ctx, ref);
-        return { ref, name: p.name, ...(p.hours && { hours: p.hours }) };
+        return {
+          ref,
+          name: p.name,
+          ...(p.hours && { hours: p.hours }),
+          ...(p.wheelchairParking !== undefined && { wheelchairParking: p.wheelchairParking }),
+        };
       });
       const label =
         s.role !== "stop"
@@ -917,6 +935,7 @@ const optimizeTrip: ToolSpec<{ choices: { slot: string; ref: string }[] }> = {
       },
       maxDetour: c.max_detour_minutes,
       openOnArrival: c.open_on_arrival,
+      wheelchairParking: c.wheelchair_parking,
       objective: draft.objective,
       departMs: nowMs,
       maxWaitMinutes: ctx.maxWaitMinutes,

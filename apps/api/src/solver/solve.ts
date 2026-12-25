@@ -11,6 +11,8 @@ export interface SolverCandidate {
   ref: string;
   name: string;
   hours?: PlaceHours;
+  /** Wheelchair-accessible parking; absent when the provider doesn't say. */
+  wheelchairParking?: boolean;
 }
 
 export interface SolverStop {
@@ -37,6 +39,8 @@ export interface SolveInput {
   arriveBy: { atMs: number; strength: Strength } | null;
   maxDetour: { minutes: number; strength: Strength } | null;
   openOnArrival: "must" | "prefer" | "ignore";
+  /** At every place they get out: the stops in between and the destination. */
+  wheelchairParking: "must" | "prefer" | "ignore";
   objective: TripObjective;
   departMs: number;
   maxWaitMinutes: number;
@@ -56,6 +60,10 @@ export const PENALTY = {
   unknownHours: 10,
   /** "If there's time": kept unless it breaks a must or costs over an hour. */
   skippedOptional: 60,
+  /** Known to have no wheelchair-accessible parking, when it's a prefer. */
+  noWheelchairParking: 45,
+  /** No parking information: a place known to have it wins a near tie. */
+  unknownParking: 10,
 } as const;
 
 export interface Visit {
@@ -71,7 +79,11 @@ export interface TimelineEntry {
   opening: OpeningStatus | null;
 }
 
-export type MustBroken = "arrive_by" | "max_detour" | "open_on_arrival";
+export type MustBroken = "arrive_by" | "max_detour" | "open_on_arrival" | "wheelchair_parking";
+
+/** The places they get out at: every visit but the start. */
+export const getsOutAt = (input: SolveInput, v: Visit) =>
+  input.stops[v.stopIndex]!.role !== "origin";
 
 export interface Option {
   visits: Visit[];
@@ -172,6 +184,18 @@ export function evaluate(
         if (!mustBroken.includes("open_on_arrival")) mustBroken.push("open_on_arrival");
       } else {
         penalty += e.opening === "closed" ? PENALTY.closed : PENALTY.closesDuringVisit;
+      }
+    }
+  }
+  if (input.wheelchairParking !== "ignore") {
+    for (const v of visits) {
+      if (!getsOutAt(input, v)) continue;
+      const parking = v.candidate.wheelchairParking;
+      // Unknown isn't a broken must: most places have no data, and the check says so.
+      if (parking === undefined) penalty += PENALTY.unknownParking;
+      else if (!parking) {
+        if (input.wheelchairParking === "prefer") penalty += PENALTY.noWheelchairParking;
+        else if (!mustBroken.includes("wheelchair_parking")) mustBroken.push("wheelchair_parking");
       }
     }
   }

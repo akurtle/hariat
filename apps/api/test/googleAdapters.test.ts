@@ -124,6 +124,27 @@ describe("Google Places text search", () => {
     });
   });
 
+  it("reads wheelchair-accessible parking, and leaves it out when Google doesn't say", () => {
+    const places = parsePlacesResponse({
+      places: [
+        cafe("yes", 47.56, { accessibilityOptions: { wheelchairAccessibleParking: true } }),
+        cafe("no", 47.561, { accessibilityOptions: { wheelchairAccessibleParking: false } }),
+        cafe("entrance-only", 47.562, {
+          accessibilityOptions: { wheelchairAccessibleEntrance: true },
+        }),
+        cafe("none", 47.563),
+      ],
+    });
+    expect(places.map((p) => [p.id, p.wheelchairParking])).toEqual([
+      ["yes", true],
+      ["no", false],
+      ["entrance-only", undefined],
+      ["none", undefined],
+    ]);
+    expect(places[3]).not.toHaveProperty("wheelchairParking");
+    expect(PLACES_FIELD_MASK).toContain("places.accessibilityOptions");
+  });
+
   it("leaves out closed businesses and malformed results, and has no hours without an offset", () => {
     const places = parsePlacesResponse({
       places: [

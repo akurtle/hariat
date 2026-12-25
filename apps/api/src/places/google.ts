@@ -33,6 +33,8 @@ export const PLACES_FIELD_MASK = [
   "places.utcOffsetMinutes",
   "places.regularOpeningHours",
   "places.currentOpeningHours",
+  // A Pro field; opening hours already bill the request as Enterprise, so no extra cost.
+  "places.accessibilityOptions",
 ].join(",");
 
 const Point = z
@@ -59,6 +61,10 @@ const GooglePlace = z
     utcOffsetMinutes: z.number().int().optional(),
     regularOpeningHours: Hours.optional(),
     currentOpeningHours: Hours.optional(),
+    accessibilityOptions: z
+      .object({ wheelchairAccessibleParking: z.boolean().optional() })
+      .loose()
+      .optional(),
   })
   .loose();
 
@@ -97,6 +103,7 @@ export function parsePlacesResponse(raw: unknown, near?: LatLng): Place[] {
     const status = p.data.businessStatus;
     if (status === "CLOSED_PERMANENTLY" || status === "CLOSED_TEMPORARILY") continue;
     const hours = hoursOf(p.data);
+    const parking = p.data.accessibilityOptions?.wheelchairAccessibleParking;
     places.push({
       id: p.data.id,
       name: p.data.displayName?.text || p.data.formattedAddress || "Unnamed place",
@@ -105,6 +112,7 @@ export function parsePlacesResponse(raw: unknown, near?: LatLng): Place[] {
       lng: p.data.location.longitude,
       provider: "google",
       ...(hours && { hours }),
+      ...(parking !== undefined && { wheelchairParking: parking }),
     });
   }
   if (near) places.sort((a, b) => metres(near, a) - metres(near, b));

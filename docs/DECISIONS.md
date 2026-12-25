@@ -946,3 +946,60 @@ account is out of credit (DECISIONS 32).
   no toggle for it. That's a small change if it's wanted.
 - _Ferries are left out._ Google can avoid them too, but only the route's steps would show
   whether one is used. That would mean asking for every step on every route.
+
+## 35. Wheelchair-accessible parking is a constraint the solver checks, from Google's place data
+
+**Decision.**
+
+- **One more constraint in the plan.** `TripConstraints.wheelchair_parking` is `must`,
+  `prefer` or `ignore`, like `open_on_arrival`. Anything but `ignore` sends the plan through
+  the solver.
+- **The data is Google's.** The Places request asks for `places.accessibilityOptions`, and
+  `wheelchairAccessibleParking` becomes `Place.wheelchairParking`. It's absent when Google
+  doesn't say, which is often, and always with Photon: OpenStreetMap's `wheelchair` tag is
+  about the entrance, and Photon doesn't return it anyway.
+- **It applies where the traveller gets out:** every stop in between and the destination, not
+  the start.
+- **Known, missing and unknown are treated differently.**
+  - A place Google says has no accessible parking breaks a must. Under prefer it costs 45 min.
+  - A place with no information costs 10 min under either: a place known to have parking wins
+    a near tie. It doesn't break a must. This is the same rule as unknown opening hours.
+- **The card says which.** A "Wheelchair-accessible parking" check:
+  - missed, naming the places without it;
+  - "couldn't check", naming the places with no information;
+  - met only when every place is known to have it.
+- **Other places on the card.** "Why this route" names the places passed over for having none.
+  When nothing fits, the reason names the place, and "Go even without accessible parking" is
+  offered as a relax option, solved again before it's shown.
+- **The prompt tells the model** never to say a place has accessible parking unless the check
+  says so. The model still sees only names and addresses; the solver reads the data.
+
+**Why.**
+
+- _It's a constraint the solver already knows how to handle._ Opening hours work the same
+  way: a fact per place, must or prefer, an unknown case, a check and relax options. Reusing
+  that shape kept it to a few dozen lines and the same card.
+- _Unknown can't be a broken must._ Google has no accessibility data for many places, and
+  Photon has none at all. If unknown broke a must, most trips asking for accessible parking
+  would end in "nothing fits". Planning the trip and saying plainly "no parking information
+  for X" is more useful, and it doesn't claim what nobody checked.
+- _No extra cost._ `accessibilityOptions` is a Pro field, and opening hours already bill each
+  search as Enterprise, which covers it.
+
+**Measured.** Replay eval: 29 of 29 passed. The new B10 ("Coffee, then The Rooms. I use a
+wheelchair, so I need accessible parking.") passes only if the solver skips the nearest café
+(no accessible parking), picks the one with it, shows the parking check as met, and says why
+the nearest was passed over. Not run live yet (API credit).
+
+**Trade-offs.**
+
+- _"Couldn't check" will be common._ With Photon it's every place; with Google it's many. The
+  card is honest about it, but it can't do better without another data source.
+- _Parking only._ Google also reports an accessible entrance, restroom and seating. The brief
+  asks for parking, so that's what the plan holds. The others would follow the same path
+  (another constraint or a list), if wanted.
+- _The fixed places count too._ A destination Google says has no accessible parking makes a
+  must infeasible, and the only fixes offered are relaxing it or skipping stops. Choosing a
+  different destination is up to the traveller.
+- _No accessible objective yet._ The development plan's `accessible` objective ("most
+  accessible route") isn't built. Prefer already favours places with parking.

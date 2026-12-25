@@ -642,6 +642,31 @@ export const avoidsRoads = (...roads: ("tolls" | "highways")[]): Check => ({
   },
 });
 
+/** The card shows this constraint check, with this result. */
+export const cardCheck = (label: RegExp, status: "met" | "missed" | "unknown"): Check => ({
+  label: `The card's "${label.source}" check is ${status}`,
+  kind: "outcome",
+  run: (r) => {
+    const p = r.final?.proposal;
+    if (!p) return "no proposal";
+    const checks = [...(p.solution?.checks ?? []), ...p.avoidChecks];
+    const c = checks.find((x) => label.test(x.label));
+    if (!c) return `no such check (${checks.map((x) => x.label).join(", ") || "none"})`;
+    return c.status === status ? null : `${c.status}: ${c.detail}`;
+  },
+});
+
+/** One of the card's "why this route" sentences (built by the solver) matches. */
+export const reasonSays = (re: RegExp): Check => ({
+  label: `"Why this route" says ${re.source}`,
+  kind: "outcome",
+  run: (r) => {
+    const reasons = r.final?.proposal?.solution?.reasons;
+    if (!reasons) return "no solver reasons";
+    return reasons.some((x) => re.test(x)) ? null : `reasons: ${reasons.join(" | ")}`;
+  },
+});
+
 /** A search ran along the route (search_nearby_places with on_the_way). */
 export const searchedOnTheWay = (): Check => ({
   label: "Searches along the route",

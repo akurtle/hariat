@@ -48,6 +48,8 @@ export interface Place {
   provider?: "google" | "photon";
   /** Opening hours, when known. Absent means unknown, never "always open". */
   hours?: PlaceHours;
+  /** Whether it has wheelchair-accessible parking, when the provider says. Absent means unknown. */
+  wheelchairParking?: boolean;
 }
 
 export interface SearchGroup {
