@@ -43,8 +43,10 @@ Directions form. Planning also needs routing (below), and saving a confirmed tri
 To plan with a local model instead, install [Ollama](https://ollama.com), run
 `ollama pull qwen3:8b` (or another model with tool calling, set as `OLLAMA_MODEL`), and set
 `MODEL_PROVIDER=ollama`. No key, and the conversation stays on your machine. A local model is
-usually slower than the 10 s turn budget, so raise `AI_TIMEOUT_MS` and `PLAN_TURN_DEADLINE_MS`
-(e.g. to 60000) to try it.
+far slower than the 10 s turn budget (qwen3:4b with thinking on took 1 to 4 minutes a turn), so
+raise `AI_TIMEOUT_MS`, `PLAN_TURN_DEADLINE_MS` and `VITE_CHAT_TIMEOUT_MS` (e.g. to 120000,
+240000 and 270000). A small model also spends steps on calls the server rejects, so give it
+more: `PLAN_MAX_STEPS=16`. `OLLAMA_THINK=off` makes each call faster.
 
 To demo failed-tool recovery, set `FAULT_INJECT=geocode_place:2`: the first place search in
 each conversation fails twice (the retry is used up), and the step list under the answer shows
@@ -236,7 +238,7 @@ delete), the manual Directions form with routes and ETAs on the map, Google Rout
 place search, location on request, Postgres with least-privilege roles, per-step traces,
 an evaluation of 39 planner cases (replay in CI; live with Claude, the last full run passed 20
 of 20 with every turn within 10 s, before the on-the-way case was added; see
-[docs/TEST_CASES.md](docs/TEST_CASES.md)), 398 tests (384 unit, 14 against Postgres).
+[docs/TEST_CASES.md](docs/TEST_CASES.md)), 401 tests (387 unit, 14 against Postgres).
 
 Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the rest of the constraints (energy use,
 scenic), re-planning a trip in progress, Playwright tests of the web app, and the gaps listed

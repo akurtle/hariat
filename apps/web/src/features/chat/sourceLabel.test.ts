@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sourceLabel } from "./sourceLabel";
+import { modelName, sourceLabel } from "./sourceLabel";
 
 describe("sourceLabel", () => {
   it("credits Claude and the data sources only when the AI actually planned", () => {
@@ -43,5 +43,13 @@ describe("sourceLabel", () => {
     const label = sourceLabel({ source: "fallback", fallbackReason });
     expect(label).toMatch(pattern);
     expect(label).not.toMatch(/Planned by/);
+  });
+});
+
+describe("modelName", () => {
+  it("names the model in the step list by provider, never assuming Claude", () => {
+    expect(modelName("Ollama (qwen3:4b)")).toBe("Ollama");
+    expect(modelName("Claude")).toBe("Claude");
+    expect(modelName(undefined)).toBe("Model");
   });
 });

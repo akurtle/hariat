@@ -159,7 +159,12 @@ export const TripDraft = z
     /** fixed: visit the stops in the order given; flexible: the solver may reorder them. */
     order: z.enum(["fixed", "flexible"]),
     /** With a flexible order: stops that must come before others. */
-    order_rules: z.array(z.object({ before: z.string(), after: z.string() }).strict()).max(10),
+    // Required in the tool schema; the default only spares a model without strict tools
+    // (Ollama) a failed call for leaving it out (DECISIONS 41).
+    order_rules: z
+      .array(z.object({ before: z.string(), after: z.string() }).strict())
+      .max(10)
+      .default([]),
     constraints: TripConstraints,
     objective: z.enum(TRIP_OBJECTIVES),
   })
@@ -377,7 +382,11 @@ export interface PlanResponse {
   sessionId: string;
   reply: string;
   source: PlanSource;
-  /** With source "ai": the model that planned it, as the app names it ("Claude"). */
+  /**
+   * The model the planner runs on, as the app names it ("Claude", "Ollama (qwen3:4b)"). With
+   * source "ai" it planned the answer; on a fallback it's the model that failed. Absent when
+   * no model is configured.
+   */
   plannedBy?: string;
   fallbackReason?: FallbackReason | "deadline" | "step_limit";
   /**

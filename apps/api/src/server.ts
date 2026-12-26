@@ -114,7 +114,12 @@ const planner = createPlanner({
       : config.MODEL_PROVIDER === "ollama"
         ? createOllamaModel(ollama)
         : undefined,
-  plannedBy: config.MODEL_PROVIDER === "ollama" ? `Ollama (${config.OLLAMA_MODEL})` : "Claude",
+  plannedBy:
+    config.MODEL_PROVIDER === "ollama"
+      ? `Ollama (${config.OLLAMA_MODEL})`
+      : config.MODEL_PROVIDER === "anthropic"
+        ? "Claude"
+        : undefined,
   loadPreferences: () => preferences.list(),
   sessions: new SessionStore({
     ttlMs: config.PLAN_SESSION_TTL_MS,

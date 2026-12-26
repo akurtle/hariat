@@ -28,3 +28,7 @@ export function sourceLabel(
       return "The AI planner isn’t set up on this server.";
   }
 }
+
+/** The step list's name for a model call: "Ollama (qwen3:4b)" → "Ollama"; "Model" if unknown. */
+export const modelName = (plannedBy: string | undefined) =>
+  plannedBy?.replace(/\s*\(.*\)$/, "") || "Model";
