@@ -5,12 +5,16 @@ import {
   PLAN_LIMITS,
   PlaceSearchRequest,
   PlanRequest,
+  PreferenceKey,
+  PreferenceSetting,
+  PreferenceUpdate,
   ProposalAction,
   ROUTE_LIMITS,
   RouteRequest,
   TripStatusUpdate,
   type PlaceSearchResponse,
   type PlanStreamEvent,
+  type PreferenceList,
   type SavedTripList,
 } from "@hariat/shared";
 import express, { type ErrorRequestHandler, type Express, type RequestHandler } from "express";
@@ -19,6 +23,7 @@ import type { Geocoder } from "./chat/geocode";
 import type { ChatHandler } from "./chat/service";
 import { PlannerError, type Planner, type PlannerErrorKind } from "./planner/service";
 import { RoutingError, type RoutingErrorKind, type Router } from "./routing/types";
+import type { PreferenceStore } from "./preferences/store";
 import type { TripStore } from "./trips/store";
 
 /** Anything that can tell us whether the database is reachable (kept abstract for tests). */
@@ -51,6 +56,9 @@ export interface AppDeps {
   /** Saved trips (the Trips tab). */
   trips?: TripStore;
   tripsRateLimit?: RateLimitOptions;
+  /** Saved preferences (the settings panel), read by the planner too. */
+  preferences?: PreferenceStore;
+  preferencesRateLimit?: RateLimitOptions;
   /** Express "trust proxy" value; set only when a known proxy sets X-Forwarded-For. */
   trustProxy?: boolean | number;
 }
@@ -107,6 +115,8 @@ export function createApp({
   routeRateLimit,
   trips,
   tripsRateLimit,
+  preferences,
+  preferencesRateLimit,
   trustProxy = false,
 }: AppDeps = {}): Express {
   const app = express();
@@ -325,6 +335,71 @@ export function createApp({
     withTrips(req, res, async (store, id) => {
       if (await store.remove(id)) res.status(204).end();
       else res.status(404).json(NOT_FOUND);
+    }),
+  );
+
+  // Saved preferences. One shared demo user, like trips (DECISIONS 40).
+  const prefsLimiter = limiter(preferencesRateLimit);
+  const parsePrefBody = express.json({ limit: 512 });
+  /** Runs a preference-store call; the database being down becomes a readable 503. */
+  async function withPrefs(res: express.Response, run: (store: PreferenceStore) => Promise<void>) {
+    if (!preferences) {
+      res.status(503).json({ error: "Saved preferences aren't available on this server." });
+      return;
+    }
+    try {
+      await run(preferences);
+    } catch (err) {
+      console.warn(`preference store failed (${(err as Error).name})`);
+      res
+        .status(503)
+        .json({ error: "Saved preferences aren't available right now. Try again in a moment." });
+    }
+  }
+  /** The key in the path, or a 400 naming the keys there are. */
+  function prefKey(req: express.Request, res: express.Response): PreferenceKey | undefined {
+    const key = PreferenceKey.safeParse(req.params.key);
+    if (key.success) return key.data;
+    res
+      .status(400)
+      .json({ error: `Unknown preference. Use one of: ${PreferenceKey.options.join(", ")}.` });
+    return undefined;
+  }
+
+  app.get("/api/preferences", prefsLimiter, (_req, res) =>
+    withPrefs(res, async (store) => {
+      res.json({ preferences: await store.list() } satisfies PreferenceList);
+    }),
+  );
+
+  app.put("/api/preferences/:key", prefsLimiter, parsePrefBody, (req, res) =>
+    withPrefs(res, async (store) => {
+      const key = prefKey(req, res);
+      if (!key) return;
+      const body = PreferenceUpdate.safeParse(req.body);
+      const setting = body.success
+        ? PreferenceSetting.safeParse({ key, value: body.data.value })
+        : undefined;
+      if (!setting?.success) {
+        res.status(400).json({ error: `That isn't a valid value for ${key}.` });
+        return;
+      }
+      res.json(await store.set(setting.data));
+    }),
+  );
+
+  app.delete("/api/preferences/:key", prefsLimiter, (req, res) =>
+    withPrefs(res, async (store) => {
+      const key = prefKey(req, res);
+      if (!key) return;
+      if (await store.remove(key)) res.status(204).end();
+      else res.status(404).json({ error: "That preference isn't set." });
+    }),
+  );
+
+  app.delete("/api/preferences", prefsLimiter, (_req, res) =>
+    withPrefs(res, async (store) => {
+      res.json({ deleted: await store.clear() });
     }),
   );
 

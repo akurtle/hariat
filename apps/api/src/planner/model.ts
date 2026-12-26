@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { OllamaError } from "./ollama";
 
 export interface ModelRequest {
   system: string;
@@ -95,4 +96,6 @@ export async function warmUpModel(
 }
 
 /** True for failures that mean "the model didn't answer in time". */
-export const isModelTimeout = (err: unknown) => err instanceof Anthropic.APIConnectionTimeoutError;
+export const isModelTimeout = (err: unknown) =>
+  err instanceof Anthropic.APIConnectionTimeoutError ||
+  (err instanceof OllamaError && err.code === "timeout");

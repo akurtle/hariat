@@ -63,7 +63,7 @@ rule-based parser answers if that fails. The planner replaced it in the UI (DECI
 ## Prompt strategy
 
 The system prompt ([planner/prompt.ts](../apps/api/src/planner/prompt.ts), version
-`planner-v11`) is short rules, not examples. It has three parts:
+`planner-v12`) is short rules, not examples. It has three parts:
 
 - **How to plan.** The plan comes first:
   - the places in order;
@@ -91,8 +91,12 @@ Some choices behind it:
   e.g. "optimize_trip chose here, p7, p2 (drive) for plan v2. Use exactly those stop_refs,
   or revise the plan with draft_plan."
 - _Stable bytes._ No dates, ids or per-request values in the system prompt, so it caches.
-  Per-turn facts (the local time, whether a location is shared) come in a context note with
-  the traveller's message.
+  Per-turn facts (the local time, whether a location is shared, the traveller's saved
+  preferences) come in a context note with the traveller's message.
+- _Saved preferences are applied by the model and checked by code._ The note lists each one in
+  the plan's own field names, and one rule says to apply them unless the traveller says
+  otherwise. After the turn, code compares the plan with them and the app shows each as used
+  or not used, so one the model drops is visible (DECISIONS 40).
 - _Versioned._ The version is in every trace and eval result, so runs can be compared.
 
 ## Tools and schemas
@@ -250,6 +254,21 @@ Both fixes are in DECISIONS 28.
   instance holds them all (DECISIONS 20).
 - **Model choice not measured.** Opus at effort low was chosen, not compared. A smaller
   model might be faster and good enough, or might fail the ambiguous cases.
+
+## Running on a local model
+
+`MODEL_PROVIDER=ollama` runs the same planner on a model served by Ollama (default
+`qwen3:8b`), through an adapter that converts the messages and tool calls to Ollama's
+`/api/chat` and back (DECISIONS 39). Everything on the server side of the model interface is
+unchanged: the tools, the typed plan, argument validation, place refs, the solver, the
+grounding check and confirmation.
+
+What it loses: strict tool schemas (bad arguments are rejected by the server, but each costs
+a call to recover), prompt caching, effort, and the refusal fallback. A local model on a
+laptop is likely to need more than 10 s for a turn, so trying it means raising
+`AI_TIMEOUT_MS` and `PLAN_TURN_DEADLINE_MS`. The prompt was tuned on Claude. Nothing here has
+been measured on a real Ollama yet; `pnpm eval:live` with `MODEL_PROVIDER=ollama` runs the
+eval cases on it and saves the run to `eval/results/live-ollama.json`.
 
 ## Next
 

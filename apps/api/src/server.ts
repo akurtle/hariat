@@ -6,6 +6,8 @@ import { createDbTraceSink } from "./chat/trace";
 import { loadConfig, loadDotEnv } from "./config";
 import { createDb } from "./db/client";
 import { createAnthropicModel, warmUpModel } from "./planner/model";
+import { createDbPreferenceStore } from "./preferences/store";
+import { createOllamaModel, warmUpOllama, type OllamaModelOptions } from "./planner/ollama";
 import { PLANNER_SYSTEM } from "./planner/prompt";
 import { TOOL_DEFINITIONS } from "./planner/tools";
 import { createPlanner } from "./planner/service";
@@ -90,6 +92,17 @@ const plannerPlaces =
       })
     : geocode;
 
+const ollama: OllamaModelOptions = {
+  baseUrl: config.OLLAMA_BASE_URL,
+  model: config.OLLAMA_MODEL,
+  maxTokens: config.PLAN_MAX_TOKENS,
+  keepAlive: config.OLLAMA_KEEP_ALIVE,
+  numCtx: config.OLLAMA_NUM_CTX,
+  ...(config.OLLAMA_THINK && { think: config.OLLAMA_THINK === "on" }),
+};
+
+const preferences = createDbPreferenceStore(database.db);
+
 const planner = createPlanner({
   model:
     config.MODEL_PROVIDER === "anthropic"
@@ -98,7 +111,11 @@ const planner = createPlanner({
           effort: config.AI_EFFORT,
           maxTokens: config.PLAN_MAX_TOKENS,
         })
-      : undefined,
+      : config.MODEL_PROVIDER === "ollama"
+        ? createOllamaModel(ollama)
+        : undefined,
+  plannedBy: config.MODEL_PROVIDER === "ollama" ? `Ollama (${config.OLLAMA_MODEL})` : "Claude",
+  loadPreferences: () => preferences.list(),
   sessions: new SessionStore({
     ttlMs: config.PLAN_SESSION_TTL_MS,
     maxSessions: config.PLAN_MAX_SESSIONS,
@@ -138,13 +155,22 @@ const app = createApp({
   routeRateLimit: { windowMs: config.ROUTE_RATE_WINDOW_MS, limit: config.ROUTE_RATE_LIMIT },
   trips: createDbTripStore(database.db),
   tripsRateLimit: { windowMs: config.TRIPS_RATE_WINDOW_MS, limit: config.TRIPS_RATE_LIMIT },
+  preferences,
+  // The settings panel is light use; it shares the saved trips' limit.
+  preferencesRateLimit: { windowMs: config.TRIPS_RATE_WINDOW_MS, limit: config.TRIPS_RATE_LIMIT },
   trustProxy: config.TRUST_PROXY_HOPS,
 });
 
 const server = app.listen(config.API_PORT, () => {
   const parser = config.MODEL_PROVIDER === "anthropic" ? config.AI_MODEL : "basic";
+  const plannerModel =
+    config.MODEL_PROVIDER === "anthropic"
+      ? config.AI_MODEL
+      : config.MODEL_PROVIDER === "ollama"
+        ? `ollama ${config.OLLAMA_MODEL}`
+        : "none";
   console.log(
-    `api listening on port ${config.API_PORT} (${config.NODE_ENV}, parser: ${parser}, routing: ${config.ROUTING_PROVIDER}, planner places: ${config.PLACES_PROVIDER})`,
+    `api listening on port ${config.API_PORT} (${config.NODE_ENV}, parser: ${parser}, planner: ${plannerModel}, routing: ${config.ROUTING_PROVIDER}, planner places: ${config.PLACES_PROVIDER})`,
   );
 });
 
@@ -169,6 +195,18 @@ if (config.MODEL_PROVIDER === "anthropic" && config.PLAN_WARMUP === "on") {
     warmTimer = setInterval(() => void warm(), config.PLAN_WARMUP_INTERVAL_MS);
     warmTimer.unref();
   }
+}
+
+// A local model loads from disk on its first call, which can take longer than a whole turn,
+// so load it at start-up.
+if (config.MODEL_PROVIDER === "ollama" && config.PLAN_WARMUP === "on") {
+  warmUpOllama(ollama).then(
+    (r) => console.log(`planner model ${config.OLLAMA_MODEL} loaded in Ollama in ${r.ms} ms`),
+    (err: unknown) =>
+      console.warn(
+        `planner warm-up failed: ${err instanceof Error ? err.message : "unknown error"}`,
+      ),
+  );
 }
 
 async function shutdown() {

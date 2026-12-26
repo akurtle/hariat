@@ -1,0 +1,88 @@
+/* Saved preferences */
+
+.prefs {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 2px 8px;
+}
+
+.prefs__heading {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.prefs__intro {
+  margin: 0;
+  color: var(--slate);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.prefs__form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.prefs__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.prefs__label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.prefs__select {
+  min-width: 0;
+  max-width: 55%;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+
+.prefs__avoid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.prefs__avoid legend {
+  float: left;
+  width: 100%;
+  margin-bottom: 4px;
+}
+
+.prefs__check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.prefs__status {
+  min-height: 1.2em;
+  margin: 0;
+  color: var(--slate);
+  font-size: 13px;
+}
+
+.prefs__clear {
+  align-self: flex-start;
+  margin-right: 0;
+  margin-left: -10px;
+  color: var(--raspberry);
+}

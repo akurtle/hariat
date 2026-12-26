@@ -77,8 +77,19 @@ const EnvSchema = z
     PLAN_MAX_CANDIDATES: positiveInt.max(5).default(4),
 
     // "anthropic" uses Claude to read requests (needs ANTHROPIC_API_KEY or `ant auth login`);
+    // "ollama" runs the trip planner on a local Ollama model (the chat parser stays basic);
     // "scripted" uses the built-in basic parser.
-    MODEL_PROVIDER: z.enum(["anthropic", "scripted"]).default("scripted"),
+    MODEL_PROVIDER: z.enum(["anthropic", "ollama", "scripted"]).default("scripted"),
+    // Ollama (MODEL_PROVIDER=ollama): where it runs, and a model with tool calling.
+    OLLAMA_BASE_URL: z.url().default("http://localhost:11434"),
+    OLLAMA_MODEL: z.string().min(1).default("qwen3:8b"),
+    // Ollama's "think" flag: unset leaves it to the model; "off" is faster on thinking models.
+    OLLAMA_THINK: z.preprocess((v) => (v === "" ? undefined : v), z.enum(["on", "off"]).optional()),
+    // How long Ollama keeps the model loaded between turns.
+    OLLAMA_KEEP_ALIVE: z.string().min(1).default("30m"),
+    // Ollama's context window. The planner's prompt and tools alone are about 5,400 tokens,
+    // over Ollama's usual 4,096 default, which it truncates silently. More costs memory.
+    OLLAMA_NUM_CTX: z.coerce.number().int().min(8_192).default(16_384),
     AI_MODEL: z.string().min(1).default("claude-opus-5-5"),
     AI_EFFORT: z.enum(["low", "medium", "high", "xhigh", "max"]).default("low"),
     AI_MAX_TOKENS: positiveInt.default(2000),
