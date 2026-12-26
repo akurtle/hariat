@@ -1,0 +1,378 @@
+/* The 3D Drive tab: the start card, the drive in progress, and the banner and
+   buttons over the map. */
+
+.drive {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.drive > .drive-card--trip {
+  margin: 0 20px 12px;
+}
+
+.drive-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+
+.drive-card__label {
+  margin: 0;
+  color: var(--teal);
+  font-size: 12.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.drive-card__title {
+  margin: -6px 0 0;
+  font-weight: 700;
+}
+
+.drive-card__hint {
+  margin: 0;
+  color: var(--slate);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+/* The prominent Start button: ink, with a cobalt glow that hints at the route. */
+.drive-start {
+  padding: 13px 16px;
+  font-size: 16px;
+  box-shadow: 0 8px 22px -10px rgb(46 90 167 / 0.75);
+}
+
+/* Segmented toggles: Demo / Live, 2D / 3D */
+
+.drive-toggle {
+  display: flex;
+  gap: 2px;
+  margin: 0;
+  padding: 3px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--wash);
+}
+
+.drive-toggle__option {
+  position: relative;
+  flex: 1;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--slate);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+
+.drive-toggle__option input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.drive-toggle__option.is-on {
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgb(22 35 44 / 0.12);
+}
+
+.drive-toggle__option:has(input:focus-visible) {
+  outline: 2px solid var(--cobalt);
+  outline-offset: 2px;
+}
+
+.drive-toggle--compact {
+  flex: 1;
+}
+
+/* A drive in progress */
+
+.drive-run {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 20px 18px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+.drive-run__label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--slate);
+  font-size: 12.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.drive-run__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--teal);
+  box-shadow: 0 0 0 4px rgb(30 140 134 / 0.16);
+}
+
+.drive-run__dot--demo {
+  background: var(--mustard);
+  box-shadow: 0 0 0 4px rgb(217 154 30 / 0.18);
+}
+
+.drive-run__numbers {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.drive-run__big {
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+.drive-run__big--muted {
+  color: var(--slate);
+  font-size: 22px;
+}
+
+.drive-run__unit {
+  color: var(--slate);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.drive-run__left {
+  margin-left: auto;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.drive-run__to {
+  margin: -6px 0 0;
+  color: var(--slate);
+  font-size: 13.5px;
+}
+
+.drive-run__to strong {
+  color: var(--ink);
+}
+
+.drive-run__demo,
+.drive-run__view {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.drive-run__demo .secondary-button {
+  padding: 7px 16px;
+  font-size: 14px;
+}
+
+.drive-run__speeds {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.drive-chip {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 9px;
+  background: var(--paper);
+  color: var(--slate);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.drive-chip.is-on {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--fog);
+}
+
+.drive-run__stops {
+  padding-top: 12px;
+}
+
+.drive-run__stops .trip-mode__stop {
+  align-items: center;
+}
+
+.drive-run__badge {
+  width: 20px;
+  height: 20px;
+  font-size: 11px;
+}
+
+.trip-mode__stop--done .drive-run__badge {
+  opacity: 0.45;
+}
+
+.drive-run__end {
+  align-self: flex-start;
+  margin: 0 0 0 -10px;
+  color: #8c2340;
+  font-weight: 600;
+}
+
+/* The banner and buttons over the map. Left of the banner clears the panel. */
+
+.drive-hud {
+  position: absolute;
+  top: 16px;
+  left: 432px;
+  right: 64px;
+  z-index: 3;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.drive-hud__card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 520px;
+  padding: 12px 16px 12px 12px;
+  border-radius: 18px;
+  background: rgb(22 35 44 / 0.92);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: var(--fog);
+  box-shadow: var(--shadow);
+  pointer-events: auto;
+}
+
+.drive-hud__badge {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  color: var(--paper);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.drive-hud__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.drive-hud__primary {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drive-hud__secondary {
+  color: rgb(242 244 243 / 0.72);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.drive-hud__chip {
+  flex: none;
+  margin-left: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--mustard);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.drive-fab {
+  position: absolute;
+  right: 16px;
+  bottom: 40px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.drive-fab__button {
+  min-width: 48px;
+  height: 48px;
+  padding: 0 14px;
+  border: 1px solid rgb(255 255 255 / 0.7);
+  border-radius: 16px;
+  background: rgb(242 244 243 / 0.94);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 700;
+  box-shadow: var(--shadow);
+  cursor: pointer;
+}
+
+.drive-fab__button--wide {
+  background: var(--cobalt);
+  border-color: var(--cobalt);
+  color: var(--paper);
+}
+
+@media (max-width: 759px) {
+  /* The sheet shrinks to its content while driving, leaving the road visible. */
+  .panel:has(.drive-run) {
+    height: auto;
+    max-height: 42%;
+  }
+
+  .drive-hud {
+    top: 44px;
+    left: 8px;
+    right: 8px;
+  }
+
+  .drive-hud__card {
+    width: 100%;
+  }
+
+  .drive-fab {
+    top: 128px;
+    right: 8px;
+    bottom: auto;
+    flex-direction: column-reverse;
+    align-items: flex-end;
+  }
+}

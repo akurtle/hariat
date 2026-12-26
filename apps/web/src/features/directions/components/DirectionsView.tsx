@@ -1,5 +1,5 @@
 import type { LatLng, TravelMode } from "@hariat/shared";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import {
   canAddStop,
   canRemoveStop,
@@ -27,10 +27,12 @@ interface Props {
   /** The device position if already shared; otherwise `locate` asks for it. */
   userLocation: LatLng | null;
   locate: () => Promise<LatLng | null>;
+  /** Shown above the route summary (the 3D Drive tab puts its Start button here). */
+  footer?: ReactNode;
 }
 
 /** The manual From / To form: no AI involved, so it works when the assistant doesn't. */
-export function DirectionsView({ directions, getNear, userLocation, locate }: Props) {
+export function DirectionsView({ directions, getNear, userLocation, locate, footer }: Props) {
   const { form, dispatch, route, computedAt, pending, error } = directions;
   const [locating, setLocating] = useState(false);
   const ready = toRouteRequest(form) !== null;
@@ -128,6 +130,7 @@ export function DirectionsView({ directions, getNear, userLocation, locate }: Pr
       {!ready && hint && <p className="directions__hint">{hint}</p>}
       {error && <p className="notice notice--error">{error}</p>}
 
+      {footer}
       {route && computedAt && (
         <RouteSummary route={route} stops={form.stops} computedAt={computedAt} />
       )}

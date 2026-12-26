@@ -39,7 +39,12 @@ export function markReached(p: Progress): Progress {
  * Advances when the position is within `radiusM` of the next stop. Only the next
  * stop counts, so passing near a later stop on the way doesn't skip one.
  */
-export function advance(p: Progress, position: LatLng, stops: LatLng[], radiusM: number): Progress {
+export function advance(
+  p: Progress,
+  position: LatLng,
+  stops: readonly LatLng[],
+  radiusM: number,
+): Progress {
   const next = nextStop(p);
   if (next === null) return p;
   return metersBetween(position, stops[next]!) <= radiusM ? { ...p, reached: next } : p;

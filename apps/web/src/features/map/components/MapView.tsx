@@ -41,11 +41,17 @@ interface Props {
    * pins and route each time they change.
    */
   follow?: boolean;
+  /**
+   * The 3D drive is moving the camera: no flyTo or fitBounds from here at all
+   * (pins, the route and the position still draw), so the two never fight.
+   */
+  cameraLocked?: boolean;
 }
 
 export function MapView(props: Props) {
   const { mapRef, panelRef, pins, route, selectedKey, onSelect, userLocation, controls } = props;
   const follow = props.follow ?? false;
+  const locked = props.cameraLocked ?? false;
   const containerRef = useRef<HTMLDivElement>(null);
   const markersRef = useRef(new Map<string, { marker: Marker; el: HTMLElement }>());
   const youAreHereRef = useRef<Marker | null>(null);
@@ -91,12 +97,13 @@ export function MapView(props: Props) {
       .setLngLat(at)
       .addTo(map);
     youAreHereRef.current.setLngLat(at);
+    if (locked) return;
     map.flyTo({
       center: at,
       zoom: Math.max(map.getZoom(), config.map.focusZoom),
       padding: viewPadding(...measure(panelRef.current)),
     });
-  }, [userLocation, mapRef, panelRef]);
+  }, [userLocation, mapRef, panelRef, locked]);
 
   // Replace markers whenever the result set changes, then frame them.
   useEffect(() => {
@@ -114,7 +121,7 @@ export function MapView(props: Props) {
       markers.set(pin.key, { marker, el });
     }
 
-    if (follow) return;
+    if (follow || locked) return;
     const padding = viewPadding(...measure(panelRef.current));
     if (pins.length === 1) {
       const { lng, lat } = pins[0]!.place;
@@ -124,18 +131,18 @@ export function MapView(props: Props) {
       pins.forEach((p) => bounds.extend([p.place.lng, p.place.lat]));
       map.fitBounds(bounds, { padding, maxZoom: config.map.focusZoom });
     }
-  }, [pins, mapRef, panelRef, follow]);
+  }, [pins, mapRef, panelRef, follow, locked]);
 
   // Draw the route and frame all of it (after the pins effect, so this framing wins).
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !styleLoaded) return;
     setRouteLine(map, route);
-    if (follow || !route || route.length < 2) return;
+    if (follow || locked || !route || route.length < 2) return;
     const bounds = new LngLatBounds();
     route.forEach((p) => bounds.extend([p.lng, p.lat]));
     map.fitBounds(bounds, { padding: viewPadding(...measure(panelRef.current)) });
-  }, [route, styleLoaded, mapRef, panelRef, follow]);
+  }, [route, styleLoaded, mapRef, panelRef, follow, locked]);
 
   // Highlight and fly to the selected pin.
   useEffect(() => {
@@ -144,13 +151,13 @@ export function MapView(props: Props) {
     });
     const selected = selectedKey ? markersRef.current.get(selectedKey) : undefined;
     const map = mapRef.current;
-    if (!selected || !map) return;
+    if (!selected || !map || locked) return;
     map.flyTo({
       center: selected.marker.getLngLat(),
       zoom: Math.max(map.getZoom(), config.map.focusZoom),
       padding: viewPadding(...measure(panelRef.current)),
     });
-  }, [selectedKey, pins, mapRef, panelRef]);
+  }, [selectedKey, pins, mapRef, panelRef, locked]);
 
   return (
     <>
