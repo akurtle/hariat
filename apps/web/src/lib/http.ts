@@ -36,7 +36,7 @@ export function postJson<T>(url: string, body: unknown, opts: PostOptions): Prom
  * a 204 reply resolves with undefined.
  */
 export async function requestJson<T>(
-  method: "GET" | "POST" | "PATCH" | "DELETE",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   url: string,
   body: unknown,
   opts: PostOptions,

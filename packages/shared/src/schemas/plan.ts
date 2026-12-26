@@ -3,6 +3,7 @@ import type { FallbackReason, PlaceHours } from "./chat";
 import { CHAT_LIMITS, EV_CONNECTORS, FUEL_TYPES } from "./chat";
 import type { EvConnector, FuelType, PlacePrice } from "./chat";
 import { LatLng } from "./geo";
+import type { PlanPreferenceUse } from "./preferences";
 import { RouteAvoid, TravelMode, type RouteLeg } from "./route";
 
 /**
@@ -393,6 +394,8 @@ export interface PlanResponse {
   prefill?: string[];
   /** The plan's "musts" can't all be met. */
   infeasible?: PlanInfeasible;
+  /** Saved preferences that apply to this plan, and whether it uses each one. */
+  preferences?: PlanPreferenceUse[];
 }
 
 export interface ConfirmResponse {

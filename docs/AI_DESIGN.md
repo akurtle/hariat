@@ -63,7 +63,7 @@ rule-based parser answers if that fails. The planner replaced it in the UI (DECI
 ## Prompt strategy
 
 The system prompt ([planner/prompt.ts](../apps/api/src/planner/prompt.ts), version
-`planner-v11`) is short rules, not examples. It has three parts:
+`planner-v12`) is short rules, not examples. It has three parts:
 
 - **How to plan.** The plan comes first:
   - the places in order;
@@ -91,8 +91,12 @@ Some choices behind it:
   e.g. "optimize_trip chose here, p7, p2 (drive) for plan v2. Use exactly those stop_refs,
   or revise the plan with draft_plan."
 - _Stable bytes._ No dates, ids or per-request values in the system prompt, so it caches.
-  Per-turn facts (the local time, whether a location is shared) come in a context note with
-  the traveller's message.
+  Per-turn facts (the local time, whether a location is shared, the traveller's saved
+  preferences) come in a context note with the traveller's message.
+- _Saved preferences are applied by the model and checked by code._ The note lists each one in
+  the plan's own field names, and one rule says to apply them unless the traveller says
+  otherwise. After the turn, code compares the plan with them and the app shows each as used
+  or not used, so one the model drops is visible (DECISIONS 40).
 - _Versioned._ The version is in every trace and eval result, so runs can be compared.
 
 ## Tools and schemas

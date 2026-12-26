@@ -35,6 +35,7 @@ database.
 | Map centre | With each planner message, to bias searches | Request only | Rounded to ~110 m before it leaves the browser ([geo.ts](../packages/shared/src/schemas/geo.ts)) |
 | Planner messages | When you type | Server memory, for the conversation only ([session.ts](../apps/api/src/planner/session.ts)) | Full text, never written to the database |
 | Saved trip | Only when you press **Confirm** on a proposed trip | Postgres: `trips`, `trip_stops`, `trip_revisions` | Start point ~100 m (3 decimals); "Your location" ~100 m wherever it appears; other stops are public places at ~1 m (5 decimals) |
+| Saved preferences | Only when you change a setting in the **Preferences** tab | Postgres: `preferences`, one row per setting. Sent to the model with each planner message. | Set values only (e.g. `fuel_type: diesel`, `avoid_tolls: true`); no text, no places |
 | Planner trace | One row per planning step | Postgres: `agent_traces` | Tool name, outcome, error code, timing, token counts, prompt version. **No text, no places, no coordinates, no user id.** |
 
 How this is enforced:
@@ -64,8 +65,9 @@ How this is enforced:
     Permissions API.
 - **No inferred traits.**
   - Nothing is derived about you beyond what you type.
-  - The `preferences` table only accepts explicit preferences (`CHECK (source = 'explicit')`),
-    and nothing writes to it yet.
+  - The `preferences` table only accepts explicit preferences (`CHECK (source = 'explicit')`).
+    Only the **Preferences** tab writes to it, with values from fixed lists: no free text and
+    no places. "Home" and "work" aren't offered (DECISIONS 40).
 
 ## What outside services receive
 
@@ -89,6 +91,7 @@ default, only Photon and OpenFreeMap are contacted, and neither receives your ex
 | Planner conversation: messages, found places, your location if shared, proposals | Up to 1 hour of inactivity, then removed. At most 500 conversations; when full, the least recently used idle one is evicted. All lost on restart. | `PLAN_SESSION_TTL_MS`, `PLAN_MAX_SESSIONS`, swept on access ([session.ts](../apps/api/src/planner/session.ts)) |
 | A proposed trip awaiting **Confirm** | 15 minutes, then it can't be confirmed | `PLAN_PROPOSAL_TTL_MS`, checked when read |
 | Saved trips (`trips`, `trip_stops`, `trip_revisions`) | Until you delete them | `DELETE /api/trips/:id`. A 90-day `purge_after` column exists, but **no job uses it yet** (see [Known gaps](#known-gaps)) |
+| Saved preferences (`preferences`) | Until you delete them | `DELETE /api/preferences/:key` (a setting turned off) or `DELETE /api/preferences` (**Delete all preferences**) |
 | Idempotency records (`idempotency_keys`) | Until the trip they saved is deleted | Deleted with the trip, in the same transaction ([trips/store.ts](../apps/api/src/trips/store.ts)) |
 | Planner traces (`agent_traces`) | Indefinitely | None yet. They hold no personal data (above) |
 | Rate-limit counters | One minute per client IP, in memory | express-rate-limit |
@@ -96,7 +99,7 @@ default, only Photon and OpenFreeMap are contacted, and neither receives your ex
 | Browser | Nothing persists past closing the tab | No browser storage is used |
 
 These tables exist in the schema but are empty in this version: `auth_sessions`,
-`agent_sessions`, `pending_actions`, `preferences`, `disruptions`, `eval_runs` and
+`agent_sessions`, `pending_actions`, `disruptions`, `eval_runs` and
 `eval_events`. Conversations and proposals live in server memory instead (DECISIONS.md).
 
 ## User deletion controls
@@ -104,6 +107,7 @@ These tables exist in the schema but are empty in this version: `auth_sessions`,
 | What | How | What goes with it |
 |---|---|---|
 | A saved trip | **Trips** tab → Delete (`DELETE /api/trips/:id`) | Its stops and revisions (`ON DELETE CASCADE`), and the idempotency record of the confirm that saved it, which holds a copy of the stops' names and addresses. All in one transaction. |
+| Saved preferences | **Preferences** tab: set a setting back to its default, or **Delete all preferences** (`DELETE /api/preferences`) | The rows themselves; the next planner message is sent without them |
 | A conversation | **New trip** starts a fresh one. The old one expires after 1 hour idle. | Messages, found places and your location, after expiry |
 | Your location | Stop sharing in the browser's site settings. The app then asks again or falls back to a typed start. | Nothing stored to delete |
 | Everything for an account | Every user-owned table cascades on user deletion (schema). **There's no endpoint for this yet**: accounts don't exist. | |
