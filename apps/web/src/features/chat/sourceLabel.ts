@@ -5,13 +5,14 @@ import type { PlanResponse } from "@hariat/shared";
  * never presented as AI output.
  */
 export function sourceLabel(
-  r: Pick<PlanResponse, "source" | "fallbackReason" | "proposal" | "clarification">,
+  r: Pick<PlanResponse, "source" | "plannedBy" | "fallbackReason" | "proposal" | "clarification">,
 ): string {
   if (r.source === "ai") {
     const places = [...(r.proposal?.stops ?? []), ...(r.clarification?.options ?? [])];
     // Attribution follows the data actually shown.
     const from = places.some((p) => p.provider === "google") ? "Google Maps" : "OpenStreetMap";
-    return `Planned by Claude. Places from ${from}; routes and times from Google Routes.`;
+    // The server names the model that planned it; older servers didn't, and only had Claude.
+    return `Planned by ${r.plannedBy ?? "Claude"}. Places from ${from}; routes and times from Google Routes.`;
   }
   switch (r.fallbackReason) {
     case "timeout":

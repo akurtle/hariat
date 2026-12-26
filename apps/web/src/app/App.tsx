@@ -15,16 +15,19 @@ import { LocateButton } from "@/features/location/components/LocateButton";
 import { LocationNotice } from "@/features/location/components/LocationNotice";
 import { useLocation } from "@/features/location/useLocation";
 import { MapView } from "@/features/map/components/MapView";
+import { PreferencesView } from "@/features/preferences/components/PreferencesView";
+import { usePreferences } from "@/features/preferences/usePreferences";
 import { TripsView } from "@/features/trips/components/TripsView";
 import { useTripRun } from "@/features/trips/useTripRun";
 import { useTrips } from "@/features/trips/useTrips";
 
-type View = "ask" | "directions" | "trips" | "drive";
+type View = "ask" | "directions" | "trips" | "preferences" | "drive";
 const TABS: PanelTab<View>[] = [
   { key: "ask", label: "Ask" },
   { key: "directions", label: "Directions" },
   { key: "trips", label: "Trips" },
   { key: "drive", label: "3D Drive" },
+  { key: "preferences", label: "Preferences" },
 ];
 
 /** The map fills the screen; the panel (trip planner or directions) floats over it. */
@@ -45,6 +48,7 @@ export function App() {
   const chat = useChat(getCenter, getHere, location.locate);
   const directions = useDirections();
   const trips = useTrips(view === "trips");
+  const prefs = usePreferences(view === "preferences");
   const running = trips.screen === "running";
   const run = useTripRun(trips.trip, running, location.position, location.accuracyM);
   const openTrips = useCallback(() => setView("trips"), []);
@@ -170,7 +174,9 @@ export function App() {
         <LocationNotice message={location.message} onDismiss={location.dismiss} />
       )}
       <Panel tabs={TABS} current={view} onChange={setView} panelRef={panelRef}>
-        {onTrips ? (
+        {view === "preferences" ? (
+          <PreferencesView prefs={prefs} />
+        ) : onTrips ? (
           <TripsView
             trips={trips}
             run={run}

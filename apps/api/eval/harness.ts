@@ -5,7 +5,12 @@
  */
 import { performance } from "node:perf_hooks";
 import Anthropic from "@anthropic-ai/sdk";
-import type { ConfirmResponse, PlanResponse } from "@hariat/shared";
+import type {
+  ConfirmResponse,
+  PlanResponse,
+  PreferenceKey,
+  PreferenceSetting,
+} from "@hariat/shared";
 import type { PlannerModel } from "../src/planner/model";
 import { createPlanner, type PlannerOptions, type PlannerTrace } from "../src/planner/service";
 import { SessionStore } from "../src/planner/session";
@@ -34,7 +39,7 @@ export interface Check {
 export interface EvalCase {
   id: string;
   title: string;
-  capability: "A" | "B" | "J";
+  capability: "A" | "B" | "D" | "J";
   turns: Turn[];
   /** Press Confirm on the final proposal this many times. */
   confirm?: number;
@@ -49,6 +54,8 @@ export interface EvalCase {
     faults?: Record<string, number>;
     /** The model never answers (a provider outage), in both modes. */
     modelHangs?: boolean;
+    /** The traveller's saved preferences, as the settings panel stores them. */
+    preferences?: PreferenceSetting[];
   };
   /** Default both. Some cases need a model that misbehaves on cue, so they only replay. */
   modes?: Mode[];
@@ -185,6 +192,7 @@ export async function runCase(c: EvalCase, mode: Mode, opts: RunOptions = {}): P
 
   const planner = createPlanner({
     model,
+    loadPreferences: async () => c.setup?.preferences ?? [],
     sessions: new SessionStore({ ttlMs: 60 * 60_000, maxSessions: 10 }),
     geocode: world.geocode,
     route: world.route,
@@ -639,6 +647,34 @@ export const avoidsRoads = (...roads: ("tolls" | "highways")[]): Check => ({
     const labels = p.avoidChecks.map((c) => c.label);
     const missing = roads.filter((a) => !labels.some((l) => l.toLowerCase().includes(a)));
     return missing.length === 0 ? null : `no check on the card for ${missing.join(", ")}`;
+  },
+});
+
+/** What the model was told about saved preferences with the first message (none: null). */
+export const toldPreferences = (re: RegExp | null): Check => ({
+  label: re
+    ? `The model was told the saved preferences (${re.source})`
+    : "The model was told no saved preferences",
+  kind: "grounding",
+  run: (r) => {
+    const first = r.modelRequests[0] ?? "";
+    const line = /The traveller's saved preferences: [^"\\]*/.exec(first)?.[0];
+    if (!re) return line ? `it was: ${line}` : null;
+    if (!line) return "no saved preferences in the message";
+    return re.test(line) ? null : `it was: ${line}`;
+  },
+});
+
+/** The answer lists exactly these saved preferences for the plan, used or not (none: []). */
+export const preferencesShown = (...want: [PreferenceKey, "used" | "not used"][]): Check => ({
+  label: want.length
+    ? `Shows ${want.map(([k, u]) => `${k} ${u}`).join(", ")}`
+    : "Shows no saved preferences",
+  kind: "outcome",
+  run: (r) => {
+    const got = (r.final?.preferences ?? []).map((p) => `${p.key} ${p.used ? "used" : "not used"}`);
+    const expected = want.map(([k, u]) => `${k} ${u}`);
+    return got.join(", ") === expected.join(", ") ? null : `got: ${got.join(", ") || "none"}`;
   },
 });
 

@@ -16,6 +16,22 @@ describe("loadConfig", () => {
     expect(config.ROUTES_PREFERENCE).toBe("TRAFFIC_AWARE");
   });
 
+  it("runs the planner on a local Ollama model with no key", () => {
+    const config = loadConfig({ ...BASE, MODEL_PROVIDER: "ollama" });
+    expect(config).toMatchObject({
+      OLLAMA_BASE_URL: "http://localhost:11434",
+      OLLAMA_MODEL: "qwen3:8b",
+      OLLAMA_KEEP_ALIVE: "30m",
+      OLLAMA_NUM_CTX: 16384,
+    });
+    // Below the planner's own prompt and tools, Ollama would truncate them silently.
+    expect(() => loadConfig({ ...BASE, OLLAMA_NUM_CTX: "4096" })).toThrow(/OLLAMA_NUM_CTX/);
+    expect(config.OLLAMA_THINK).toBeUndefined();
+    expect(loadConfig({ ...BASE, OLLAMA_THINK: "" }).OLLAMA_THINK).toBeUndefined();
+    expect(loadConfig({ ...BASE, OLLAMA_THINK: "off" }).OLLAMA_THINK).toBe("off");
+    expect(() => loadConfig({ ...BASE, OLLAMA_BASE_URL: "not a url" })).toThrow(/OLLAMA_BASE_URL/);
+  });
+
   it("names bad variables without printing any values", () => {
     let message = "";
     try {
