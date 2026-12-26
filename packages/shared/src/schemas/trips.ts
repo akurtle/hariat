@@ -6,6 +6,8 @@ import type { RouteAvoid, TravelMode } from "./route";
  * sign-in exists they all belong to one demo user (DECISIONS.md 21).
  */
 
+export const TRIP_LIMITS = { bodyMaxBytes: 1024 } as const;
+
 export type TripStatus = "planned" | "active" | "completed" | "cancelled";
 
 /** One row of the Trips list. */

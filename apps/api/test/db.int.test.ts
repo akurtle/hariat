@@ -284,6 +284,8 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
       dwellMinutes: 15,
       status: "pending",
       expiresAt: new Date().toISOString(),
+      objective: "lowest_fuel",
+      deadlineAt: "2026-12-22T20:30:00.000Z",
       avoid: ["tolls"],
       avoidChecks: [],
     });
@@ -300,6 +302,8 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
       title: "Coffee, then the mall",
       originLat: 47.562,
       originLng: -52.713,
+      objective: "lowest_fuel",
+      deadlineAt: new Date("2026-12-22T20:30:00.000Z"),
     });
 
     const stops = await database.db
@@ -322,7 +326,9 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
     expect(plan.stops[0]).toMatchObject({ lat: 47.562, lng: -52.713 });
     expect(plan.stops[2]).toMatchObject({ lat: 47.5613, lng: -52.7539 });
     // The roads avoided are kept, so the saved trip is routed the same way later.
-    expect(await createDbTripStore(database.db).get(tripId)).toMatchObject({ avoid: ["tolls"] });
+    expect(await createDbTripStore(database.db, { listLimit: 50 }).get(tripId)).toMatchObject({
+      avoid: ["tolls"],
+    });
   });
 
   it("claims an Idempotency-Key with the trip and replays it instead of saving twice", async () => {
@@ -370,6 +376,8 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
       expiresAt: new Date().toISOString(),
       avoid: [],
       avoidChecks: [],
+      objective: "fastest" as const,
+      deadlineAt: null,
     };
     expect(await lookup(key)).toBeUndefined();
 
@@ -392,13 +400,13 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
     expect(titled).toHaveLength(1);
 
     // Deleting the trip deletes the recorded response too: it holds the stops' names.
-    expect(await createDbTripStore(database.db).remove(tripId)).toBe(true);
+    expect(await createDbTripStore(database.db, { listLimit: 50 }).remove(tripId)).toBe(true);
     expect(await lookup(key)).toBeUndefined();
   });
 
   it("reads saved trips back, starts and finishes one, and deletes it with its stops", async () => {
     const save = createDbTripSaver(database.db);
-    const store = createDbTripStore(database.db);
+    const store = createDbTripStore(database.db, { listLimit: 50 });
     // SYNTHETIC proposal: walk from a named place to another.
     const tripId = await save({
       id: randomUUID(),
@@ -439,6 +447,8 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
       expiresAt: new Date().toISOString(),
       avoid: [],
       avoidChecks: [],
+      objective: "fastest" as const,
+      deadlineAt: null,
     });
     createdTrips.push(tripId);
 

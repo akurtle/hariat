@@ -63,7 +63,7 @@ rule-based parser answers if that fails. The planner replaced it in the UI (DECI
 ## Prompt strategy
 
 The system prompt ([planner/prompt.ts](../apps/api/src/planner/prompt.ts), version
-`planner-v12`) is short rules, not examples. It has three parts:
+`planner-v13`) is short rules, not examples. It has three parts:
 
 - **How to plan.** The plan comes first:
   - the places in order;
@@ -190,10 +190,10 @@ Measured on the same run, at list price, with thinking counted as output:
 
 ## How it's evaluated
 
-The eval runs the real planner on 36 cases in two modes (DECISIONS 28,
+The eval runs the real planner on 39 cases in two modes (DECISIONS 28,
 [TEST_CASES.md](TEST_CASES.md)):
 
-- **Replay:** scripted model responses. Every case runs in CI, and 36 of 36 pass. It
+- **Replay:** scripted model responses. Every case runs in CI, and 39 of 39 pass. It
   checks that the server stops a model that gets it wrong: a bad ref, a broken schema, a
   route that doesn't match the plan, made-up numbers, a refusal, a loop.
 - **Live:** Claude itself, against fixtures. It checks that the model plans, asks and
@@ -216,16 +216,17 @@ Both fixes are in DECISIONS 28.
 
 ## Weaknesses
 
-- **The live numbers are six prompt versions old.** The last full live run was planner-v5.
+- **The live numbers are seven prompt versions old.** The last full live run was planner-v5.
   None of these features has been through a live run yet, only replay:
   - stops on the way (DECISIONS 32);
   - avoided roads (34);
   - wheelchair parking (35);
   - fuel and plugs (36);
   - budget (37);
-  - the new objectives (38).
+  - the new objectives (38);
+  - saved preferences (40).
 
-  Each added a field to `draft_plan`, which may cost latency that hasn't been measured. A
+  Most of them added a field to `draft_plan`, which may cost latency that hasn't been measured. A
   live rerun is the first thing to do when API credit is back.
 - **The model can misread intent, and the server can't tell.** Schemas guarantee shape, not
   meaning:
@@ -266,9 +267,16 @@ grounding check and confirmation.
 What it loses: strict tool schemas (bad arguments are rejected by the server, but each costs
 a call to recover), prompt caching, effort, and the refusal fallback. A local model on a
 laptop is likely to need more than 10 s for a turn, so trying it means raising
-`AI_TIMEOUT_MS` and `PLAN_TURN_DEADLINE_MS`. The prompt was tuned on Claude. Nothing here has
-been measured on a real Ollama yet; `pnpm eval:live` with `MODEL_PROVIDER=ollama` runs the
-eval cases on it and saves the run to `eval/results/live-ollama.json`.
+`AI_TIMEOUT_MS` and `PLAN_TURN_DEADLINE_MS`. The prompt was tuned on Claude.
+
+It has been tried by hand on a real Ollama, on a CPU with no GPU (DECISIONS 39):
+
+- `llama3.2` (3B), and `qwen3:4b` with thinking off, didn't call the tools.
+- `qwen3:4b` with thinking on completed turns. One took about 2.5 minutes, and it broke the
+  plan rules four times on the way and recovered each time.
+
+The eval cases haven't been run on it yet. `pnpm eval:live` with `MODEL_PROVIDER=ollama` does
+that and saves the run to `eval/results/live-ollama.json`.
 
 ## Next
 

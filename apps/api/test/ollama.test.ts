@@ -1,5 +1,5 @@
 import type Anthropic from "@anthropic-ai/sdk";
-import type { Place, Route, RouteRequest } from "@hariat/shared";
+import { TripDraft, type Place, type Route, type RouteRequest } from "@hariat/shared";
 import { describe, expect, it, vi } from "vitest";
 import { isModelTimeout } from "../src/planner/model";
 import {
@@ -232,7 +232,7 @@ describe("Ollama adapter: failures", () => {
 describe("Ollama adapter: warm-up", () => {
   it("loads the model with an empty chat, at the turns' context size", async () => {
     const o = fakeOllama(() => ({ model: "qwen3:8b", done: true, done_reason: "load" }));
-    await warmUpOllama({ ...OPTS, fetch: o.fetch });
+    await warmUpOllama({ ...OPTS, fetch: o.fetch }, 1_000);
     expect(o.requests[0]).toEqual({
       model: "qwen3:8b",
       messages: [],
@@ -347,6 +347,9 @@ describe("planner on Ollama", () => {
         maxSearches: 3,
         maxWaitMinutes: 30,
         maxCandidates: 4,
+        minModelCallMs: 1_000,
+        routeMaxAgeMs: 5 * 60_000,
+        minMoveM: 50,
       },
     });
 
@@ -367,5 +370,47 @@ describe("planner on Ollama", () => {
       "compute_route",
     ]);
     expect(JSON.stringify(last.messages)).not.toContain("47.57");
+  });
+});
+
+describe("a plan from a model without strict tools", () => {
+  const draft = {
+    summary: "Drive to Signal Hill",
+    mode: "drive",
+    slots: [
+      {
+        slot: "s1",
+        role: "origin",
+        source: "here",
+        query: null,
+        kind: null,
+        required: true,
+        visit_minutes: null,
+      },
+      {
+        slot: "s2",
+        role: "destination",
+        source: "named",
+        query: "Signal Hill",
+        kind: null,
+        required: true,
+        visit_minutes: null,
+      },
+    ],
+    order: "fixed",
+    constraints: { arrive_by: null, max_detour_minutes: null, open_on_arrival: "ignore" },
+    objective: "fastest",
+  };
+
+  it("reads a left-out order_rules as none, while the tool schema still requires it", () => {
+    const parsed = TripDraft.safeParse(draft);
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.order_rules).toEqual([]);
+    const schema = TOOL_DEFINITIONS.find((t) => t.name === "draft_plan")?.input_schema;
+    expect(schema?.required).toContain("order_rules");
+  });
+
+  it("still refuses a plan without a summary", () => {
+    expect(TripDraft.safeParse({ ...draft, summary: undefined }).success).toBe(false);
   });
 });

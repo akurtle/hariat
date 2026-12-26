@@ -4,7 +4,7 @@ import { CHAT_LIMITS, EV_CONNECTORS, FUEL_TYPES } from "./chat";
 import type { EvConnector, FuelType, PlacePrice } from "./chat";
 import { LatLng } from "./geo";
 import type { PlanPreferenceUse } from "./preferences";
-import { RouteAvoid, TravelMode, type RouteLeg } from "./route";
+import { ROUTE_AVOIDS, ROUTE_LIMITS, RouteAvoid, TravelMode, type RouteLeg } from "./route";
 
 /**
  * The AI trip planner's API. The model proposes; the server validates every
@@ -14,6 +14,14 @@ import { RouteAvoid, TravelMode, type RouteLeg } from "./route";
 export const PLAN_LIMITS = {
   messageMaxChars: CHAT_LIMITS.messageMaxChars,
   bodyMaxBytes: 4 * 1024,
+  /** Origin, stops and destination: as many as one route can have. */
+  slotsMax: ROUTE_LIMITS.stopsMax,
+  queryMinChars: 2,
+  queryMaxChars: 120,
+  visitMinutesMax: 480,
+  detourMinutesMax: 240,
+  budgetMax: 100_000,
+  peopleMax: 20,
 } as const;
 
 export const PlanRequest = z
@@ -52,6 +60,12 @@ export const STOP_KINDS = [
 export const StopKind = z.enum(STOP_KINDS);
 export type StopKind = z.infer<typeof StopKind>;
 
+export const SLOT_ROLES = ["origin", "stop", "destination"] as const;
+export const SLOT_SOURCES = ["here", "named", "category"] as const;
+export const STOP_ORDERS = ["fixed", "flexible"] as const;
+/** How much a wish matters, for constraints that are always set. */
+export const WISHES = ["must", "prefer", "ignore"] as const;
+
 /**
  * One place the trip needs, before anything is looked up. A slot is filled
  * later by a place a search returns for it (or by "here").
@@ -60,17 +74,22 @@ export const DraftSlot = z
   .object({
     /** "s1", "s2", … */
     slot: z.string().regex(/^s\d{1,2}$/, 'a slot id such as "s1"'),
-    role: z.enum(["origin", "stop", "destination"]),
+    role: z.enum(SLOT_ROLES),
     /** here: the traveller's location; named: a specific place or address; category: a kind of place. */
-    source: z.enum(["here", "named", "category"]),
+    source: z.enum(SLOT_SOURCES),
     /** What to search for; null for "here". */
-    query: z.string().trim().min(2).max(120).nullable(),
+    query: z
+      .string()
+      .trim()
+      .min(PLAN_LIMITS.queryMinChars)
+      .max(PLAN_LIMITS.queryMaxChars)
+      .nullable(),
     /** For stops in between: what kind of stop, for the dwell estimate. */
     kind: StopKind.nullable(),
     /** False for a stop the traveller only wants "if there's time"; the solver may leave it out. */
     required: z.boolean(),
     /** Minutes the traveller said they'll spend there; null to use the estimate table. */
-    visit_minutes: z.number().int().min(1).max(480).nullable(),
+    visit_minutes: z.number().int().min(1).max(PLAN_LIMITS.visitMinutesMax).nullable(),
   })
   .strict();
 export type DraftSlot = z.infer<typeof DraftSlot>;
@@ -96,15 +115,18 @@ export const TripConstraints = z
       .nullable(),
     /** At most this many minutes longer than going straight from origin to destination. */
     max_detour_minutes: z
-      .object({ minutes: z.number().int().min(1).max(240), strength: Strength })
+      .object({
+        minutes: z.number().int().min(1).max(PLAN_LIMITS.detourMinutesMax),
+        strength: Strength,
+      })
       .strict()
       .nullable(),
     /** Stops should be open when the traveller gets there (and stay open for the visit). */
-    open_on_arrival: z.enum(["must", "prefer", "ignore"]),
+    open_on_arrival: z.enum(WISHES),
     /** Roads to stay off when driving ("no tolls", "avoid the highway"); empty if not asked. */
-    avoid: z.array(RouteAvoid).max(2).default([]),
+    avoid: z.array(RouteAvoid).max(ROUTE_AVOIDS.length).default([]),
     /** Wheelchair-accessible parking at each place they get out (stops and destination). */
-    wheelchair_parking: z.enum(["must", "prefer", "ignore"]).default("ignore"),
+    wheelchair_parking: z.enum(WISHES).default("ignore"),
     /** The fuel a fuel stop must sell ("I need diesel"); null if they didn't say. */
     fuel_type: z
       .object({ type: z.enum(FUEL_TYPES), strength: Strength })
@@ -123,10 +145,10 @@ export const TripConstraints = z
      */
     budget: z
       .object({
-        amount: z.number().int().min(1).max(100_000),
+        amount: z.number().int().min(1).max(PLAN_LIMITS.budgetMax),
         currency: z.string().regex(/^[A-Z]{3}$/, "an ISO 4217 code such as CAD"),
         /** How many people the price ranges are multiplied by. */
-        people: z.number().int().min(1).max(20),
+        people: z.number().int().min(1).max(PLAN_LIMITS.peopleMax),
         strength: Strength,
       })
       .strict()
@@ -155,11 +177,16 @@ export const TripDraft = z
     summary: z.string().trim().min(3).max(200),
     mode: TravelMode,
     /** In visiting order: the origin, any stops, then the destination. */
-    slots: z.array(DraftSlot).min(2).max(10),
+    slots: z.array(DraftSlot).min(2).max(PLAN_LIMITS.slotsMax),
     /** fixed: visit the stops in the order given; flexible: the solver may reorder them. */
-    order: z.enum(["fixed", "flexible"]),
+    order: z.enum(STOP_ORDERS),
     /** With a flexible order: stops that must come before others. */
-    order_rules: z.array(z.object({ before: z.string(), after: z.string() }).strict()).max(10),
+    // Required in the tool schema; the default only spares a model without strict tools
+    // (Ollama) a failed call for leaving it out (DECISIONS 41).
+    order_rules: z
+      .array(z.object({ before: z.string(), after: z.string() }).strict())
+      .max(PLAN_LIMITS.slotsMax)
+      .default([]),
     constraints: TripConstraints,
     objective: z.enum(TRIP_OBJECTIVES),
   })
@@ -285,6 +312,9 @@ export interface TripProposal {
   dwellMinutes: number;
   status: "pending" | "confirmed" | "rejected" | "expired";
   expiresAt: string;
+  /** What the plan optimised for, and the arrival deadline (ISO) if there was one. */
+  objective: TripObjective;
+  deadlineAt: string | null;
   /** Roads the route was asked to stay off; kept with the saved trip for re-routing. */
   avoid: RouteAvoid[];
   /** One check per road avoided: whether the route stays off it, as far as Google says. */
@@ -327,7 +357,7 @@ export interface TripSolution {
   reasons: string[];
   /** Optional stops left out, by what was asked for. */
   skipped: string[];
-  /** How many complete options were compared. */
+  /** How many complete options were compared (the reasons say so if that wasn't all of them). */
   considered: number;
 }
 
@@ -377,7 +407,11 @@ export interface PlanResponse {
   sessionId: string;
   reply: string;
   source: PlanSource;
-  /** With source "ai": the model that planned it, as the app names it ("Claude"). */
+  /**
+   * The model the planner runs on, as the app names it ("Claude", "Ollama (qwen3:4b)"). With
+   * source "ai" it planned the answer; on a fallback it's the model that failed. Absent when
+   * no model is configured.
+   */
   plannedBy?: string;
   fallbackReason?: FallbackReason | "deadline" | "step_limit";
   /**

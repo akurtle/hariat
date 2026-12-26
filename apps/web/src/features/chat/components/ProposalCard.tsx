@@ -1,4 +1,4 @@
-import type { TripProposal } from "@hariat/shared";
+import { TRAVEL_MODE_LABELS, type TripProposal } from "@hariat/shared";
 import { stopColor, pinLetter } from "@/features/places/pins";
 import { formatDistance, formatDuration } from "@/lib/format";
 import type { ProposalState } from "../useChat";
@@ -12,8 +12,6 @@ interface Props {
   /** Opens the Trips tab, where saved trips can be started. */
   onOpenTrips: () => void;
 }
-
-const MODE_LABEL = { drive: "Drive", walk: "Walk", bicycle: "Cycle" } as const;
 
 /**
  * A proposed trip, waiting for the user. Every number is from a tool (route from
@@ -35,7 +33,7 @@ export function ProposalCard({ proposal, state, onConfirm, onReject, onOpenTrips
     <section className="proposal" aria-label={`Proposed trip: ${proposal.title}`}>
       <header className="proposal__header">
         <h2 className="proposal__title">{proposal.title}</h2>
-        <span className="proposal__mode">{MODE_LABEL[proposal.mode]}</span>
+        <span className="proposal__mode">{TRAVEL_MODE_LABELS[proposal.mode]}</span>
       </header>
 
       <ol className="proposal__stops">

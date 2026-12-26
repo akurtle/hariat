@@ -1,7 +1,7 @@
 import type { PlanResponse, PlanStep, TripProposal } from "@hariat/shared";
 import type { LocationPermission } from "@/features/location/geolocate";
 import { placesToPins } from "@/features/places/pins";
-import { sourceLabel } from "../sourceLabel";
+import { modelName, sourceLabel } from "../sourceLabel";
 import type { ProposalState } from "../useChat";
 import { PlanSummary } from "./PlanSummary";
 import { PreferenceUses } from "./PreferenceUses";
@@ -33,6 +33,7 @@ interface Props {
 export function Answer(props: Props) {
   const { response, isActive, selectedKey, onSelect, onChoose, proposalState } = props;
   const { clarification, proposal, prefill, plan, infeasible } = response;
+  const optionPins = placesToPins(clarification?.options ?? []);
 
   return (
     <div className={`answer${isActive ? "" : " answer--past"}`}>
@@ -51,11 +52,11 @@ export function Answer(props: Props) {
 
       {clarification && clarification.options.length > 0 && (
         <ResultList
-          pins={placesToPins(clarification.options)}
+          pins={optionPins}
           selectedKey={isActive ? selectedKey : null}
           onSelect={(key) => {
             onSelect(key);
-            const option = clarification.options[Number(key.split(":")[1])];
+            const option = clarification.options[optionPins.findIndex((p) => p.key === key)];
             if (option) {
               onChoose(`${option.name}${option.address ? `, ${option.address}` : ""}`);
             }
@@ -104,7 +105,9 @@ export function Answer(props: Props) {
         </button>
       )}
 
-      {response.steps.length > 0 && <Steps steps={response.steps} />}
+      {response.steps.length > 0 && (
+        <Steps steps={response.steps} model={modelName(response.plannedBy)} />
+      )}
 
       <p className="source">
         <span className={`source__dot source__dot--${response.source === "ai" ? "ai" : "basic"}`} />
@@ -154,7 +157,7 @@ function ShareLocation({
 }
 
 /** "How this was planned": each model call and tool call, with retries and failures. */
-function Steps({ steps }: { steps: PlanStep[] }) {
+function Steps({ steps, model }: { steps: PlanStep[]; model: string }) {
   const tools = steps.filter((s) => s.kind === "tool");
   const failed = steps.filter((s) => !s.ok).length;
   return (
@@ -166,7 +169,7 @@ function Steps({ steps }: { steps: PlanStep[] }) {
       <ol className="steps__list">
         {steps.map((s, i) => (
           <li key={i} className={`steps__item${s.ok ? "" : " steps__item--failed"}`}>
-            <span className="steps__name">{s.kind === "model" ? "Claude" : s.name}</span>
+            <span className="steps__name">{s.kind === "model" ? model : s.name}</span>
             <span className="steps__detail">
               {s.ok ? "" : "failed: "}
               {s.detail} · {s.latencyMs} ms

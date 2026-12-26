@@ -100,7 +100,7 @@ describe("trip solver", () => {
     // 5 min + 15 min visit + 18 min = 38 min after noon.
     expect(r.best.arriveMs).toBe(NOON + 38 * MIN);
     expect(r.considered).toBe(2);
-    const reasons = reasonsFor(i, r.best, r.all, r.considered, TZ);
+    const reasons = reasonsFor(i, r.best, r.all, r, TZ);
     expect(reasons[0]).toBe("Fastest of 2 options compared: arrives 12:38 pm.");
     expect(reasons).toContain("Picked Bean There for the coffee stop: 9 min sooner than Grounds.");
   });
@@ -120,7 +120,7 @@ describe("trip solver", () => {
     const r = solve(i);
     expect(refs(r)).toEqual(["A", "c2", "B"]);
     if (r.status !== "solved") throw new Error("unsolved");
-    expect(reasonsFor(i, r.best, r.all, r.considered, TZ)).toContain(
+    expect(reasonsFor(i, r.best, r.all, r, TZ)).toContain(
       "Picked Grounds for the coffee stop: Bean There would be closed when you got there.",
     );
     expect(checksFor(i, r.best, TZ)).toEqual([
@@ -203,7 +203,7 @@ describe("trip solver", () => {
     const r = solve(tight);
     expect(refs(r)).toEqual(["A", "B"]);
     if (r.status !== "solved") throw new Error("unsolved");
-    expect(reasonsFor(tight, r.best, r.all, r.considered, TZ)).toContain(
+    expect(reasonsFor(tight, r.best, r.all, r, TZ)).toContain(
       "Left out the coffee stop: with it you'd arrive late.",
     );
 
@@ -211,7 +211,7 @@ describe("trip solver", () => {
     const kept = solve(roomy);
     expect(refs(kept)).toEqual(["A", "c1", "B"]);
     if (kept.status !== "solved") throw new Error("unsolved");
-    expect(reasonsFor(roomy, kept.best, kept.all, kept.considered, TZ)).toContain(
+    expect(reasonsFor(roomy, kept.best, kept.all, kept, TZ)).toContain(
       "Kept the coffee stop: it only adds 18 min.",
     );
   });
@@ -224,7 +224,7 @@ describe("trip solver", () => {
     const r = solve(i);
     expect(refs(r)).toEqual(["A", "B"]);
     if (r.status !== "solved") throw new Error("unsolved");
-    expect(reasonsFor(i, r.best, r.all, r.considered, TZ)).toContain(
+    expect(reasonsFor(i, r.best, r.all, r, TZ)).toContain(
       "Left out the coffee stop: you asked for the fewest stops.",
     );
   });
@@ -294,6 +294,31 @@ describe("trip solver", () => {
     );
     expect(r.considered).toBe(100);
     expect(r.truncated).toBe(true);
+    if (r.status !== "solved") throw new Error("unsolved");
+    // It can't call this the best of everything when it didn't look at everything.
+    expect(reasonsFor(input(), r.best, r.all, r, TZ)[0]).toMatch(/more than I could check/);
+  });
+
+  it("shares the cap between keeping and skipping optional stops", () => {
+    const optional = Array.from({ length: 3 }, (_, k) =>
+      coffee({
+        slot: `s${k + 2}`,
+        required: false,
+        candidates: Array.from({ length: 5 }, (_, c) => ({ ref: `c${k}${c}`, name: `${k}${c}` })),
+      }),
+    );
+    const r = solve(
+      input({
+        stops: [origin, ...optional, destination],
+        order: "flexible",
+        travel: () => ({ seconds: 60, meters: 1 }),
+        maxOptions: 100,
+      }),
+    );
+    expect(r.truncated).toBe(true);
+    if (r.status !== "solved") throw new Error("unsolved");
+    // Every choice of stops was looked at: none, some and all three kept.
+    expect(new Set(r.all.map((o) => o.visits.length))).toEqual(new Set([2, 3, 4, 5]));
   });
 });
 
@@ -332,7 +357,7 @@ describe("trip solver: wheelchair parking", () => {
     const r = solve(i);
     expect(refs(r)).toEqual(["A", "c2", "B"]);
     if (r.status !== "solved") throw new Error("unsolved");
-    expect(reasonsFor(i, r.best, r.all, r.considered, TZ)).toContain(
+    expect(reasonsFor(i, r.best, r.all, r, TZ)).toContain(
       "Passed over Bean There: no wheelchair-accessible parking.",
     );
     expect(checksFor(i, r.best, TZ)).toEqual([
@@ -419,9 +444,7 @@ describe("trip solver: fuel and EV plugs", () => {
     expect(checksFor(i, r.best, TZ)).toEqual([
       { label: "Sells diesel", strength: "must", status: "met", detail: "At Gas Bar" },
     ]);
-    expect(reasonsFor(i, r.best, r.all, r.considered, TZ)).toContain(
-      "Passed over Harbour Fuel: no diesel.",
-    );
+    expect(reasonsFor(i, r.best, r.all, r, TZ)).toContain("Passed over Harbour Fuel: no diesel.");
   });
 
   it("no fuel data is unknown, not missing", () => {
@@ -492,7 +515,7 @@ describe("trip solver: budget", () => {
     expect(checksFor(i, r.best, TZ)).toEqual([
       { label: "Spend at most $15", strength: "must", status: "met", detail: "$5–$10 at Grounds" },
     ]);
-    expect(reasonsFor(i, r.best, r.all, r.considered, TZ)).toContain(
+    expect(reasonsFor(i, r.best, r.all, r, TZ)).toContain(
       "Passed over Bean There: more than your $15 budget by itself.",
     );
   });
@@ -634,7 +657,7 @@ describe("trip solver: objectives", () => {
       i,
       r,
       name: r.best.visits[1]?.candidate.name,
-      why: reasonsFor(i, r.best, r.all, r.considered, TZ),
+      why: reasonsFor(i, r.best, r.all, r, TZ),
     };
   };
 

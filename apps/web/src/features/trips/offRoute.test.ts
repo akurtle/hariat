@@ -6,7 +6,7 @@ import {
   startOffRoute,
   type OffRouteState,
 } from "./offRoute";
-import { metersBetween } from "./progress";
+import { metersBetween } from "@hariat/shared";
 
 // SYNTHETIC route around St. John's: east along one latitude, then north.
 const W = { lat: 47.56, lng: -52.76 };

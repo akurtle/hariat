@@ -20,6 +20,12 @@ interface ImportMetaEnv {
   readonly VITE_DRIVE_ZOOM?: string;
   readonly VITE_DRIVE_DEMO_SPEED?: string;
   readonly VITE_DRIVE_BUILDINGS?: string;
+  readonly VITE_LOCATION_MESSAGE_MS?: string;
+  readonly VITE_LOCATION_WATCH_MAX_AGE_MS?: string;
+  readonly VITE_SEARCH_TIMEOUT_MS?: string;
+  readonly VITE_ROUTE_TIMEOUT_MS?: string;
+  readonly VITE_TRIPS_TIMEOUT_MS?: string;
+  readonly VITE_CONFIRM_TIMEOUT_MS?: string;
 }
 
 interface ImportMeta {

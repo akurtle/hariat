@@ -1473,7 +1473,8 @@ Unit tests cover the API (keys and values validated, extra body fields rejected,
 the relevance and used rules, and a turn that stops using a preference once it's deleted. A
 Postgres test runs the store as the app role, restoring any preferences already saved.
 Checked in the browser: setting, deleting one and deleting all. Not run with a live model
-(no API credit), so whether Claude follows the rule is unmeasured.
+(no API credit), so whether Claude follows the rule is unmeasured. Run since on a local model:
+see 41.
 
 **Trade-offs.**
 
@@ -1484,3 +1485,87 @@ Checked in the browser: setting, deleting one and deleting all. Not run with a l
   step; the settings tab is the only way to save one for now.
 - _Shared by everyone who can reach the API,_ like saved trips, until sign-in exists.
 - _`last_used_at` isn't updated._ The column exists; nothing writes it yet.
+
+## 41. Running the planner on a small local model: what fails, and three fixes
+
+**What was run.** D1 to D3 and one chat turn ("Take me to Signal Hill", avoid tolls saved) on
+Ollama with qwen3:4b, thinking on, `PLAN_MAX_STEPS=8`, a 240 s turn deadline.
+
+- _Preferences:_ the model followed the planner-v12 rule every time. D1 put avoid tolls and
+  diesel (must) in the plan without being asked; D2 ("tolls are fine today") left tolls out;
+  D3 (nothing saved) had neither. The chat turn's answer showed "Avoid tolls" as used.
+- _Turns:_ D3 planned the whole trip but took 131 s. D1 ran out of steps (8) one call before
+  saving; D2 hit the 240 s deadline. Each model call took 5 to 75 s.
+
+**Why steps fail.** The step list shows each tool call the server rejected. They are the
+server's checks working, on a model that breaks rules Claude follows:
+
+- `plan_required`: looked a place up before writing the plan (the prompt says plan first).
+- `invalid_plan` / `invalid_args`: a required field left out (`summary`, `order_rules`), a
+  route with one stop, a destination marked optional. With Claude the tool schemas are
+  strict, so the API won't send such a call; Ollama has no strict mode, so validation is the
+  only check.
+- `unknown_ref`: a place ref the model made up. `plan_mismatch`: searched for "here".
+
+Each rejection costs a model call, and a small model makes one call a step where Claude
+batches several, so 8 steps run out.
+
+**Decision.**
+
+1. _`order_rules` defaults to an empty list._ It's still required in the tool schema, so
+   Claude's strict schema and its speed don't change (an optional property slowed every
+   call by about 0.8 s, see 32); only a model without strict tools is spared a failed call
+   for leaving it out. The other required fields stay required: a missing summary or
+   destination is a real gap in the plan, not a missing empty list.
+2. _The step list names the model that ran._ It said "Claude" for every model step; it now
+   takes the name from `plannedBy` ("Ollama" for "Ollama (qwen3:4b)"). A fallback answer
+   carries `plannedBy` too, so the step list of a failed turn names the model that failed.
+   `plannedBy` is left out when no model is configured.
+3. _Guidance, not new defaults:_ README and `.env.example` say to raise the timeouts and
+   `PLAN_MAX_STEPS` (16) for a local model. The defaults stay tuned to Claude and the brief's
+   10 s.
+
+**Trade-offs.**
+
+- _Not made to pass._ A 4B model still takes minutes a turn and wastes steps; the turn budget
+  can't be met locally on this machine. Bigger models (qwen3:8b and up) should fail less;
+  not measured.
+- _More defaults would hide more mistakes._ Defaulting `summary` or the destination would let
+  a wrong plan through; the server keeps rejecting it and the model gets a message to fix it.
+- _`OLLAMA_THINK=off` is not measured_ on these cases: faster per call, possibly more
+  rejected calls.
+
+## 42. Routes are reused for five minutes at most, and settings live in one place
+
+**Decision.** Four changes from a review of the whole code base:
+
+- **Route reuse.** A conversation keeps the routes it computed (decision 26). They're now
+  dropped after 5 minutes (`PLAN_ROUTE_MAX_AGE_MS`), and any route or solution that uses
+  "your location" is dropped once you've moved more than 50 m (`PLAN_MIN_MOVE_M`).
+- **The solver's option cap is shared.** With optional stops, the solver tries every choice of
+  which to keep. Each choice now gets a share of the 50,000 options, and the trip card says when
+  there were more than it could check.
+- **Confirm and reject are rate-limited** like saved trips (`TRIPS_RATE_LIMIT`), counted apart.
+- **One home per value.** Tunable values are settings in `config.ts` or `env.ts`. Limits and
+  option lists used by both the API and the tool definitions are in `packages/shared`.
+
+**Why.**
+
+- Routes were keyed by place ref only, and "here" is a ref. After moving 11 km, a traveller got
+  the old route back. Live traffic also never went stale within a conversation.
+- The cap used to be spent on the first choices tried, so later ones could go unchecked.
+- Confirm writes to the database, and was the only data endpoint without a limit.
+- Repeated values had already drifted: the Architecture page was behind the code.
+
+**Trade-offs.**
+
+- _More Google Routes calls:_ a repeat after 5 minutes or a real move is paid for again.
+  50 m keeps GPS jitter from doing that.
+- _Up to 50 m of error_ in a reused route's start.
+- _When the cap is hit, each choice is searched less deeply._ The answer may not be the best
+  one, and the card says so.
+- _The Architecture page still copies the API's defaults,_ because the browser can't read server
+  config. A test fails if the copy differs from `config.ts`. If you change a setting in `.env`,
+  the page still shows the default.
+- _The prompt changed (planner-v13):_ two tool descriptions no longer promise "up to 5" results,
+  since that number is a setting. Replay eval: 39 of 39. Not measured on a live model.

@@ -1,5 +1,5 @@
 import type { KeyboardEvent } from "react";
-import { LANES, NODES, VIEW, type ArchNode } from "../data";
+import { LANES, NODES, TRIP, VIEW, type ArchNode } from "../data";
 import { EDGE_GEOMETRY } from "../layout";
 
 /** What to light up: the parts in play, the edges in play, and the dots moving now. */
@@ -20,16 +20,22 @@ const EXTRA: Record<string, string[]> = {
     "Ask: planner chat, streamed",
     "Directions: works with no AI",
     "Trips: saved trips, trip mode",
+    "Preferences: saved settings",
     "",
     "Calls only /api on its own origin",
   ],
-  run: ["75 m: stop reached", "3 × 50 m: off the route", "60 s: re-route again"],
+  run: [
+    `${TRIP.arriveM} m: stop reached`,
+    `${TRIP.fixes} × ${TRIP.offRouteM} m: off the route`,
+    `${TRIP.rerouteS} s: re-route again`,
+  ],
   db: [
     "trips · trip_stops",
     "trip_revisions",
     "idempotency_keys",
     "agent_traces",
-    "+ 8 tables for later features",
+    "users · preferences",
+    "+ 6 tables for later features",
   ],
 };
 

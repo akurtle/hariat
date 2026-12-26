@@ -1,7 +1,7 @@
 import type { ChatResponse, Place, PlanPlace } from "@hariat/shared";
 
 /**
- * One colour per stop, from the design tokens in styles.css (St. John's
+ * One colour per stop, from the design tokens in styles/tokens.css (St. John's
  * jellybean row-house colours). Change the colours there, not here.
  */
 const STOP_TOKENS = ["--raspberry", "--cobalt", "--mustard", "--teal"] as const;

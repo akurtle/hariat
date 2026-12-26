@@ -49,7 +49,7 @@ export function confirmProposal(
   idempotencyKey: string,
 ): Promise<ConfirmResponse> {
   return postJson<ConfirmResponse>(`/api/plan/proposals/${id}/confirm`, body, {
-    timeoutMs: 10_000,
+    timeoutMs: config.confirmTimeoutMs,
     service: "the server",
     headers: { "Idempotency-Key": idempotencyKey },
   });
@@ -57,7 +57,7 @@ export function confirmProposal(
 
 export async function rejectProposal(id: string, body: ProposalAction): Promise<TripProposal> {
   const res = await postJson<{ proposal: TripProposal }>(`/api/plan/proposals/${id}/reject`, body, {
-    timeoutMs: 10_000,
+    timeoutMs: config.confirmTimeoutMs,
     service: "the server",
   });
   return res.proposal;

@@ -412,7 +412,7 @@
 }
 
 .steps__item--failed {
-  color: #8c2340;
+  color: var(--raspberry-ink);
 }
 
 /* Composer */
@@ -433,7 +433,7 @@
 
 .composer:focus-within {
   border-color: var(--mist);
-  box-shadow: 0 0 0 4px rgb(46 90 167 / 0.1);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--cobalt) 10%, transparent);
 }
 
 .composer__input {

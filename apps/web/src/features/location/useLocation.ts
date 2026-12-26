@@ -76,7 +76,7 @@ export function useLocation(): LocationState {
         // Denied or unsupported won't fix itself; a timeout may, so keep watching.
         if (err.kind === "denied" || err.kind === "unsupported") stopWatching();
       },
-      config.location,
+      { ...config.location, maxAgeMs: config.location.watchMaxAgeMs },
     );
   }, [stopWatching]);
 

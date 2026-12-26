@@ -4,7 +4,15 @@
  * use their rough real positions so a live model's searches read naturally. None of this is
  * live data; every case runs against it in both modes, so a run is repeatable.
  */
-import type { LatLng, Place, PlaceHours, Route, RouteRequest, TravelMode } from "@hariat/shared";
+import {
+  metersBetween,
+  type LatLng,
+  type Place,
+  type PlaceHours,
+  type Route,
+  type RouteRequest,
+  type TravelMode,
+} from "@hariat/shared";
 import type { Geocoder } from "../src/chat/geocode";
 import { byDistanceToPath } from "../src/routing/geometry";
 import type { Matrix } from "../src/routing/matrix";
@@ -245,16 +253,6 @@ export const ALL_PLACES: FixturePlace[] = [
   ...PHARMACY,
   INJECTED,
 ];
-
-const EARTH_M = 6_371_000;
-export function metersBetween(a: LatLng, b: LatLng): number {
-  const rad = (d: number) => (d * Math.PI) / 180;
-  const dLat = rad(b.lat - a.lat);
-  const dLng = rad(b.lng - a.lng);
-  const h =
-    Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
-  return 2 * EARTH_M * Math.asin(Math.sqrt(h));
-}
 
 /** Road distance taken as 1.3× straight line; city speeds by mode, plus a minute to get going. */
 const SPEED_MPS: Record<TravelMode, number> = { drive: 9, walk: 1.3, bicycle: 4 };

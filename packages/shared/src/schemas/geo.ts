@@ -12,6 +12,18 @@ export const LatLng = z
   .strict();
 export type LatLng = z.infer<typeof LatLng>;
 
+/** Mean Earth radius, metres. */
+export const EARTH_RADIUS_M = 6_371_000;
+
+/** Straight-line distance in metres (haversine). */
+export function metersBetween(a: LatLng, b: LatLng): number {
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const h =
+    Math.sin(rad(b.lat - a.lat) / 2) ** 2 +
+    Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+  return 2 * EARTH_RADIUS_M * Math.asin(Math.sqrt(h));
+}
+
 /** Decimal places that keep a position to roughly 110 m: enough to bias a search. */
 export const SEARCH_PRECISION_DECIMALS = 3;
 

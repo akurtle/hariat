@@ -10,9 +10,13 @@
   --wash: #e7eceb;
 
   --raspberry: #c73a5e;
+  /* Errors and delete: raspberry dark enough to read as text, and its background. */
+  --raspberry-ink: #8c2340;
+  --raspberry-wash: #fbf1f4;
   --cobalt: #2e5aa7;
   --mustard: #d99a1e;
   --teal: #1e8c86;
+  --teal-wash: #e3f3f1;
 
   --font: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
   --panel-radius: 22px;

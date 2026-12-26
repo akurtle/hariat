@@ -79,6 +79,8 @@ export function useTrips(active: boolean): TripsState {
     setTripError(null);
     setRoute(null);
     setRouteError(null);
+    // The last trip's route may still be on its way; its answer will be ignored.
+    setLoadingRoute(false);
     getTrip(id)
       .then((t) => {
         if (openId.current !== id) return;
@@ -91,7 +93,7 @@ export function useTrips(active: boolean): TripsState {
         })
           .then((r) => openId.current === id && setRoute(r))
           .catch((err: unknown) => openId.current === id && setRouteError(message(err)))
-          .finally(() => setLoadingRoute(false));
+          .finally(() => openId.current === id && setLoadingRoute(false));
       })
       .catch((err: unknown) => openId.current === id && setTripError(message(err)));
   }, []);
@@ -101,6 +103,7 @@ export function useTrips(active: boolean): TripsState {
     setScreen("list");
     setTrip(null);
     setRoute(null);
+    setLoadingRoute(false);
   }, []);
 
   /** Runs an action on the open trip; errors show on the trip, not as a crash. */

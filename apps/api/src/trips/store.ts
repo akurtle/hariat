@@ -22,7 +22,10 @@ export interface TripStore {
   remove(id: string): Promise<boolean>;
 }
 
-const LIST_LIMIT = 50;
+export interface TripStoreOptions {
+  /** Newest trips the list shows. */
+  listLimit: number;
+}
 
 /**
  * The confirmed plan stored with each revision. Read defensively: it's JSON
@@ -64,7 +67,7 @@ function stopsOf(plan: StoredPlan): SavedTrip["stops"] {
   });
 }
 
-export function createDbTripStore(db: Db): TripStore {
+export function createDbTripStore(db: Db, { listLimit }: TripStoreOptions): TripStore {
   // The latest revision of each trip holds its plan.
   const query = (owner: string) =>
     db
@@ -117,7 +120,7 @@ export function createDbTripStore(db: Db): TripStore {
     async list() {
       const owner = await findDemoUserId(db);
       if (!owner) return [];
-      const rows = await query(owner).orderBy(desc(trips.createdAt)).limit(LIST_LIMIT);
+      const rows = await query(owner).orderBy(desc(trips.createdAt)).limit(listLimit);
       return rows.flatMap((row) => {
         const trip = toTrip(row);
         if (!trip) return [];

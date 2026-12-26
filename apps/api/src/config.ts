@@ -1,6 +1,8 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { EFFORTS } from "./ai/anthropic";
+import { PLACES_RADIUS_MAX_M } from "./places/google";
 
 /** Repo-root .env (apps/api/src -> ../../../.env). Real environment variables always win. */
 const ROOT_ENV_PATH = fileURLToPath(new URL("../../../.env", import.meta.url));
@@ -36,9 +38,15 @@ const EnvSchema = z
     // Requests per client IP per window on /api/route (each is a billed Routes API call).
     ROUTE_RATE_LIMIT: positiveInt.default(30),
     ROUTE_RATE_WINDOW_MS: positiveInt.default(60_000),
-    // Requests per client IP per window on /api/trips (cheap database reads and writes).
+    // Requests per client IP per window on /api/trips (cheap database reads and writes), and
+    // again, counted apart, on confirming or rejecting a proposed trip.
     TRIPS_RATE_LIMIT: positiveInt.default(120),
     TRIPS_RATE_WINDOW_MS: positiveInt.default(60_000),
+    // Requests per client IP per window on /api/preferences.
+    PREFERENCES_RATE_LIMIT: positiveInt.default(120),
+    PREFERENCES_RATE_WINDOW_MS: positiveInt.default(60_000),
+    // Newest saved trips the Trips tab lists.
+    TRIPS_LIST_LIMIT: positiveInt.default(50),
     // Express "trust proxy": hops of trusted proxies in front of the API (0 = none).
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
 
@@ -69,7 +77,7 @@ const EnvSchema = z
     GOOGLE_PLACES_API_KEY: z.string().optional(),
     PLACES_URL: z.url().default("https://places.googleapis.com/v1/places:searchText"),
     PLACES_TIMEOUT_MS: positiveInt.default(5_000),
-    PLACES_RADIUS_M: positiveInt.max(50_000).default(20_000),
+    PLACES_RADIUS_M: positiveInt.max(PLACES_RADIUS_MAX_M).default(20_000),
 
     // Trip solver: the longest wait for a stop to open that still counts as a plan,
     // and how many places it compares for each "a coffee shop" kind of stop.
@@ -85,13 +93,15 @@ const EnvSchema = z
     OLLAMA_MODEL: z.string().min(1).default("qwen3:8b"),
     // Ollama's "think" flag: unset leaves it to the model; "off" is faster on thinking models.
     OLLAMA_THINK: z.preprocess((v) => (v === "" ? undefined : v), z.enum(["on", "off"]).optional()),
+    // Longest the start-up load of the model may take (it can be several GB from disk).
+    OLLAMA_WARMUP_TIMEOUT_MS: positiveInt.default(120_000),
     // How long Ollama keeps the model loaded between turns.
     OLLAMA_KEEP_ALIVE: z.string().min(1).default("30m"),
     // Ollama's context window. The planner's prompt and tools alone are about 5,400 tokens,
     // over Ollama's usual 4,096 default, which it truncates silently. More costs memory.
     OLLAMA_NUM_CTX: z.coerce.number().int().min(8_192).default(16_384),
     AI_MODEL: z.string().min(1).default("claude-opus-5-5"),
-    AI_EFFORT: z.enum(["low", "medium", "high", "xhigh", "max"]).default("low"),
+    AI_EFFORT: z.enum(EFFORTS).default("low"),
     AI_MAX_TOKENS: positiveInt.default(2000),
     // The brief's AI response budget; past this the basic parser answers instead.
     AI_TIMEOUT_MS: positiveInt.default(10_000),
@@ -101,16 +111,24 @@ const EnvSchema = z
     // The brief's 10 s AI budget, for the whole turn: model calls and tool calls together.
     // Past it, the turn falls back to the Directions form.
     PLAN_TURN_DEADLINE_MS: positiveInt.default(10_000),
+    // With less of the turn left than this, another model call can't finish (the fastest take
+    // over a second), so the turn falls back instead of paying for one.
+    PLAN_MIN_MODEL_CALL_MS: positiveInt.default(1_000),
     PLAN_MAX_TOKENS: positiveInt.default(8_000),
     // Warm the model at start-up (compiles the tools' grammar, writes the prompt cache) so the
     // first request isn't slow. Optionally again every PLAN_WARMUP_INTERVAL_MS (0 = only at start).
     PLAN_WARMUP: z.enum(["on", "off"]).default("on"),
     PLAN_WARMUP_INTERVAL_MS: z.coerce.number().int().min(0).default(0),
+    PLAN_WARMUP_TIMEOUT_MS: positiveInt.default(60_000),
     // Attempts per tool call on a transient failure (timeout, upstream error). 1 = no retry.
     PLAN_TOOL_ATTEMPTS: positiveInt.default(2),
     PLAN_TOOL_RETRY_DELAY_MS: z.coerce.number().int().min(0).default(300),
     // How long a proposed trip waits for the user's confirmation.
     PLAN_PROPOSAL_TTL_MS: positiveInt.default(15 * 60_000),
+    // A conversation reuses a route it already computed for this long; then traffic has changed.
+    PLAN_ROUTE_MAX_AGE_MS: positiveInt.default(5 * 60_000),
+    // The traveller has moved, so routes from their old position are dropped, past this distance.
+    PLAN_MIN_MOVE_M: z.coerce.number().min(0).default(50),
     PLAN_SESSION_TTL_MS: positiveInt.default(60 * 60_000),
     PLAN_MAX_SESSIONS: positiveInt.default(500),
     // Fault injection for demos and tests, e.g. "geocode_place:2" fails the first two
