@@ -232,7 +232,7 @@ describe("Ollama adapter: failures", () => {
 describe("Ollama adapter: warm-up", () => {
   it("loads the model with an empty chat, at the turns' context size", async () => {
     const o = fakeOllama(() => ({ model: "qwen3:8b", done: true, done_reason: "load" }));
-    await warmUpOllama({ ...OPTS, fetch: o.fetch });
+    await warmUpOllama({ ...OPTS, fetch: o.fetch }, 1_000);
     expect(o.requests[0]).toEqual({
       model: "qwen3:8b",
       messages: [],
@@ -347,6 +347,9 @@ describe("planner on Ollama", () => {
         maxSearches: 3,
         maxWaitMinutes: 30,
         maxCandidates: 4,
+        minModelCallMs: 1_000,
+        routeMaxAgeMs: 5 * 60_000,
+        minMoveM: 50,
       },
     });
 

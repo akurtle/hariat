@@ -3,7 +3,14 @@ import type Anthropic from "@anthropic-ai/sdk";
 import {
   EV_CONNECTORS,
   FUEL_TYPES,
+  PLAN_LIMITS,
+  ROUTE_AVOIDS,
+  SLOT_ROLES,
+  SLOT_SOURCES,
   STOP_KINDS,
+  STOP_ORDERS,
+  Strength,
+  WISHES,
   TRIP_OBJECTIVES,
   StopKind,
   TravelMode,
@@ -89,6 +96,8 @@ export interface ToolContext {
   /** Places compared per category stop. */
   maxCandidates: number;
   proposalTtlMs: number;
+  /** How long a route computed in this conversation may be reused. */
+  routeMaxAgeMs: number;
   now: () => Date;
 }
 
@@ -106,8 +115,10 @@ interface ToolSpec<A> {
 // ---------------------------------------------------------------------------
 
 const Ref = z.string().regex(/^(p\d{1,4}|here)$/, "a place ref such as p1 or here");
-const Query = z.string().trim().min(2).max(120);
-const StopRefs = z.array(Ref).min(2).max(10);
+const Query = z.string().trim().min(PLAN_LIMITS.queryMinChars).max(PLAN_LIMITS.queryMaxChars);
+const StopRefs = z.array(Ref).min(2).max(PLAN_LIMITS.slotsMax);
+/** Places offered with one question: more is a list to read, not a choice. */
+const CLARIFY_OPTIONS_MAX = 5;
 const Slot = z.string().regex(/^s\d{1,2}$/, 'a slot id such as "s1"');
 
 function place(ctx: ToolContext, ref: string): PlanPlace {
@@ -154,8 +165,9 @@ function routeNeeds(plan: SessionPlan, mode: TravelMode): RouteNeeds {
 }
 
 /**
- * The same route for the same stops, mode and avoided roads is computed once per
- * session; one that was priced also serves a request that doesn't need prices.
+ * The same route for the same stops, mode and avoided roads is reused while it's recent
+ * (routeMaxAgeMs); one that was priced also serves a request that doesn't need prices.
+ * Routes from "here" are dropped when the traveller moves (shareLocation).
  */
 async function routeFor(
   ctx: ToolContext,
@@ -164,6 +176,8 @@ async function routeFor(
   { avoid, tollPrices }: RouteNeeds,
 ): Promise<Route> {
   const avoidKey = [...avoid].sort().join(",");
+  const nowMs = ctx.now().getTime();
+  ctx.session.routes = ctx.session.routes.filter((r) => nowMs - r.at < ctx.routeMaxAgeMs);
   const cached = ctx.session.routes.find(
     (r) =>
       r.mode === mode &&
@@ -187,7 +201,7 @@ async function routeFor(
       ...(avoid.length > 0 && { avoid }),
       ...(tollPrices && { tollPrices }),
     });
-    ctx.session.routes.push({ refs, mode, avoid: avoidKey, tollPrices, route });
+    ctx.session.routes.push({ refs, mode, avoid: avoidKey, tollPrices, at: nowMs, route });
     return route;
   } catch (err) {
     throw routingToolError(err, "Routing");
@@ -415,6 +429,9 @@ export const DWELL_MINUTES: Record<StopKind, number> = {
 // The tools. This record is the allow-list: a name not in it is never run.
 // ---------------------------------------------------------------------------
 
+// Limits and choices in the definitions come from the schemas that check them.
+const QUERY_CHARS = `${PLAN_LIMITS.queryMinChars}-${PLAN_LIMITS.queryMaxChars} characters`;
+const strengthSchema = { type: "string", enum: Strength.options } as const;
 const modeSchema = { type: "string", enum: TravelMode.options } as const;
 const slotSchema = {
   type: "string",
@@ -440,21 +457,21 @@ const draftPlan: ToolSpec<TripDraft> = {
         mode: modeSchema,
         slots: {
           type: "array",
-          description: "2 to 10 places in visiting order: first the origin, last the destination.",
+          description: `2 to ${PLAN_LIMITS.slotsMax} places in visiting order: first the origin, last the destination.`,
           items: {
             type: "object",
             properties: {
               slot: { type: "string", description: '"s1", "s2", … in visiting order.' },
-              role: { type: "string", enum: ["origin", "stop", "destination"] },
+              role: { type: "string", enum: [...SLOT_ROLES] },
               source: {
                 type: "string",
-                enum: ["here", "named", "category"],
+                enum: [...SLOT_SOURCES],
                 description:
                   'here: the traveller\'s shared location. named: a specific place or address. category: a kind of place ("coffee").',
               },
               query: {
                 anyOf: [{ type: "string" }, { type: "null" }],
-                description: "What to search for (2-120 characters); null for here.",
+                description: `What to search for (${QUERY_CHARS}); null for here.`,
               },
               kind: {
                 anyOf: [{ type: "string", enum: [...STOP_KINDS] }, { type: "null" }],
@@ -467,8 +484,7 @@ const draftPlan: ToolSpec<TripDraft> = {
               },
               visit_minutes: {
                 anyOf: [{ type: "integer" }, { type: "null" }],
-                description:
-                  "Minutes at this stop if the traveller said (1-480); null to use the estimate table. Always null for the origin and destination.",
+                description: `Minutes at this stop if the traveller said (1-${PLAN_LIMITS.visitMinutesMax}); null to use the estimate table. Always null for the origin and destination.`,
               },
             },
             required: ["slot", "role", "source", "query", "kind", "required", "visit_minutes"],
@@ -477,7 +493,7 @@ const draftPlan: ToolSpec<TripDraft> = {
         },
         order: {
           type: "string",
-          enum: ["fixed", "flexible"],
+          enum: [...STOP_ORDERS],
           description:
             'fixed: visit the stops in the order given (the default, and whenever the traveller says "then"). flexible: the traveller doesn\'t mind the order of the stops in between.',
         },
@@ -506,7 +522,7 @@ const draftPlan: ToolSpec<TripDraft> = {
                   type: "object",
                   properties: {
                     time: { type: "string", description: 'Local time, 24-hour "HH:MM".' },
-                    strength: { type: "string", enum: ["must", "prefer"] },
+                    strength: strengthSchema,
                   },
                   required: ["time", "strength"],
                   additionalProperties: false,
@@ -520,8 +536,8 @@ const draftPlan: ToolSpec<TripDraft> = {
                 {
                   type: "object",
                   properties: {
-                    minutes: { type: "integer", description: "1-240." },
-                    strength: { type: "string", enum: ["must", "prefer"] },
+                    minutes: { type: "integer", description: `1-${PLAN_LIMITS.detourMinutesMax}.` },
+                    strength: strengthSchema,
                   },
                   required: ["minutes", "strength"],
                   additionalProperties: false,
@@ -533,19 +549,19 @@ const draftPlan: ToolSpec<TripDraft> = {
             },
             open_on_arrival: {
               type: "string",
-              enum: ["must", "prefer", "ignore"],
+              enum: [...WISHES],
               description:
                 'Should stops be open when they get there? "must" if they said so, "prefer" for stops that obviously need to be open (a shop, a café) when there is a time constraint, otherwise "ignore".',
             },
             avoid: {
               type: "array",
-              items: { type: "string", enum: ["tolls", "highways"] },
+              items: { type: "string", enum: [...ROUTE_AVOIDS] },
               description:
                 'Roads to stay off when driving: "tolls" ("no toll roads"), "highways" ("avoid the highway"). Empty unless they asked.',
             },
             wheelchair_parking: {
               type: "string",
-              enum: ["must", "prefer", "ignore"],
+              enum: [...WISHES],
               description:
                 'Wheelchair-accessible parking where they stop and at the destination: "must" if they need it, "prefer" if they\'d like it, otherwise "ignore".',
             },
@@ -555,7 +571,7 @@ const draftPlan: ToolSpec<TripDraft> = {
                   type: "object",
                   properties: {
                     type: { type: "string", enum: [...FUEL_TYPES] },
-                    strength: { type: "string", enum: ["must", "prefer"] },
+                    strength: strengthSchema,
                   },
                   required: ["type", "strength"],
                   additionalProperties: false,
@@ -571,7 +587,7 @@ const draftPlan: ToolSpec<TripDraft> = {
                   type: "object",
                   properties: {
                     type: { type: "string", enum: [...EV_CONNECTORS] },
-                    strength: { type: "string", enum: ["must", "prefer"] },
+                    strength: strengthSchema,
                   },
                   required: ["type", "strength"],
                   additionalProperties: false,
@@ -586,7 +602,10 @@ const draftPlan: ToolSpec<TripDraft> = {
                 {
                   type: "object",
                   properties: {
-                    amount: { type: "integer", description: "Whole units, 1-100000." },
+                    amount: {
+                      type: "integer",
+                      description: `Whole units, 1-${PLAN_LIMITS.budgetMax}.`,
+                    },
                     currency: {
                       type: "string",
                       description:
@@ -594,9 +613,9 @@ const draftPlan: ToolSpec<TripDraft> = {
                     },
                     people: {
                       type: "integer",
-                      description: "How many people the amount is for (1-20); 1 unless they said.",
+                      description: `How many people the amount is for (1-${PLAN_LIMITS.peopleMax}); 1 unless they said.`,
                     },
-                    strength: { type: "string", enum: ["must", "prefer"] },
+                    strength: strengthSchema,
                   },
                   required: ["amount", "currency", "people", "strength"],
                   additionalProperties: false,
@@ -680,13 +699,13 @@ const geocodePlace: ToolSpec<{ slot: string; query: string }> = {
     name: "geocode_place",
     description:
       'Find a specific named place or street address ("Avalon Mall", "40 Water Street"). ' +
-      "Returns up to 5 matches, nearest to the map first, each with a ref to use in other tools.",
+      "Returns the best matches, nearest to the map first, each with a ref to use in other tools.",
     strict: true,
     input_schema: {
       type: "object",
       properties: {
         slot: slotSchema,
-        query: { type: "string", description: "Name or address, 2-120 characters." },
+        query: { type: "string", description: `Name or address, ${QUERY_CHARS}.` },
       },
       required: ["slot", "query"],
       additionalProperties: false,
@@ -736,13 +755,13 @@ const searchNearby: ToolSpec<{
       "places that take you least out of the way first; the start and destination must be " +
       "found already, or in the same batch with geocode_place. Otherwise searches near near_ref, " +
       "or near where the traveller is looking when near_ref is left out, nearest first. " +
-      "Returns up to 5 places, each with a ref.",
+      "Returns a few places, each with a ref.",
     strict: true,
     input_schema: {
       type: "object",
       properties: {
         slot: slotSchema,
-        query: { type: "string", description: "Kind of place, 2-120 characters." },
+        query: { type: "string", description: `Kind of place, ${QUERY_CHARS}.` },
         near_ref: { type: "string", description: "Ref of a place to search around." },
         on_the_way: {
           type: "boolean",
@@ -842,7 +861,7 @@ const computeRoute: ToolSpec<{ stop_refs: string[]; mode: TravelMode }> = {
         stop_refs: {
           type: "array",
           items: { type: "string" },
-          description: "Place refs in visiting order, 2 to 10 of them.",
+          description: `Place refs in visiting order, 2 to ${PLAN_LIMITS.slotsMax} of them.`,
         },
         mode: modeSchema,
       },
@@ -955,7 +974,9 @@ const optimizeTrip: ToolSpec<{ choices: { slot: string; ref: string }[] }> = {
     },
   },
   args: z
-    .object({ choices: z.array(z.object({ slot: Slot, ref: Ref }).strict()).max(10) })
+    .object({
+      choices: z.array(z.object({ slot: Slot, ref: Ref }).strict()).max(PLAN_LIMITS.slotsMax),
+    })
     .strict(),
   async run({ choices }, ctx) {
     const plan = activePlan(ctx);
@@ -1061,7 +1082,7 @@ const optimizeTrip: ToolSpec<{ choices: { slot: string; ref: string }[] }> = {
 
     const result = solve(input);
     if (result.status === "infeasible") {
-      const infeasible = infeasibleOf(input, result.nearest, result.all, tz);
+      const infeasible = infeasibleOf(input, result.nearest, result.all, tz, result.truncated);
       ctx.session.solution = undefined;
       return {
         content: {
@@ -1076,7 +1097,7 @@ const optimizeTrip: ToolSpec<{ choices: { slot: string; ref: string }[] }> = {
     }
 
     const best = result.best;
-    const reasons = reasonsFor(input, best, result.all, result.considered, tz);
+    const reasons = reasonsFor(input, best, result.all, result, tz);
     const visitRefs = best.visits.map((v) => v.candidate.ref);
     ctx.session.solution = {
       planVersion: plan.version,
@@ -1087,9 +1108,9 @@ const optimizeTrip: ToolSpec<{ choices: { slot: string; ref: string }[] }> = {
       input,
       option: best,
       reasons,
-      considered: result.considered,
+      compared: { considered: result.considered, truncated: result.truncated },
     };
-    const solution = solutionOf(input, best, reasons, result.considered, tz);
+    const solution = solutionOf(input, best, reasons, result, tz);
     return {
       content: {
         status: "solved",
@@ -1124,7 +1145,7 @@ const askClarification: ToolSpec<{
         option_refs: {
           type: "array",
           items: { type: "string" },
-          description: "Up to 5 refs to offer as choices; empty for an open question.",
+          description: `Up to ${CLARIFY_OPTIONS_MAX} refs to offer as choices; empty for an open question.`,
         },
         offer_location: {
           type: "boolean",
@@ -1139,7 +1160,7 @@ const askClarification: ToolSpec<{
   args: z
     .object({
       question: z.string().trim().min(3).max(300),
-      option_refs: z.array(Ref).max(5),
+      option_refs: z.array(Ref).max(CLARIFY_OPTIONS_MAX),
       offer_location: z.boolean().default(false),
     })
     .strict(),
@@ -1227,7 +1248,7 @@ const saveTrip: ToolSpec<{
           sol.option.skipped,
         ),
         sol.reasons,
-        sol.considered,
+        sol.compared,
         ctx.utcOffsetMinutes,
         { tolls: route.tolls, tollPrice: route.tollPrice },
       );
@@ -1235,6 +1256,10 @@ const saveTrip: ToolSpec<{
     for (const p of ctx.session.proposals.values()) {
       if (p.status === "pending") p.status = "expired";
     }
+    const { arrive_by } = plan.draft.constraints;
+    const deadlineMs = sol
+      ? sol.input.arriveBy?.atMs
+      : arrive_by && nextClock(arrive_by.time, ctx.now().getTime(), ctx.utcOffsetMinutes);
     const proposal: TripProposal = {
       id: randomUUID(),
       title,
@@ -1250,6 +1275,8 @@ const saveTrip: ToolSpec<{
       },
       dwellMinutes: stops.reduce((n, s) => n + (s.dwellMinutes ?? 0), 0),
       status: "pending",
+      objective: plan.draft.objective,
+      deadlineAt: deadlineMs ? new Date(deadlineMs).toISOString() : null,
       expiresAt: new Date(ctx.now().getTime() + ctx.proposalTtlMs).toISOString(),
       avoid,
       avoidChecks: avoidChecksOf(avoid, route),

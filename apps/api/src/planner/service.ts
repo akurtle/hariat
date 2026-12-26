@@ -20,7 +20,7 @@ import { addData, addText, checkGrounding, emptyEvidence, type Evidence } from "
 import { isModelTimeout, type PlannerModel } from "./model";
 import { preferencesContext, preferenceUses } from "./preferences";
 import { PLANNER_PROMPT_VERSION, PLANNER_SYSTEM } from "./prompt";
-import type { PlannerSession, SessionStore } from "./session";
+import { shareLocation, type PlannerSession, type SessionStore } from "./session";
 import {
   RETRYABLE,
   runTool,
@@ -130,6 +130,12 @@ export interface PlannerOptions {
   /** Trip solver: longest wait for a stop to open, and places compared per category stop. */
   maxWaitMinutes: number;
   maxCandidates: number;
+  /** With less of the turn left than this, it falls back instead of paying for a model call. */
+  minModelCallMs: number;
+  /** How long a computed route may be reused in a conversation (traffic changes). */
+  routeMaxAgeMs: number;
+  /** The traveller has moved once their position is this far from the last one. */
+  minMoveM: number;
 }
 
 export interface PlannerDeps {
@@ -175,11 +181,11 @@ function localClock(at: Date, utcOffsetMinutes: number): string {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/**
- * Below this much time left in the turn, another model call can't finish (the
- * fastest take over a second), so the turn falls back now instead of paying for one.
- */
-const MIN_MODEL_CALL_MS = 1_000;
+/** Stop reasons that mean the model ran out of room before it finished. */
+const TRUNCATED: ReadonlySet<Anthropic.Beta.BetaMessage["stop_reason"]> = new Set([
+  "max_tokens",
+  "model_context_window_exceeded",
+]);
 
 /** Waits for `work`, but no longer than `ms` or until `signal` aborts. */
 async function within<T>(
@@ -425,7 +431,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
     };
 
     try {
-      if (req.here) session.registry.setHere(req.here);
+      if (req.here) shareLocation(session, req.here, options.minMoveM);
       // Read each turn, so a preference changed in the settings applies to the next message.
       // Without them the turn goes on: they're a convenience, not a requirement.
       const prefs = await (deps.loadPreferences?.() ?? Promise.resolve([])).catch(
@@ -463,6 +469,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
         maxWaitMinutes: options.maxWaitMinutes,
         maxCandidates: options.maxCandidates,
         proposalTtlMs: options.proposalTtlMs,
+        routeMaxAgeMs: options.routeMaxAgeMs,
         now,
       };
 
@@ -470,7 +477,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
       for (let step = 0; step < options.maxSteps; step++) {
         if (signal?.aborted) throw cancelled();
         const remaining = options.turnDeadlineMs - elapsed();
-        if (remaining < MIN_MODEL_CALL_MS) {
+        if (remaining < options.minModelCallMs) {
           session.messages.length = checkpoint;
           return fallback(session, req.message, "deadline", steps, traceId);
         }
@@ -517,6 +524,12 @@ export function createPlanner(deps: PlannerDeps): Planner {
         if (response.stop_reason === "refusal") {
           session.messages.length = checkpoint;
           return fallback(session, req.message, "refusal", steps, traceId);
+        }
+        // Cut off mid-answer: the text or a tool call may be incomplete, so none of it is used.
+        if (TRUNCATED.has(response.stop_reason)) {
+          console.warn(`planner model reply cut off (${response.stop_reason})`);
+          session.messages.length = checkpoint;
+          return fallback(session, req.message, "error", steps, traceId);
         }
 
         // Append the whole content (thinking blocks included) unchanged.
@@ -696,7 +709,6 @@ export function createPlanner(deps: PlannerDeps): Planner {
     return { session, proposal };
   }
 
-  const savedTrips = new Map<string, string>();
   /** Confirms being saved right now, so a duplicate in flight shares the same save. */
   const saving = new Map<string, Promise<ConfirmResponse>>();
 
@@ -739,10 +751,11 @@ export function createPlanner(deps: PlannerDeps): Planner {
       );
     }
     // The live proposal, when this process still has it: the recorded one has no path.
-    const live = deps.sessions.get(sessionId)?.proposals.get(proposalId);
-    if (live) {
+    const session = deps.sessions.get(sessionId);
+    const live = session?.proposals.get(proposalId);
+    if (session && live) {
       live.status = "confirmed";
-      savedTrips.set(live.id, recorded.response.tripId);
+      session.savedTrips.set(live.id, recorded.response.tripId);
       return { tripId: recorded.response.tripId, proposal: live };
     }
     return recorded.response;
@@ -755,7 +768,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
   ): Promise<ConfirmResponse> {
     const { session, proposal } = findProposal(proposalId, sessionId);
     // Confirming twice (a double click, a retried request) returns the same trip.
-    const already = savedTrips.get(proposal.id);
+    const already = session.savedTrips.get(proposal.id);
     if (proposal.status === "confirmed" && already) return { tripId: already, proposal };
     if (proposal.status === "expired") {
       throw new PlannerError("expired", "This plan has expired or was replaced. Ask for it again.");
@@ -777,7 +790,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
       throw new PlannerError("save_failed", "Couldn't save the trip. Try again in a moment.");
     }
     proposal.status = "confirmed";
-    savedTrips.set(proposal.id, tripId);
+    session.savedTrips.set(proposal.id, tripId);
     // That trip is done: the next one starts from a new plan.
     session.plan = undefined;
     session.notes.push(

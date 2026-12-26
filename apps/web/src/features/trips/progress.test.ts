@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  advance,
-  isFinished,
-  markReached,
-  metersBetween,
-  nextStop,
-  startProgress,
-} from "./progress";
+import { metersBetween } from "@hariat/shared";
+import { advance, isFinished, markReached, nextStop, startProgress } from "./progress";
 
 // SYNTHETIC points around St. John's.
 const A = { lat: 47.5613, lng: -52.7539 };

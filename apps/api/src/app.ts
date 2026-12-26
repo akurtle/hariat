@@ -1,5 +1,7 @@
 import {
   CHAT_LIMITS,
+  PREFERENCE_LIMITS,
+  TRIP_LIMITS,
   ChatRequest,
   PLACE_SEARCH_LIMITS,
   PLAN_LIMITS,
@@ -55,6 +57,7 @@ export interface AppDeps {
   routeRateLimit?: RateLimitOptions;
   /** Saved trips (the Trips tab). */
   trips?: TripStore;
+  /** Caps /api/trips per client, and confirming or rejecting a proposal (counted apart). */
   tripsRateLimit?: RateLimitOptions;
   /** Saved preferences (the settings panel), read by the planner too. */
   preferences?: PreferenceStore;
@@ -195,36 +198,44 @@ export function createApp({
   });
 
   // Confirm and reject are the only ways a proposal changes state; the model can't do either.
+  // They're database writes like the saved trips' and have the same limit, counted apart from
+  // planner turns: someone who has used up their turns can still save the plan they have.
+  const proposalLimiter = limiter(tripsRateLimit);
   for (const action of ["confirm", "reject"] as const) {
-    app.post(`/api/plan/proposals/:id/${action}`, parsePlanBody, async (req, res) => {
-      const input = ProposalAction.safeParse(req.body);
-      const id = String(req.params.id);
-      if (!input.success || !/^[0-9a-f-]{36}$/i.test(id)) {
-        res.status(400).json({ error: "Send the session id with a valid proposal id." });
-        return;
-      }
-      // Saving is the one material change: a retried confirm must not save twice.
-      const key = req.get("Idempotency-Key");
-      if (action === "confirm" && (!key || !IDEMPOTENCY_KEY.test(key))) {
-        res.status(400).json({
-          error: "Send an Idempotency-Key header (8 to 255 letters, digits, _ : . -).",
-        });
-        return;
-      }
-      if (!planner) {
-        res.status(503).json({ error: "The planner is not configured." });
-        return;
-      }
-      try {
-        res.json(
-          action === "confirm"
-            ? await planner.confirm(id, input.data.sessionId, key)
-            : { proposal: await planner.reject(id, input.data.sessionId) },
-        );
-      } catch (err) {
-        plannerError(err, res);
-      }
-    });
+    app.post(
+      `/api/plan/proposals/:id/${action}`,
+      proposalLimiter,
+      parsePlanBody,
+      async (req, res) => {
+        const input = ProposalAction.safeParse(req.body);
+        const id = String(req.params.id);
+        if (!input.success || !/^[0-9a-f-]{36}$/i.test(id)) {
+          res.status(400).json({ error: "Send the session id with a valid proposal id." });
+          return;
+        }
+        // Saving is the one material change: a retried confirm must not save twice.
+        const key = req.get("Idempotency-Key");
+        if (action === "confirm" && (!key || !IDEMPOTENCY_KEY.test(key))) {
+          res.status(400).json({
+            error: "Send an Idempotency-Key header (8 to 255 letters, digits, _ : . -).",
+          });
+          return;
+        }
+        if (!planner) {
+          res.status(503).json({ error: "The planner is not configured." });
+          return;
+        }
+        try {
+          res.json(
+            action === "confirm"
+              ? await planner.confirm(id, input.data.sessionId, key)
+              : { proposal: await planner.reject(id, input.data.sessionId) },
+          );
+        } catch (err) {
+          plannerError(err, res);
+        }
+      },
+    );
   }
 
   const parsePlacesBody = express.json({ limit: PLACE_SEARCH_LIMITS.bodyMaxBytes });
@@ -276,7 +287,7 @@ export function createApp({
 
   // Saved trips. One shared demo user until sign-in exists (DECISIONS.md 21, 24).
   const tripsLimiter = limiter(tripsRateLimit);
-  const parseTripBody = express.json({ limit: 1024 });
+  const parseTripBody = express.json({ limit: TRIP_LIMITS.bodyMaxBytes });
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   /** Runs a trip-store call; the database being down becomes a readable 503. */
   async function withTrips(
@@ -340,7 +351,7 @@ export function createApp({
 
   // Saved preferences. One shared demo user, like trips (DECISIONS 40).
   const prefsLimiter = limiter(preferencesRateLimit);
-  const parsePrefBody = express.json({ limit: 512 });
+  const parsePrefBody = express.json({ limit: PREFERENCE_LIMITS.bodyMaxBytes });
   /** Runs a preference-store call; the database being down becomes a readable 503. */
   async function withPrefs(res: express.Response, run: (store: PreferenceStore) => Promise<void>) {
     if (!preferences) {

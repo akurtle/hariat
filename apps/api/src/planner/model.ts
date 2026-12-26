@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { FALLBACK_BETA, type Effort } from "../ai/anthropic";
 import { OllamaError } from "./ollama";
 
 export interface ModelRequest {
@@ -16,7 +17,7 @@ export type PlannerModel = (req: ModelRequest) => Promise<Anthropic.Beta.BetaMes
 
 export interface AnthropicModelOptions {
   model: string;
-  effort: "low" | "medium" | "high" | "xhigh" | "max";
+  effort: Effort;
   maxTokens: number;
 }
 
@@ -36,7 +37,7 @@ function base(opts: AnthropicModelOptions, system: string, tools: Anthropic.Beta
     // Thinking is always on for this model; effort sets how much.
     output_config: { effort: opts.effort },
     // If a safety classifier declines, the API retries on its recommended fallback model.
-    betas: ["server-side-fallback-2026-07-01"],
+    betas: [FALLBACK_BETA],
     fallbacks: "default" as const,
   };
 }
@@ -75,7 +76,7 @@ export async function warmUpModel(
   opts: AnthropicModelOptions,
   system: string,
   tools: Anthropic.Beta.BetaTool[],
-  timeoutMs = 60_000,
+  timeoutMs: number,
 ): Promise<WarmUpResult> {
   const client = new Anthropic({ maxRetries: 0 });
   const started = performance.now();

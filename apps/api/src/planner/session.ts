@@ -1,15 +1,16 @@
 import { randomUUID } from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
-import type { Option, SolveInput } from "../solver/solve";
-import type {
-  LatLng,
-  Place,
-  PlanPlace,
-  Route,
-  TravelMode,
-  TripDraft,
-  TripProposal,
+import {
+  metersBetween,
+  type LatLng,
+  type Place,
+  type PlanPlace,
+  type Route,
+  type TravelMode,
+  type TripDraft,
+  type TripProposal,
 } from "@hariat/shared";
+import type { Compared, Option, SolveInput } from "../solver/solve";
 
 /**
  * The place registry: every place the planner may use, keyed by a short ref
@@ -90,6 +91,8 @@ export interface CachedRoute {
   avoid: string;
   /** Whether toll prices were asked for (a budget): a route without them can't price one. */
   tollPrices: boolean;
+  /** When it was computed (ms): live traffic goes out of date. */
+  at: number;
   route: Route;
 }
 
@@ -114,7 +117,7 @@ export interface SessionSolution {
   input: SolveInput;
   option: Option;
   reasons: string[];
-  considered: number;
+  compared: Compared;
 }
 
 export interface PlannerSession {
@@ -129,6 +132,8 @@ export interface PlannerSession {
   plan?: SessionPlan;
   solution?: SessionSolution;
   proposals: Map<string, TripProposal>;
+  /** Proposal id → the trip its confirmation saved. */
+  savedTrips: Map<string, string>;
   /** Fault injection: failed attempts so far, per tool. */
   faults: Map<string, number>;
   /** Things the model should hear about at the start of the next turn (e.g. "trip saved"). */
@@ -136,6 +141,19 @@ export interface PlannerSession {
   /** Set while a turn runs: a session handles one message at a time. */
   busy: boolean;
   lastUsed: number;
+}
+
+/**
+ * Takes the position sent with a turn. A move of more than `minMoveM` replaces "here" and
+ * drops every route and solution worked out from the old position; a smaller one is GPS
+ * noise, and the position already in use is kept so those stay valid.
+ */
+export function shareLocation(session: PlannerSession, position: LatLng, minMoveM: number) {
+  const known = session.registry.get("here");
+  if (known && metersBetween(known, position) <= minMoveM) return;
+  session.registry.setHere(position);
+  session.routes = session.routes.filter((r) => !r.refs.includes("here"));
+  if (session.solution?.refs.includes("here")) session.solution = undefined;
 }
 
 export interface SessionStoreOptions {
@@ -178,6 +196,7 @@ export class SessionStore {
       dwell: new Map(),
       routes: [],
       proposals: new Map(),
+      savedTrips: new Map(),
       faults: new Map(),
       notes: [],
       busy: false,

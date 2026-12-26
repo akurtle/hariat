@@ -1397,3 +1397,38 @@ Checked in the browser: setting, deleting one and deleting all. Not run with a l
   step; the settings tab is the only way to save one for now.
 - _Shared by everyone who can reach the API,_ like saved trips, until sign-in exists.
 - _`last_used_at` isn't updated._ The column exists; nothing writes it yet.
+
+## 41. Routes are reused for five minutes at most, and settings live in one place
+
+**Decision.** Four changes from a review of the whole code base:
+
+- **Route reuse.** A conversation keeps the routes it computed (decision 26). They're now
+  dropped after 5 minutes (`PLAN_ROUTE_MAX_AGE_MS`), and any route or solution that uses
+  "your location" is dropped once you've moved more than 50 m (`PLAN_MIN_MOVE_M`).
+- **The solver's option cap is shared.** With optional stops, the solver tries every choice of
+  which to keep. Each choice now gets a share of the 50,000 options, and the trip card says when
+  there were more than it could check.
+- **Confirm and reject are rate-limited** like saved trips (`TRIPS_RATE_LIMIT`), counted apart.
+- **One home per value.** Tunable values are settings in `config.ts` or `env.ts`. Limits and
+  option lists used by both the API and the tool definitions are in `packages/shared`.
+
+**Why.**
+
+- Routes were keyed by place ref only, and "here" is a ref. After moving 11 km, a traveller got
+  the old route back. Live traffic also never went stale within a conversation.
+- The cap used to be spent on the first choices tried, so later ones could go unchecked.
+- Confirm writes to the database, and was the only data endpoint without a limit.
+- Repeated values had already drifted: the Architecture page was behind the code.
+
+**Trade-offs.**
+
+- _More Google Routes calls:_ a repeat after 5 minutes or a real move is paid for again.
+  50 m keeps GPS jitter from doing that.
+- _Up to 50 m of error_ in a reused route's start.
+- _When the cap is hit, each choice is searched less deeply._ The answer may not be the best
+  one, and the card says so.
+- _The Architecture page still copies the API's defaults,_ because the browser can't read server
+  config. A test fails if the copy differs from `config.ts`. If you change a setting in `.env`,
+  the page still shows the default.
+- _The prompt changed (planner-v13):_ two tool descriptions no longer promise "up to 5" results,
+  since that number is a setting. Replay eval: 39 of 39. Not measured on a live model.

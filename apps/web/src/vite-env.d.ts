@@ -15,6 +15,12 @@ interface ImportMetaEnv {
   readonly VITE_OFF_ROUTE_M?: string;
   readonly VITE_OFF_ROUTE_FIXES?: string;
   readonly VITE_OFF_ROUTE_MIN_GAP_MS?: string;
+  readonly VITE_LOCATION_MESSAGE_MS?: string;
+  readonly VITE_LOCATION_WATCH_MAX_AGE_MS?: string;
+  readonly VITE_SEARCH_TIMEOUT_MS?: string;
+  readonly VITE_ROUTE_TIMEOUT_MS?: string;
+  readonly VITE_TRIPS_TIMEOUT_MS?: string;
+  readonly VITE_CONFIRM_TIMEOUT_MS?: string;
 }
 
 interface ImportMeta {

@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { config } from "@/config/env";
+import { SERVER, TRIP } from "../data";
 import { simulateTripMode, type RerouteWhy } from "../tripTimeline";
 
 /** What the server does without being asked, and when. */
@@ -12,20 +12,19 @@ const HOUSEKEEPING: { when: string; what: string; detail: string; missing?: bool
   },
   {
     when: "Through every planner turn",
-    what: "A 10 s deadline",
+    what: `A ${SERVER.turnS} s deadline`,
     detail:
       "It covers model and tool calls together. Closing the stream cancels the turn and its model call, and a failed turn is rolled back.",
   },
   {
     when: "On every planner request",
     what: "Session sweep",
-    detail:
-      "Sessions idle for over an hour are dropped. At 500, the least recently used idle one goes first.",
+    detail: `Sessions idle for over ${SERVER.sessionH} h are dropped. At ${SERVER.sessions}, the least recently used idle one goes first.`,
   },
   {
     when: "When a proposal is read",
     what: "Proposal expiry",
-    detail: "A proposal pending for over 15 minutes becomes expired and can't be confirmed.",
+    detail: `A proposal pending for over ${SERVER.proposalMin} minutes becomes expired and can't be confirmed.`,
   },
   {
     when: "After every turn",
@@ -36,7 +35,7 @@ const HOUSEKEEPING: { when: string; what: string; detail: string; missing?: bool
   {
     when: "Rolling minute, per IP",
     what: "Rate limits",
-    detail: "20 planner turns, 60 place searches, 30 routes and 120 trip calls a minute.",
+    detail: `${SERVER.plansPerMin} planner turns, ${SERVER.searchesPerMin} place searches, ${SERVER.routesPerMin} routes and ${SERVER.tripCallsPerMin} trip calls a minute.`,
   },
   {
     when: "In the browser, as the map moves",
@@ -52,9 +51,9 @@ const HOUSEKEEPING: { when: string; what: string; detail: string; missing?: bool
 ];
 
 const RULES = {
-  rerouteS: config.trips.rerouteMs / 1000,
-  minGapS: config.trips.offRoute.minGapMs / 1000,
-  fixesNeeded: config.trips.offRoute.fixes,
+  rerouteS: TRIP.rerouteS,
+  minGapS: TRIP.minGapS,
+  fixesNeeded: TRIP.fixes,
 };
 // The invented drive: three minutes, a fix every 3 s, a wrong turn at 1:21, a stop at 2:10.
 const SCRIPT = { durationS: 180, fixEveryS: 3, strayS: 81, rejoinS: 90, stopS: 130 };
@@ -74,9 +73,9 @@ function why(r: { why: RerouteWhy; sinceLastS: number | null }): string {
     case "timer":
       return `Timer: ${RULES.rerouteS} s since the last re-route, for fresh traffic.`;
     case "off-route":
-      return `Off route: ${RULES.fixesNeeded} fixes in a row over ${config.trips.offRoute.thresholdM} m from the line. ${r.sinceLastS} s since the last re-route (at least ${RULES.minGapS} s), so it goes now.`;
+      return `Off route: ${RULES.fixesNeeded} fixes in a row over ${TRIP.offRouteM} m from the line. ${r.sinceLastS} s since the last re-route (at least ${RULES.minGapS} s), so it goes now.`;
     case "stop":
-      return `Stop reached (within ${config.trips.arriveRadiusM} m): a route through the stops left, and the timer starts again.`;
+      return `Stop reached (within ${TRIP.arriveM} m): a route through the stops left, and the timer starts again.`;
   }
 }
 

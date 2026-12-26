@@ -1,4 +1,4 @@
-import type { Money, StopKind, Strength } from "@hariat/shared";
+import { formatMoney, type Money, type StopKind, type Strength } from "@hariat/shared";
 import type { SolveInput, Visit } from "./solve";
 
 /**
@@ -88,26 +88,12 @@ export function budgetStatus(budget: Budget, s: Spend): "over" | "maybe" | "unkn
   return "within";
 }
 
-const SYMBOL: Record<string, string> = {
-  CAD: "$",
-  USD: "$",
-  AUD: "$",
-  NZD: "$",
-  GBP: "£",
-  EUR: "€",
-};
-
-/** "$30", "£12.50", "30 CHF": whole amounts without decimals. */
-export function money(amount: number, currency: string): string {
-  const n = Number.isInteger(amount) ? String(amount) : amount.toFixed(2);
-  const s = SYMBOL[currency];
-  return s ? `${s}${n}` : `${n} ${currency}`;
-}
-
 /** "$12", "$12–$25", "$40+". */
 export function moneyRange(low: number, high: number, currency: string): string {
   const lo = Math.round(low);
-  if (high === Infinity) return `${money(lo, currency)}+`;
+  if (high === Infinity) return `${formatMoney(lo, currency)}+`;
   const hi = Math.round(high);
-  return lo === hi ? money(lo, currency) : `${money(lo, currency)}–${money(hi, currency)}`;
+  return lo === hi
+    ? formatMoney(lo, currency)
+    : `${formatMoney(lo, currency)}–${formatMoney(hi, currency)}`;
 }

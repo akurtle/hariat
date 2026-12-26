@@ -318,6 +318,9 @@ function plannerWith(model: PlannerModel, loadPreferences?: () => Promise<Prefer
       maxSearches: 3,
       maxWaitMinutes: 30,
       maxCandidates: 4,
+      minModelCallMs: 1_000,
+      routeMaxAgeMs: 5 * 60_000,
+      minMoveM: 50,
     },
   });
 }

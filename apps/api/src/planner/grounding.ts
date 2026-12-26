@@ -13,6 +13,8 @@
  * there is no claim to verify.
  */
 
+import { CURRENCY_SYMBOLS } from "@hariat/shared";
+
 export type Unit = "minutes" | "meters" | "clock" | "money" | "percent";
 
 export interface Quantity {
@@ -45,6 +47,10 @@ export const emptyEvidence = (): Evidence => ({
 
 const NUMBER = String.raw`\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?`;
 const num = (s: string) => Number(s.replace(/,/g, ""));
+
+/** Every way money is written on the card (formatMoney): a symbol, or an ISO 4217 code. */
+const SYMBOLS = [...new Set(Object.values(CURRENCY_SYMBOLS))].join("");
+const CODES = Intl.supportedValuesOf("currency").join("|");
 
 const DURATION_UNIT = String.raw`hours?|hrs?|h|minutes?|mins?`;
 const isHours = (unit: string) => /^h/i.test(unit);
@@ -159,14 +165,24 @@ const PATTERNS: Pattern[] = [
       };
     },
   },
-  // "$12", "$4.50"
+  // "$12", "£4.50", "€ 30"
   {
-    re: new RegExp(String.raw`\$\s?(${NUMBER})`, "g"),
+    re: new RegExp(String.raw`[${SYMBOLS}]\s?(${NUMBER})`, "g"),
     read: (m) => ({ unit: "money", value: num(m[1]!) }),
   },
-  // "12 dollars"
+  // "12 dollars", "30 euros"
   {
-    re: new RegExp(String.raw`(${NUMBER})\s*(?:dollars|bucks)\b`, "gi"),
+    re: new RegExp(String.raw`(${NUMBER})\s*(?:dollars?|bucks|pounds?|quid|euros?)\b`, "gi"),
+    read: (m) => ({ unit: "money", value: num(m[1]!) }),
+  },
+  // "30 CHF"
+  {
+    re: new RegExp(String.raw`(${NUMBER})\s?(?:${CODES})\b`, "g"),
+    read: (m) => ({ unit: "money", value: num(m[1]!) }),
+  },
+  // "CAD 12"
+  {
+    re: new RegExp(String.raw`\b(?:${CODES})\s?(${NUMBER})`, "g"),
     read: (m) => ({ unit: "money", value: num(m[1]!) }),
   },
   // "20%", "20 percent"
@@ -240,7 +256,8 @@ const minuteOfDay = (ms: number, utcOffsetMinutes: number) =>
 /**
  * Adds the numbers in structured data (a parsed tool result, a proposal),
  * reading the unit from the key: travel_minutes, durationSeconds, distance_km,
- * distanceMeters, arriveMs. Strings are read as text.
+ * distanceMeters, arriveMs. Strings are read as text. In an object with a currency (a
+ * price range, a toll), low, high and amount are money.
  */
 export function addData(ev: Evidence, data: unknown, utcOffsetMinutes: number, key = "") {
   if (typeof data === "string") {
@@ -256,7 +273,11 @@ export function addData(ev: Evidence, data: unknown, utcOffsetMinutes: number, k
   } else if (Array.isArray(data)) {
     for (const item of data) addData(ev, item, utcOffsetMinutes, key);
   } else if (data && typeof data === "object") {
-    for (const [k, v] of Object.entries(data)) addData(ev, v, utcOffsetMinutes, k);
+    const priced = "currency" in data;
+    for (const [k, v] of Object.entries(data)) {
+      if (priced && typeof v === "number" && /^(?:low|high|amount)$/.test(k)) ev.money.push(v);
+      else addData(ev, v, utcOffsetMinutes, k);
+    }
   }
 }
 

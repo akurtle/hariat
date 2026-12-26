@@ -1,11 +1,12 @@
-import type {
-  EvConnector,
-  FuelType,
-  LatLng,
-  OpeningPeriod,
-  Place,
-  PlaceHours,
-  PlacePrice,
+import {
+  metersBetween,
+  type EvConnector,
+  type FuelType,
+  type LatLng,
+  type OpeningPeriod,
+  type Place,
+  type PlaceHours,
+  type PlacePrice,
 } from "@hariat/shared";
 import { z } from "zod";
 import type { Geocoder } from "../chat/geocode";
@@ -17,11 +18,14 @@ import { encodePolyline } from "../routing/polyline";
  * Docs: https://developers.google.com/maps/documentation/places/web-service/text-search
  */
 
+/** Google's limit on a search's bias radius, metres. */
+export const PLACES_RADIUS_MAX_M = 50_000;
+
 export interface GooglePlacesOptions {
   url: string;
   apiKey: string;
   timeoutMs: number;
-  /** Search bias around the given point, metres (Google allows up to 50 km). */
+  /** Search bias around the given point, metres (at most PLACES_RADIUS_MAX_M). */
   radiusM: number;
   limit: number;
   languageCode: string;
@@ -183,13 +187,6 @@ function priceOf(p: z.infer<typeof GooglePlace>): PlacePrice | undefined {
   return undefined;
 }
 
-const metres = (a: LatLng, b: LatLng) => {
-  const rad = Math.PI / 180;
-  const x = (b.lng - a.lng) * rad * Math.cos(((a.lat + b.lat) / 2) * rad);
-  const y = (b.lat - a.lat) * rad;
-  return Math.hypot(x, y) * 6_371_000;
-};
-
 /** Turns a searchText response into places, nearest first. Closed businesses are left out. */
 export function parsePlacesResponse(raw: unknown, near?: LatLng): Place[] {
   const body = PlacesResponse.safeParse(raw);
@@ -222,7 +219,7 @@ export function parsePlacesResponse(raw: unknown, near?: LatLng): Place[] {
       ...(price && { price }),
     });
   }
-  if (near) places.sort((a, b) => metres(near, a) - metres(near, b));
+  if (near) places.sort((a, b) => metersBetween(near, a) - metersBetween(near, b));
   return places;
 }
 
@@ -250,7 +247,7 @@ export function createGooglePlaces(opts: GooglePlacesOptions): Geocoder {
             locationBias: {
               circle: {
                 center: { latitude: near.lat, longitude: near.lng },
-                radius: Math.min(opts.radiusM, 50_000),
+                radius: Math.min(opts.radiusM, PLACES_RADIUS_MAX_M),
               },
             },
           }),

@@ -92,6 +92,9 @@ const OPTIONS: PlannerOptions = {
   maxSearches: 3,
   maxWaitMinutes: 30,
   maxCandidates: 4,
+  minModelCallMs: 1_000,
+  routeMaxAgeMs: 5 * 60_000,
+  minMoveM: 50,
 };
 
 let ids = 0;

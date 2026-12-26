@@ -17,6 +17,8 @@ export const PREFERENCE_KEYS = [
   "ev_connector",
   "objective",
 ] as const;
+export const PREFERENCE_LIMITS = { bodyMaxBytes: 512 } as const;
+
 export const PreferenceKey = z.enum(PREFERENCE_KEYS);
 export type PreferenceKey = z.infer<typeof PreferenceKey>;
 

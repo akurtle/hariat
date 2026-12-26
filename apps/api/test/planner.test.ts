@@ -70,6 +70,9 @@ const OPTIONS: PlannerOptions = {
   maxSearches: 3,
   maxWaitMinutes: 30,
   maxCandidates: 4,
+  minModelCallMs: 1_000,
+  routeMaxAgeMs: 5 * 60_000,
+  minMoveM: 50,
 };
 
 // ---------------------------------------------------------------------------
@@ -820,6 +823,21 @@ describe("planner: fallbacks keep the user's request", () => {
     expect(res).toMatchObject({ source: "fallback", fallbackReason: "step_limit" });
   });
 
+  it("falls back when the reply was cut off, and doesn't keep the half-turn", async () => {
+    for (const stop of ["max_tokens", "model_context_window_exceeded"] as const) {
+      const model = scripted(
+        () => message([text("Here's your trip: first")], stop),
+        () => [text("Where from?")],
+      );
+      const { planner } = setup(model);
+      const res = await planner.turn({ message: "Coffee then the mall" });
+      expect(res).toMatchObject({ source: "fallback", fallbackReason: "error" });
+      expect(res.reply).not.toContain("first");
+      await planner.turn({ message: "try again", sessionId: res.sessionId });
+      expect(JSON.stringify(model.calls[1])).not.toContain("Here's your trip");
+    }
+  });
+
   it("falls back when the model declines", async () => {
     const { planner } = setup(scripted(() => message([], "refusal")));
     const res = await planner.turn({ message: "something it won't do" });
@@ -866,6 +884,25 @@ describe("planner HTTP endpoints", () => {
     expect(res.body.tripId).toBe("trip-1");
     expect(saveTrip).toHaveBeenCalledOnce();
     expect(saveTrip.mock.calls[0]![1]).toMatchObject({ key: "test-key-0002" });
+  });
+
+  it("limits how often a client can confirm, apart from its planner turns", async () => {
+    const app = createApp({
+      planner: setup(undefined).planner,
+      planRateLimit: { windowMs: 60_000, limit: 1 },
+      tripsRateLimit: { windowMs: 60_000, limit: 1 },
+    });
+    const id = "00000000-0000-4000-8000-000000000000";
+    const confirm = () =>
+      request(app)
+        .post(`/api/plan/proposals/${id}/confirm`)
+        .set("Idempotency-Key", "a-good-key-123")
+        .send({ sessionId: id });
+    const turn = () => request(app).post("/api/plan").send({ message: "hi" });
+    expect((await turn()).status).toBe(200);
+    expect((await turn()).status).toBe(429);
+    expect((await confirm()).status).toBe(404); // reached the handler: no such proposal
+    expect((await confirm()).status).toBe(429);
   });
 
   it("confirm needs a valid Idempotency-Key header", async () => {
@@ -1429,5 +1466,45 @@ describe("planner: fuel and EV plugs", () => {
     const again = registry.add({ ...station, fuelTypes: ["diesel"] });
     expect(again.ref).toBe(first.ref);
     expect(registry.get(first.ref)?.fuelTypes).toEqual(["diesel"]);
+  });
+});
+
+describe("planner: reusing routes", () => {
+  /** Two turns that each route here → Signal Hill, the second from `then`. */
+  async function twice(then: { lat: number; lng: number }, over: Partial<PlannerOptions> = {}) {
+    const routeIt: Step = (m) => [
+      toolUse("compute_route", { stop_refs: ["here", refOf(m, "Signal Hill")], mode: "drive" }),
+    ];
+    const { planner, route } = setup(
+      scripted(
+        () => [HILL_PLAN(), toolUse("geocode_place", { slot: "s2", query: "Signal Hill" })],
+        routeIt,
+        () => [text("There you go.")],
+        routeIt,
+        () => [text("Checked again.")],
+      ),
+      over,
+    );
+    const first = await planner.turn({ message: "Signal Hill", here: HERE });
+    const second = await planner.turn({
+      message: "And now?",
+      here: then,
+      sessionId: first.sessionId,
+    });
+    expect([first.source, second.source]).toEqual(["ai", "ai"]);
+    return route.mock.calls.map(([req]) => req.stops[0]);
+  }
+
+  it("asks again from the new position once the traveller has moved", async () => {
+    const moved = { lat: HERE.lat + 0.1, lng: HERE.lng };
+    expect(await twice(moved)).toEqual([HERE, moved]);
+  });
+
+  it("keeps the route through GPS jitter", async () => {
+    expect(await twice({ lat: HERE.lat + 0.0001, lng: HERE.lng })).toEqual([HERE]);
+  });
+
+  it("asks again when the route is too old", async () => {
+    expect(await twice(HERE, { routeMaxAgeMs: 0 })).toEqual([HERE, HERE]);
   });
 });

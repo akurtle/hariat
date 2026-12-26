@@ -1,7 +1,10 @@
-import type { LatLng } from "@hariat/shared";
+import { EARTH_RADIUS_M, type LatLng } from "@hariat/shared";
 
 /** Metres per degree of latitude (and of longitude at the equator). */
-const M_PER_DEG = 111_320;
+const M_PER_DEG = (Math.PI * EARTH_RADIUS_M) / 180;
+
+/** A fix this many times its own accuracy radius from the line is really off it. */
+export const ACCURACY_FACTOR = 1.5;
 
 /**
  * Shortest distance in metres from a point to a polyline. Projects onto a flat
@@ -52,7 +55,7 @@ export const startOffRoute = (): OffRouteState => ({ path: null, misses: 0, offR
 
 /** How far off the line counts as a miss: wider when the fix itself is vague. */
 export const missDistanceM = (thresholdM: number, accuracyM: number | null) =>
-  Math.max(thresholdM, 1.5 * (accuracyM ?? 0));
+  Math.max(thresholdM, ACCURACY_FACTOR * (accuracyM ?? 0));
 
 /**
  * Takes one GPS fix. The miss distance grows with the fix's accuracy radius, so

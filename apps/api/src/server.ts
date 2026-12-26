@@ -8,6 +8,7 @@ import { createDb } from "./db/client";
 import { createAnthropicModel, warmUpModel } from "./planner/model";
 import { createDbPreferenceStore } from "./preferences/store";
 import { createOllamaModel, warmUpOllama, type OllamaModelOptions } from "./planner/ollama";
+import { plannerOptions } from "./planner/options";
 import { PLANNER_SYSTEM } from "./planner/prompt";
 import { TOOL_DEFINITIONS } from "./planner/tools";
 import { createPlanner } from "./planner/service";
@@ -126,18 +127,7 @@ const planner = createPlanner({
   saveTrip: createDbTripSaver(database.db),
   findConfirmation: createDbConfirmationLookup(database.db),
   trace: createDbPlannerTraceSink(database.db),
-  options: {
-    maxSteps: config.PLAN_MAX_STEPS,
-    modelTimeoutMs: config.AI_TIMEOUT_MS,
-    turnDeadlineMs: config.PLAN_TURN_DEADLINE_MS,
-    toolAttempts: config.PLAN_TOOL_ATTEMPTS,
-    toolRetryDelayMs: config.PLAN_TOOL_RETRY_DELAY_MS,
-    proposalTtlMs: config.PLAN_PROPOSAL_TTL_MS,
-    faults: config.FAULT_INJECT,
-    maxSearches: config.MAX_SEARCHES,
-    maxWaitMinutes: config.PLAN_MAX_WAIT_MINUTES,
-    maxCandidates: config.PLAN_MAX_CANDIDATES,
-  },
+  options: plannerOptions(config),
 });
 if (Object.keys(config.FAULT_INJECT).length > 0) {
   console.warn(`FAULT_INJECT is on: ${JSON.stringify(config.FAULT_INJECT)}`);
@@ -153,11 +143,13 @@ const app = createApp({
   placesRateLimit: { windowMs: config.PLACES_RATE_WINDOW_MS, limit: config.PLACES_RATE_LIMIT },
   route,
   routeRateLimit: { windowMs: config.ROUTE_RATE_WINDOW_MS, limit: config.ROUTE_RATE_LIMIT },
-  trips: createDbTripStore(database.db),
+  trips: createDbTripStore(database.db, { listLimit: config.TRIPS_LIST_LIMIT }),
   tripsRateLimit: { windowMs: config.TRIPS_RATE_WINDOW_MS, limit: config.TRIPS_RATE_LIMIT },
   preferences,
-  // The settings panel is light use; it shares the saved trips' limit.
-  preferencesRateLimit: { windowMs: config.TRIPS_RATE_WINDOW_MS, limit: config.TRIPS_RATE_LIMIT },
+  preferencesRateLimit: {
+    windowMs: config.PREFERENCES_RATE_WINDOW_MS,
+    limit: config.PREFERENCES_RATE_LIMIT,
+  },
   trustProxy: config.TRUST_PROXY_HOPS,
 });
 
@@ -183,6 +175,7 @@ if (config.MODEL_PROVIDER === "anthropic" && config.PLAN_WARMUP === "on") {
       { model: config.AI_MODEL, effort: config.AI_EFFORT, maxTokens: config.PLAN_MAX_TOKENS },
       PLANNER_SYSTEM,
       TOOL_DEFINITIONS,
+      config.PLAN_WARMUP_TIMEOUT_MS,
     ).then(
       (r) =>
         console.log(
@@ -200,7 +193,7 @@ if (config.MODEL_PROVIDER === "anthropic" && config.PLAN_WARMUP === "on") {
 // A local model loads from disk on its first call, which can take longer than a whole turn,
 // so load it at start-up.
 if (config.MODEL_PROVIDER === "ollama" && config.PLAN_WARMUP === "on") {
-  warmUpOllama(ollama).then(
+  warmUpOllama(ollama, config.OLLAMA_WARMUP_TIMEOUT_MS).then(
     (r) => console.log(`planner model ${config.OLLAMA_MODEL} loaded in Ollama in ${r.ms} ms`),
     (err: unknown) =>
       console.warn(

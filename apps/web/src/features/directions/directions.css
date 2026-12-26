@@ -233,7 +233,7 @@
 }
 
 .suggest__status--error {
-  color: #8c2340;
+  color: var(--raspberry-ink);
 }
 
 .suggest__credit {

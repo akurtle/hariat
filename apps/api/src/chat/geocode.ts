@@ -1,4 +1,10 @@
-import type { LatLng, Place } from "@hariat/shared";
+import {
+  EARTH_RADIUS_M,
+  metersBetween,
+  SEARCH_PRECISION_DECIMALS,
+  type LatLng,
+  type Place,
+} from "@hariat/shared";
 import { z } from "zod";
 import { byDistanceToPath, midpointOf } from "../routing/geometry";
 
@@ -49,7 +55,8 @@ const PhotonResponse = z.object({
   ),
 });
 
-const EARTH_RADIUS_M = 6_371_000;
+/** Ask for this many times the results needed: some are the same place twice. */
+const DUPLICATE_HEADROOM = 2;
 const KM_PER_DEGREE_LAT = (Math.PI * EARTH_RADIUS_M) / 180 / 1000;
 
 /**
@@ -84,11 +91,11 @@ async function search(
 ): Promise<Place[]> {
   const url = new URL(opts.url);
   url.searchParams.set("q", query);
-  url.searchParams.set("limit", String(opts.limit * 2)); // headroom for de-duplication
+  url.searchParams.set("limit", String(opts.limit * DUPLICATE_HEADROOM));
   url.searchParams.set("lang", opts.lang);
   if (near) {
-    url.searchParams.set("lat", near.lat.toFixed(3));
-    url.searchParams.set("lon", near.lng.toFixed(3));
+    url.searchParams.set("lat", near.lat.toFixed(SEARCH_PRECISION_DECIMALS));
+    url.searchParams.set("lon", near.lng.toFixed(SEARCH_PRECISION_DECIMALS));
     if (bounded) url.searchParams.set("bbox", boundingBox(near, opts.radiusKm));
   }
 
@@ -119,7 +126,7 @@ async function search(
     const duplicate = places.some(
       (q) =>
         q.name.toLowerCase() === name.toLowerCase() &&
-        roughMetres(q, { lat, lng }) < opts.duplicateRadiusM,
+        metersBetween(q, { lat, lng }) < opts.duplicateRadiusM,
     );
     if (seen.has(id) || duplicate) continue;
     seen.add(id);
@@ -135,14 +142,6 @@ function boundingBox(c: LatLng, radiusKm: number): string {
   const dLat = radiusKm / KM_PER_DEGREE_LAT;
   const dLng = dLat / Math.max(Math.cos((c.lat * Math.PI) / 180), 0.01);
   return [c.lng - dLng, c.lat - dLat, c.lng + dLng, c.lat + dLat]
-    .map((n) => n.toFixed(3))
+    .map((n) => n.toFixed(SEARCH_PRECISION_DECIMALS))
     .join(",");
-}
-
-/** Equirectangular approximation: plenty for "is this the same building?". */
-function roughMetres(a: LatLng, b: LatLng): number {
-  const rad = Math.PI / 180;
-  const x = (b.lng - a.lng) * rad * Math.cos(((a.lat + b.lat) / 2) * rad);
-  const y = (b.lat - a.lat) * rad;
-  return Math.hypot(x, y) * EARTH_RADIUS_M;
 }

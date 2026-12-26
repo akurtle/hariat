@@ -82,7 +82,7 @@ export function requestPosition({ timeoutMs, maxAgeMs }: Options): Promise<LatLn
 export function watchPosition(
   onPosition: (p: LatLng, accuracyM: number | null) => void,
   onError: (err: LocationError) => void,
-  { timeoutMs }: { timeoutMs: number },
+  { timeoutMs, maxAgeMs }: { timeoutMs: number; maxAgeMs: number },
 ): () => void {
   if (!window.isSecureContext || !("geolocation" in navigator)) {
     onError(new LocationError("unsupported"));
@@ -95,7 +95,7 @@ export function watchPosition(
         Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null,
       ),
     (err) => onError(new LocationError(kindFromCode(err.code))),
-    { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 5_000 },
+    { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: maxAgeMs },
   );
   return () => navigator.geolocation.clearWatch(id);
 }

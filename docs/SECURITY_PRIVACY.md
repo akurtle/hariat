@@ -288,11 +288,9 @@ In rough order of importance for anything beyond a local demo:
    widen it.
 4. **No security headers** (`helmet`: CSP, `X-Content-Type-Options`, `frame-ancestors`), and
    no origin check on writes. Today the missing CORS headers do that job.
-5. **Confirm has no rate limit of its own.** It's bounded by needing a live proposal, which
-   costs a rate-limited planner turn to create, but it should have one.
-6. **No per-user daily token budget.** Spend is capped per turn and per IP per minute, not
+5. **No per-user daily token budget.** Spend is capped per turn and per IP per minute, not
    per day.
-7. **No "delete all" or account deletion endpoint.** The cascades exist in the schema.
-8. **No secret scanning in CI** (e.g. gitleaks). `.gitignore` is the only guard.
-9. **Unexpected 500 errors log the full error object**, which can include part of a failed
+6. **No "delete all" or account deletion endpoint.** The cascades exist in the schema.
+7. **No secret scanning in CI** (e.g. gitleaks). `.gitignore` is the only guard.
+8. **Unexpected 500 errors log the full error object**, which can include part of a failed
    database query. Log the error class and code only.

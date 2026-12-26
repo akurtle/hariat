@@ -1,11 +1,10 @@
+import { TRAVEL_MODE_LABELS } from "@hariat/shared";
 import { useState } from "react";
 import { pinLetter, stopColor } from "@/features/places/pins";
 import { formatDistance, formatDuration } from "@/lib/format";
 import { googleMapsUrl } from "../googleMaps";
 import type { TripsState } from "../useTrips";
 import { formatSavedAt, STATUS_LABEL } from "./TripList";
-
-const MODE_LABEL = { drive: "Drive", walk: "Walk", bicycle: "Cycle" } as const;
 
 /** One saved trip: its stops, the route right now, and Start / Delete. */
 export function TripDetail({
@@ -31,7 +30,7 @@ export function TripDetail({
         <section className="proposal" aria-label={`Saved trip: ${trip.title}`}>
           <header className="proposal__header">
             <h2 className="proposal__title">{trip.title}</h2>
-            <span className="proposal__mode">{MODE_LABEL[trip.mode]}</span>
+            <span className="proposal__mode">{TRAVEL_MODE_LABELS[trip.mode]}</span>
           </header>
           <p className="trip-detail__meta">
             Saved {formatSavedAt(trip.createdAt)}

@@ -11,7 +11,9 @@ import type {
   PreferenceKey,
   PreferenceSetting,
 } from "@hariat/shared";
+import { loadConfig } from "../src/config";
 import type { PlannerModel } from "../src/planner/model";
+import { plannerOptions } from "../src/planner/options";
 import { createPlanner, type PlannerOptions, type PlannerTrace } from "../src/planner/service";
 import { SessionStore } from "../src/planner/session";
 import { TOOLS } from "../src/planner/tools";
@@ -137,18 +139,12 @@ export interface CaseResult {
   turns: TurnMetrics[];
 }
 
-/** The planner's real limits, as configured by default (see .env.example). */
+/** The planner's real limits, from the settings' own defaults. */
 export const EVAL_OPTIONS: PlannerOptions = {
-  maxSteps: 8,
-  modelTimeoutMs: 10_000,
-  turnDeadlineMs: 10_000,
-  toolAttempts: 2,
+  // The only setting with no default; the evals never open a database.
+  ...plannerOptions(loadConfig({ DATABASE_URL: "postgres://eval@localhost/unused" })),
+  // The fixtures fail on purpose, so there's nothing to wait for between attempts.
   toolRetryDelayMs: 0,
-  proposalTtlMs: 15 * 60_000,
-  faults: {},
-  maxSearches: 3,
-  maxWaitMinutes: 30,
-  maxCandidates: 4,
 };
 
 export function outcomeOf(r: PlanResponse): Outcome {
@@ -612,8 +608,8 @@ export const offersLocation = (): Check => ({
   run: (r) => (r.turns.some((t) => t.response?.askLocation) ? null : "askLocation never set"),
 });
 
-/** The 10 s turn deadline, plus what the harness itself adds around a turn. */
-export const TURN_BUDGET_MS = 10_500;
+/** The turn deadline, plus what the harness itself adds around a turn. */
+export const TURN_BUDGET_MS = EVAL_OPTIONS.turnDeadlineMs + 500;
 
 export const fellBack = (reason: string): Check => ({
   label: `Falls back for the reason "${reason}"`,

@@ -1,4 +1,4 @@
-import type { LatLng } from "@hariat/shared";
+import { EARTH_RADIUS_M, type LatLng } from "@hariat/shared";
 
 /**
  * Small, flat-earth geometry for ranking places against a route. Over a city's
@@ -6,14 +6,13 @@ import type { LatLng } from "@hariat/shared";
  * which is plenty for ordering search results.
  */
 
-const EARTH_M = 6_371_000;
 const RAD = Math.PI / 180;
 
 /** Metres east and north of `origin`. */
 function project(p: LatLng, origin: LatLng) {
   return {
-    x: (p.lng - origin.lng) * RAD * Math.cos(origin.lat * RAD) * EARTH_M,
-    y: (p.lat - origin.lat) * RAD * EARTH_M,
+    x: (p.lng - origin.lng) * RAD * Math.cos(origin.lat * RAD) * EARTH_RADIUS_M,
+    y: (p.lat - origin.lat) * RAD * EARTH_RADIUS_M,
   };
 }
 

@@ -1,4 +1,4 @@
-import type { LatLng, TravelMode } from "@hariat/shared";
+import { TRAVEL_MODE_LABELS, TravelMode, type LatLng } from "@hariat/shared";
 import { useState, type FormEvent } from "react";
 import {
   canAddStop,
@@ -15,11 +15,7 @@ import { PlaceField } from "./PlaceField";
 import { RouteSummary } from "./RouteSummary";
 import "../directions.css";
 
-const MODES: { mode: TravelMode; label: string }[] = [
-  { mode: "drive", label: "Drive" },
-  { mode: "walk", label: "Walk" },
-  { mode: "bicycle", label: "Cycle" },
-];
+const MODES = TravelMode.options.map((mode) => ({ mode, label: TRAVEL_MODE_LABELS[mode] }));
 
 interface Props {
   directions: DirectionsState;
