@@ -173,6 +173,13 @@
     width: auto;
     height: 55%;
   }
+
+  /* Four tabs fit a phone's width on one line each. */
+  .tabs__tab {
+    padding: 7px 4px;
+    font-size: 13.5px;
+    white-space: nowrap;
+  }
 }
 
 /* A lettered stop badge and its place text: chat answers, proposals, saved trips */

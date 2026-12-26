@@ -146,18 +146,19 @@ export const NODES: ArchNode[] = [
   {
     id: "ui",
     label: "React app",
-    sub: "Ask · Directions · Trips · Prefs",
+    sub: "Ask · Directions · Trips · Prefs · 3D Drive",
     lane: "browser",
     actor: "browser",
     ...B,
     y: 168,
     h: 228,
-    what: "The panel over the map. Ask streams planner turns and shows proposal cards; Directions is the form that works without AI; Trips lists saved trips. Every call goes to /api on the same origin (Vite proxies it in development).",
+    what: "The panel over the map. Ask streams planner turns and shows proposal cards; Directions is the form that works without AI; Trips lists saved trips; 3D Drive flies the map into a chase camera behind a WebGL car, cyclist or walker (by travel mode), in a demo or on live GPS. Every call goes to /api on the same origin (Vite proxies it in development).",
     where: [
       "apps/web/src/app/App.tsx",
       "apps/web/src/features/chat",
       "apps/web/src/features/directions",
       "apps/web/src/features/trips",
+      "apps/web/src/features/drive",
     ],
   },
   {

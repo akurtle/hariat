@@ -11,10 +11,21 @@ interface Props {
   error: string | null;
   onFinish: () => void;
   onLeave: () => void;
+  /** Opens this trip in the 3D Drive tab. */
+  onDrive3d?: () => void;
 }
 
 /** A trip in progress: the next stop, time and distance left, and the stops ticked off. */
-export function TripMode({ trip, run, hasPosition, busy, error, onFinish, onLeave }: Props) {
+export function TripMode({
+  trip,
+  run,
+  hasPosition,
+  busy,
+  error,
+  onFinish,
+  onLeave,
+  onDrive3d,
+}: Props) {
   const { progress, next, finished, route, routeError, offRoute } = run;
   const reached = progress?.reached ?? 0;
   const nextStop = next !== null ? trip.stops[next] : undefined;
@@ -95,6 +106,11 @@ export function TripMode({ trip, run, hasPosition, busy, error, onFinish, onLeav
           ))}
         </ol>
 
+        {onDrive3d && !finished && (
+          <button type="button" className="secondary-button" onClick={onDrive3d}>
+            Follow in 3D
+          </button>
+        )}
         <button type="button" className="link-button" onClick={onLeave}>
           Back to the trip
         </button>

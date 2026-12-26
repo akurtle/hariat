@@ -14,10 +14,19 @@ interface Props {
   onStartInApp: () => void;
   /** Stops following the position (trip finished or trip mode left). */
   onStopFollowing: () => void;
+  /** Opens the running trip in the 3D Drive tab. */
+  onDrive3d?: () => void;
 }
 
 /** Saved trips: the list, one trip, or a trip in progress. */
-export function TripsView({ trips, run, position, onStartInApp, onStopFollowing }: Props) {
+export function TripsView({
+  trips,
+  run,
+  position,
+  onStartInApp,
+  onStopFollowing,
+  onDrive3d,
+}: Props) {
   if (trips.screen === "running" && trips.trip) {
     return (
       <TripMode
@@ -34,6 +43,7 @@ export function TripsView({ trips, run, position, onStartInApp, onStopFollowing 
           onStopFollowing();
           trips.leaveTripMode();
         }}
+        {...(onDrive3d && { onDrive3d })}
       />
     );
   }

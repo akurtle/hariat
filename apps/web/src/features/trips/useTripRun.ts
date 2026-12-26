@@ -1,4 +1,4 @@
-import type { LatLng, Route, SavedTrip } from "@hariat/shared";
+import type { LatLng, Route, RouteAvoid, TravelMode } from "@hariat/shared";
 import { useEffect, useRef, useState } from "react";
 import { config } from "@/config/env";
 import { fetchRoute } from "@/features/directions/api";
@@ -12,6 +12,17 @@ import {
   type Progress,
 } from "./progress";
 
+/**
+ * What a run needs from a trip. A saved trip has all of it; the 3D Drive tab
+ * runs a route from the Directions form through the same logic.
+ */
+export interface RunnableTrip {
+  id: string;
+  stops: readonly LatLng[];
+  mode: TravelMode;
+  avoid?: readonly RouteAvoid[];
+}
+
 export interface TripRun {
   progress: Progress | null;
   /** Index of the stop being headed for, or null once arrived (or not running). */
@@ -19,6 +30,8 @@ export interface TripRun {
   finished: boolean;
   /** Route from where you are now through the stops still ahead (live traffic). */
   route: Route | null;
+  /** When `route` was computed, for "arrive around �". */
+  routeAt: Date | null;
   routeError: string | null;
   /** Off the route line, and a new route from here is on its way. */
   offRoute: boolean;
@@ -53,7 +66,7 @@ const idle = (key: string | null, stopCount: number | null): RunState => ({
  * Google Routes) for those refreshes only; it isn't stored.
  */
 export function useTripRun(
-  trip: SavedTrip | null,
+  trip: RunnableTrip | null,
   running: boolean,
   position: LatLng | null,
   /** Accuracy radius of `position` in metres, if the browser gave one. */
@@ -62,6 +75,7 @@ export function useTripRun(
   const key = running && trip ? trip.id : null;
   const [state, setState] = useState<RunState>(() => idle(null, null));
   const [route, setRoute] = useState<Route | null>(null);
+  const [routeAt, setRouteAt] = useState<Date | null>(null);
   const [routeError, setRouteError] = useState<string | null>(null);
 
   // Adjust state while rendering (React's pattern for state that follows props):
@@ -116,11 +130,12 @@ export function useTripRun(
       fetchRoute({
         stops: [here, ...stops.slice(next).map(({ lat, lng }) => ({ lat, lng }))],
         mode,
-        ...(avoid && avoid.length > 0 && { avoid }),
+        ...(avoid && avoid.length > 0 && { avoid: [...avoid] }),
       })
         .then((r) => {
           if (cancelled) return;
           setRoute(r);
+          setRouteAt(new Date());
           setRouteError(null);
         })
         .catch((err: unknown) => {
@@ -147,6 +162,7 @@ export function useTripRun(
     next,
     finished: progress ? isFinished(progress) : false,
     route: next === null ? null : route,
+    routeAt: next === null ? null : routeAt,
     routeError,
     // Shown until the new route is in (a different path than the one judged off).
     offRoute:

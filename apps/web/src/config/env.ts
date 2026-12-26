@@ -60,6 +60,20 @@ export const config = {
       minGapMs: parseNumber("VITE_OFF_ROUTE_MIN_GAP_MS", env.VITE_OFF_ROUTE_MIN_GAP_MS, 15_000),
     },
   },
+  /** The 3D Drive tab (features/drive). */
+  drive: {
+    /** Length of the 2D → 3D camera move; halved for the way back. 0 cuts straight to it. */
+    transitionMs: parseNumber("VITE_DRIVE_TRANSITION_MS", env.VITE_DRIVE_TRANSITION_MS, 3_000),
+    /** Chase-camera tilt in degrees (MapLibre treats more than 60 as experimental; capped at 75). */
+    pitch: Math.min(75, parseNumber("VITE_DRIVE_PITCH", env.VITE_DRIVE_PITCH, 64)),
+    /** Chase-camera zoom for driving (cycling and walking sit closer); it pulls back at speed. */
+    zoom: parseNumber("VITE_DRIVE_ZOOM", env.VITE_DRIVE_ZOOM, 17.3),
+    /** Demo speeds, as multiples of the route's own average speed from Google. */
+    demoSpeeds: [1, 4, 10, 25] as const,
+    demoSpeed: parseNumber("VITE_DRIVE_DEMO_SPEED", env.VITE_DRIVE_DEMO_SPEED, 10),
+    /** Extrude buildings in 3D where the map tiles give their heights. */
+    buildings: env.VITE_DRIVE_BUILDINGS !== "off",
+  },
   /** Longer than the planner's whole-turn limit (PLAN_TURN_DEADLINE_MS, 10 s), so the API answers first. */
   chatTimeoutMs: parseNumber("VITE_CHAT_TIMEOUT_MS", env.VITE_CHAT_TIMEOUT_MS, 20_000),
   /** Confirming or rejecting a proposed trip: one database write. */

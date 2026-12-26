@@ -1251,6 +1251,93 @@ short slow road. Not run live yet (API credit).
 - _The entrance is checked only for the accessible objective._ There's no
   "accessible entrance: must" constraint yet; parking has one (DECISIONS 35).
 
+## 40. A 3D Drive tab: the same map tilts into a chase camera, with a car drawn in raw WebGL
+
+**Decision.** A fourth panel tab, **3D Drive**, plans a route with the Directions form and
+starts a drive that flies the existing MapLibre map from the 2D overview into a third-person
+chase view behind a small 3D car (`apps/web/src/features/drive`).
+
+- **One map, one renderer.** The drive reuses the app's map. The car is a MapLibre custom
+  layer in plain WebGL2 (one ~400-vertex procedural mesh, two small shaders), depth-tested
+  against the buildings. No Three.js and no second canvas.
+- **A camera state machine separate from the trip.** `overview → entering-3d → driving-3d →
+returning-2d` (`cameraState.ts`). The 2D toggle never ends the trip; changing view never
+  restarts GPS. An interrupted move reverses from wherever the camera is.
+- **One coordinated move, not flyTo.** `tweenCamera` runs zoom, bearing, pitch and padding
+  in overlapping windows of one 3 s animation (`VITE_DRIVE_TRANSITION_MS`). The pan follows
+  the change in map scale, so the map focuses on the start before it rotates and tilts.
+  Reduced motion cuts straight to the result.
+- **Three positions.** The raw GPS fix, the navigation position (snapped onto Google's route
+  line, implausible jumps rejected, backward jitter held) and the rendered position (eased
+  along the road, so it rounds corners instead of cutting them) are kept apart
+  (`tracker.ts`).
+- **Live drives reuse trip mode.** A live drive runs through `useTripRun`, widened to take
+  any `RunnableTrip`: stop arrival, off-route detection and re-routing are not duplicated.
+  A saved trip already running can be followed in 3D too ("Follow in 3D").
+- **A demo that says so.** Demo mode moves the car along the route at a multiple of
+  Google's own average speed for it (1×, 4×, 10×, 25×), slowing for sharp turns. It uses no
+  location and is labelled "simulated" wherever it shows.
+- **React sees a snapshot, not frames.** `DriveController` runs one requestAnimationFrame
+  loop with refs and `jumpTo`; the panel gets a snapshot at most four times a second.
+  While the drive owns the camera, `MapView` gets `cameraLocked` and makes no camera moves.
+
+**Why.**
+
+- _Raw WebGL over Three.js._ The brief asked for a real 3D car, not a tilted map. One mesh
+  with flat shading is about 200 lines; Three.js would add ~600 kB and a second scene graph
+  whose camera has to be synced to MapLibre's matrices every frame anyway.
+- _Our own tween over flyTo._ flyTo moves every channel on one curve, so it can't focus,
+  then tilt, then settle. It also can't keep retargeting a car that moves during the move.
+- _A separate tab._ Asked for. It also keeps the existing Directions and Trips flows
+  exactly as they were.
+
+**Measured.** 66 new unit tests: geodesic distance and bearing, interpolation along
+unevenly spaced segments, heading rounding at a 90° corner, windowed projection on a route
+that doubles back, every camera transition including rapid toggling, the camera tween's
+endpoints, ordering and per-frame step size, chase padding with each panel layout, the
+overview fit, the demo (play, slow for turns, stop at the end, restart), live GPS (snap,
+jump rejection, jitter, off-route, re-route continuity) and the panel wording. Checked in
+headless Chromium against a real Google route in St. John's.
+
+**Trade-offs.**
+
+- _No turn-by-turn._ The route response has no manoeuvres, so the banner names the next
+  stop and its distance along the route. Asking Google for steps would add fields and cost.
+- _Buildings depend on the tiles._ OpenFreeMap's tiles carry `render_height` (OpenMapTiles
+  schema), but where OpenStreetMap has no height, OpenMapTiles fills in a default. Only
+  features with a height are extruded, nothing is invented, and a style without heights
+  falls back to a flat map with a note.
+- _Pitch above 60° is experimental in MapLibre._ The chase uses 64° (`VITE_DRIVE_PITCH`,
+  capped at 75) and restores the map's limit on the way out.
+- _The car is a symbol, scaled to a fixed on-screen size._ At chase zoom it is drawn about
+  three times life size, so it stays visible; it does not stand for the vehicle's footprint.
+- _Demo times are estimates._ The demo prorates Google's duration by distance left and
+  says so; live drives show only Google's arrival time.
+
+**Update: walking and cycling follow a walker or a cyclist.** The tab first drew a car
+whatever the route's travel mode. Now the travel mode picks a profile (`travel.ts`): a car
+for Drive, a cyclist on a bike for Cycle, a walker for Walk. Each is its own procedural mesh
+in the same custom layer (all three uploaded once). Legs swing and wheels roll in the vertex
+shader, driven by two uniforms from the figure's speed, so no mesh is rebuilt per frame.
+Each profile also sets the chase zoom (cycling 0.9 and walking 1.4 levels closer than
+`VITE_DRIVE_ZOOM`), how far the camera pulls back at speed, the on-screen size, and the GPS
+reading at that pace. A walker's fix is not believed past 8 m/s (a car's limit is 70), and
+backward jitter is held within 6 m (a car's limit is 25). The panel says "Demo walk" or
+"Demo ride".
+
+- _Why per-vertex animation over skeletal models._ Each moving part turns about one axis
+  through one pivot. A four-float attribute per vertex covers that, with no animation
+  library and no model files.
+- _Trade-off: the chase camera is directly behind._ On a straight road a cyclist mostly
+  shows the rider's back and helmet. The bike's side comes into view on turns.
+- _Trade-off: cadence is capped._ Gait and wheel speed follow the figure's speed up to a
+  limit, so a 25× demo walk doesn't flail. At high demo speeds the steps no longer match the
+  ground covered.
+- _Measured._ New tests: all three meshes stand on the ground within their footprints with
+  unit normals, only limbs and wheels animate, and each wheel turns about its own axle. The
+  gait stays still at rest and is frame-rate independent, cadence and roll are capped, and a
+  60 m jump in one second is rejected for a walker but accepted for a car. Checked in
+  headless Chromium with real Google walking and cycling routes.
 ## 39. A local model through Ollama, as a third planner provider behind the same model interface
 
 **Decision.** `MODEL_PROVIDER=ollama` runs the trip planner on a model served by a local
