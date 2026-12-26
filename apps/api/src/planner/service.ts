@@ -9,6 +9,7 @@ import type {
   PlanStep,
   PlanStreamEvent,
   PlanView,
+  PreferenceSetting,
   TripProposal,
 } from "@hariat/shared";
 import type { Geocoder } from "../chat/geocode";
@@ -17,6 +18,7 @@ import type { Matrix } from "../routing/matrix";
 import type { Router } from "../routing/types";
 import { addData, addText, checkGrounding, emptyEvidence, type Evidence } from "./grounding";
 import { isModelTimeout, type PlannerModel } from "./model";
+import { preferencesContext, preferenceUses } from "./preferences";
 import { PLANNER_PROMPT_VERSION, PLANNER_SYSTEM } from "./prompt";
 import type { PlannerSession, SessionStore } from "./session";
 import {
@@ -135,6 +137,8 @@ export interface PlannerDeps {
   model?: PlannerModel;
   /** Who plans, as the app names it: "Claude", "Ollama (qwen3:8b)". */
   plannedBy?: string;
+  /** The traveller's saved preferences, read at the start of each turn. */
+  loadPreferences?: () => Promise<PreferenceSetting[]>;
   sessions: SessionStore;
   /** The planner's place search (Google Places when configured, which knows opening hours). */
   geocode: Geocoder;
@@ -422,8 +426,21 @@ export function createPlanner(deps: PlannerDeps): Planner {
 
     try {
       if (req.here) session.registry.setHere(req.here);
+      // Read each turn, so a preference changed in the settings applies to the next message.
+      // Without them the turn goes on: they're a convenience, not a requirement.
+      const prefs = await (deps.loadPreferences?.() ?? Promise.resolve([])).catch(
+        (err: unknown) => {
+          console.warn(`saved preferences unavailable (${(err as Error).name})`);
+          return [] as PreferenceSetting[];
+        },
+      );
+      const prefUses = (plan: PlanView | undefined) => {
+        const uses = plan ? preferenceUses(prefs, plan) : [];
+        return uses.length ? { preferences: uses } : {};
+      };
       const context = [
         ...session.notes,
+        preferencesContext(prefs),
         req.here ? 'The traveller has shared their location: ref "here".' : null,
         // So "by 5" can be read as 17:00. In the message, not the system prompt, to keep it cacheable.
         req.utcOffsetMinutes !== undefined
@@ -543,6 +560,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
             ...(deps.plannedBy && { plannedBy: deps.plannedBy }),
             steps: steps.map(publicStep),
             ...(plan && { plan }),
+            ...prefUses(plan),
             ...(askLocation() && { askLocation: true }),
           };
         }
@@ -646,6 +664,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
             ...(deps.plannedBy && { plannedBy: deps.plannedBy }),
             steps: steps.map(publicStep),
             ...(plan && { plan }),
+            ...prefUses(plan),
             ...(clarification &&
               askLocation(outcomes.some((o) => o.success?.askLocation)) && { askLocation: true }),
             ...(clarification

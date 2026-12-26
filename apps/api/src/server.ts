@@ -6,6 +6,7 @@ import { createDbTraceSink } from "./chat/trace";
 import { loadConfig, loadDotEnv } from "./config";
 import { createDb } from "./db/client";
 import { createAnthropicModel, warmUpModel } from "./planner/model";
+import { createDbPreferenceStore } from "./preferences/store";
 import { createOllamaModel, warmUpOllama, type OllamaModelOptions } from "./planner/ollama";
 import { PLANNER_SYSTEM } from "./planner/prompt";
 import { TOOL_DEFINITIONS } from "./planner/tools";
@@ -100,6 +101,8 @@ const ollama: OllamaModelOptions = {
   ...(config.OLLAMA_THINK && { think: config.OLLAMA_THINK === "on" }),
 };
 
+const preferences = createDbPreferenceStore(database.db);
+
 const planner = createPlanner({
   model:
     config.MODEL_PROVIDER === "anthropic"
@@ -112,6 +115,7 @@ const planner = createPlanner({
         ? createOllamaModel(ollama)
         : undefined,
   plannedBy: config.MODEL_PROVIDER === "ollama" ? `Ollama (${config.OLLAMA_MODEL})` : "Claude",
+  loadPreferences: () => preferences.list(),
   sessions: new SessionStore({
     ttlMs: config.PLAN_SESSION_TTL_MS,
     maxSessions: config.PLAN_MAX_SESSIONS,
@@ -151,6 +155,9 @@ const app = createApp({
   routeRateLimit: { windowMs: config.ROUTE_RATE_WINDOW_MS, limit: config.ROUTE_RATE_LIMIT },
   trips: createDbTripStore(database.db),
   tripsRateLimit: { windowMs: config.TRIPS_RATE_WINDOW_MS, limit: config.TRIPS_RATE_LIMIT },
+  preferences,
+  // The settings panel is light use; it shares the saved trips' limit.
+  preferencesRateLimit: { windowMs: config.TRIPS_RATE_WINDOW_MS, limit: config.TRIPS_RATE_LIMIT },
   trustProxy: config.TRUST_PROXY_HOPS,
 });
 

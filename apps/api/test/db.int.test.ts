@@ -5,6 +5,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
+import { PreferenceSetting } from "@hariat/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDbTraceSink } from "../src/chat/trace";
 import { loadDotEnv } from "../src/config";
@@ -25,6 +26,7 @@ import {
   createDbTripSaver,
   DEMO_USER_EMAIL,
 } from "../src/planner/store";
+import { createDbPreferenceStore } from "../src/preferences/store";
 import { createDbTripStore } from "../src/trips/store";
 
 loadDotEnv();
@@ -508,5 +510,32 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
       [0, "planner_model", null, "ok", null],
       [1, "planner_tool", "geocode_place", "error", "upstream"],
     ]);
+  });
+
+  it("saves, replaces and deletes the demo user's preferences, restoring any already set", async () => {
+    const store = createDbPreferenceStore(database.db);
+    // The demo user may hold preferences set while trying the app: put them back after.
+    const before = await store.list();
+    try {
+      await store.set({ key: "fuel_type", value: "lpg" });
+      await store.set({ key: "fuel_type", value: "premium" });
+      await store.set({ key: "avoid_tolls", value: true });
+      const saved = await store.list();
+      expect(saved.filter((p) => p.key === "fuel_type")).toEqual([
+        expect.objectContaining({ key: "fuel_type", value: "premium" }),
+      ]);
+      expect(saved.map((p) => p.key)).toContain("avoid_tolls");
+
+      expect(await store.remove("fuel_type")).toBe(true);
+      expect(await store.remove("fuel_type")).toBe(false);
+      expect((await store.list()).some((p) => p.key === "fuel_type")).toBe(false);
+
+      expect(await store.clear()).toBeGreaterThanOrEqual(1);
+      expect(await store.list()).toEqual([]);
+    } finally {
+      await store.clear();
+      for (const p of before)
+        await store.set(PreferenceSetting.parse({ key: p.key, value: p.value }));
+    }
   });
 });

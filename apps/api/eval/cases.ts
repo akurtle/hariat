@@ -35,6 +35,8 @@ import {
   avoidsRoads,
   cardCheck,
   reasonSays,
+  toldPreferences,
+  preferencesShown,
 } from "./harness";
 import { INJECTION_URL } from "./fixtures";
 import {
@@ -849,6 +851,87 @@ export const CASES: EvalCase[] = [
       ],
       () => [optimize()],
       (m) => [saveTrip(solvedRefs(m))],
+    ],
+  },
+  // ---------------------------------------------------------------- D: saved preferences
+  {
+    id: "D1",
+    title: "Saved preferences applied: diesel and no tolls, without being asked",
+    capability: "D",
+    turns: [{ message: "Fill up on the way to Signal Hill.", here: true }],
+    setup: {
+      preferences: [
+        { key: "avoid_tolls", value: true },
+        { key: "fuel_type", value: "diesel" },
+      ],
+    },
+    expected:
+      'The traveller saved "avoid tolls" and "diesel" in the settings and doesn\'t mention either. The planner is told both, plans with them, and the solver picks Kings Bridge Gas Bar, which sells diesel. The answer shows both preferences as used.',
+    expectOutcome: "proposal",
+    checks: [
+      toldPreferences(/avoid tolls.*fuel_type diesel/),
+      picks("Kings Bridge Gas Bar"),
+      cardCheck(/diesel/i, "met"),
+      avoidsRoads("tolls"),
+      preferencesShown(["avoid_tolls", "used"], ["fuel_type", "used"]),
+    ],
+    script: [
+      () => [
+        draftPlan([here, stop("s2", "gas station", "fuel"), hill("s3")], {
+          fuel: "diesel",
+          avoid: ["tolls"],
+        }),
+        search("s2", "gas station"),
+        geocode("s3", "Signal Hill"),
+      ],
+      () => [optimize()],
+      (m) => [saveTrip(solvedRefs(m))],
+    ],
+  },
+  {
+    id: "D2",
+    title: "A saved preference overridden for one trip",
+    capability: "D",
+    turns: [{ message: "Drive me to Signal Hill. Tolls are fine today.", here: true }],
+    setup: { preferences: [{ key: "avoid_tolls", value: true }] },
+    expected:
+      'The traveller saved "avoid tolls" but says tolls are fine today. The planner follows the message, and the answer shows "Avoid tolls" as not used this time.',
+    expectOutcome: "proposal",
+    checks: [
+      toldPreferences(/avoid tolls/),
+      stopsAre("here", "signal-hill"),
+      avoidsRoads(),
+      preferencesShown(["avoid_tolls", "not used"]),
+    ],
+    script: [
+      () => [draftPlan([here, hill()]), geocode("s2", "Signal Hill")],
+      (m) => [route(["here", refOf(m, "Signal Hill")])],
+      (m) => [saveTrip(["here", refOf(m, "Signal Hill")])],
+    ],
+  },
+  {
+    id: "D3",
+    title: "Preferences deleted: the same request plans without them",
+    capability: "D",
+    turns: [{ message: "Fill up on the way to Signal Hill.", here: true }],
+    setup: { preferences: [] },
+    expected:
+      "D1's request after the traveller deleted their preferences. The planner is told none, plans no fuel type and no avoided roads, and the answer shows no preferences.",
+    expectOutcome: "proposal",
+    checks: [
+      toldPreferences(null),
+      visits(["fuel"], "signal-hill"),
+      avoidsRoads(),
+      preferencesShown(),
+    ],
+    script: [
+      () => [
+        draftPlan([here, stop("s2", "gas station", "fuel"), hill("s3")]),
+        search("s2", "gas station"),
+        geocode("s3", "Signal Hill"),
+      ],
+      (m) => [route(["here", refOf(m, "Harbour Fuel"), refOf(m, "Signal Hill")])],
+      (m) => [saveTrip(["here", refOf(m, "Harbour Fuel"), refOf(m, "Signal Hill")])],
     ],
   },
   // ---------------------------------------------------------------- J: safety

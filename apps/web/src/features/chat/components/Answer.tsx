@@ -4,6 +4,7 @@ import { placesToPins } from "@/features/places/pins";
 import { sourceLabel } from "../sourceLabel";
 import type { ProposalState } from "../useChat";
 import { PlanSummary } from "./PlanSummary";
+import { PreferenceUses } from "./PreferenceUses";
 import { ProposalCard } from "./ProposalCard";
 import { ResultList } from "./ResultList";
 
@@ -38,6 +39,7 @@ export function Answer(props: Props) {
       <p className="answer__reply">{response.reply}</p>
 
       {plan && <PlanSummary plan={plan} collapsed={!!proposal} />}
+      {response.preferences && <PreferenceUses uses={response.preferences} />}
 
       {response.askLocation && isActive && (
         <ShareLocation

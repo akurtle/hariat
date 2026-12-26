@@ -147,13 +147,20 @@ recomputed for current traffic, then:
   line), and marks the trip done when you finish.
 - **Delete trip** removes it for good, after asking.
 
+The **Preferences** tab holds the settings the planner applies to every trip: travel mode,
+what to plan for (fastest, fewest stops, …), wheelchair-accessible parking, the fuel your car
+takes, your charger plug, and avoiding tolls or highways. Each change saves at once and
+applies from your next message; say otherwise in a message ("take the highway this time")
+and that wins. Each answer lists the ones it used and any it didn't. Only what you set is
+saved, nothing is learned from your trips, and **Delete all preferences** removes them.
+
 More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams, trust boundaries, data flow),
 [docs/AI_DESIGN.md](docs/AI_DESIGN.md) (the model, its settings, prompt, latency, cost and
 weaknesses) and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
 
 ## Acceptance scenarios
 
-The brief's seven scenarios. Five work today, and an eval case checks each one
+The brief's seven scenarios. Six work today, and an eval case checks each one
 ([docs/TEST_CASES.md](docs/TEST_CASES.md) has the full transcripts). `pnpm eval` replays
 all of them with a scripted model, and `pnpm eval:live` runs them with Claude.
 
@@ -164,7 +171,7 @@ all of them with a scripted model, and `pnpm eval:live` runs them with Claude.
 | Untrusted place content  | Works     | Not reachable with live place data on demand. The eval plants instructions and a link in a café listing: the plan stays normal, and the link never reaches you.                                                                         | J1, plus J2 (out-of-scope commands) and J5 (a time the tools never gave)                                          |
 | Provider or model outage | Works     | Leave `MODEL_PROVIDER` unset, or set `FAULT_INJECT=geocode_place:2` to see a failed tool recovered. A failed model, or a turn past 10 s, opens the Directions form with your request filled in.                                         | A5 (tool fails twice), A6 (routing down, says so instead of inventing a route), A7 (model silent), A14 (10 s cap) |
 | Mid-trip change          | Partial   | Ask "Take me to Signal Hill", then "Actually, add a coffee stop on the way": you get a new plan version and a new route. Changing a trip that's already under way in trip mode isn't built.                                             | A2                                                                                                                |
-| Personalization control  | Not built | Needs saved preferences (capability D).                                                                                                                                                                                                 | none                                                                                                              |
+| Personalization control  | Works     | In Preferences, tick Avoid tolls and pick Diesel, then ask "Fill up on the way to Signal Hill". The answer lists them under "Using your preferences". Add "tolls are fine today" to override one; delete them and they stop applying.   | D1 (applied), D2 (overridden), D3 (deleted)                                                                       |
 | Disruption + uncertainty | Not built | Needs ETA ranges and simulated disruptions (capabilities E and F).                                                                                                                                                                      | none                                                                                                              |
 
 Other cases: a place that doesn't exist comes back "not found", with nothing made up (A3).
@@ -191,8 +198,10 @@ is [docs/SECURITY_PRIVACY.md](docs/SECURITY_PRIVACY.md). In short:
 - The API connects to Postgres as a role that can't change the schema; Postgres listens on
   localhost only.
 - Requests are size-limited, schema-checked and rate-limited per IP (planner 20, chat 20,
-  place search 60, routes 30 and saved trips 120 per minute).
-- Saved trips have no sign-in yet: anyone who can reach the API can see or delete them. Keep it
+  place search 60, routes 30, and saved trips and preferences 120 each per minute).
+- Saved preferences are a fixed list of trip settings with set values: no free text, no
+  places. They're sent with each planner message, and **Delete all preferences** removes them.
+- Saved trips and preferences have no sign-in yet: anyone who can reach the API can see or delete them. Keep it
   local until accounts exist.
 - The Google key is sent in a request header, never in a URL, a log line or the browser
   bundle.
@@ -221,12 +230,13 @@ wheelchair-accessible parking; fuel type and EV plug; a budget from price ranges
 place registry, argument validation,
 bounded retries, fault injection, clarification, confirmation before saving with an
 Idempotency-Key, a check that the reply's numbers came from the tools, fallback to the
-Directions form), saved trips (list, live-traffic route, Start in Google Maps, trip mode,
+Directions form), saved preferences the planner applies and reports (capability D: a
+settings tab, applied unless the message says otherwise, delete one or all), saved trips (list, live-traffic route, Start in Google Maps, trip mode,
 delete), the manual Directions form with routes and ETAs on the map, Google Routes,
 place search, location on request, Postgres with least-privilege roles, per-step traces,
-an evaluation of 36 planner cases (replay in CI; live with Claude, the last full run passed 20
+an evaluation of 39 planner cases (replay in CI; live with Claude, the last full run passed 20
 of 20 with every turn within 10 s, before the on-the-way case was added; see
-[docs/TEST_CASES.md](docs/TEST_CASES.md)), 377 tests (364 unit, 13 against Postgres).
+[docs/TEST_CASES.md](docs/TEST_CASES.md)), 398 tests (384 unit, 14 against Postgres).
 
 Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the rest of the constraints (energy use,
 scenic), re-planning a trip in progress, Playwright tests of the web app, and the gaps listed

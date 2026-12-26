@@ -206,7 +206,7 @@ export const NODES: ArchNode[] = [
     ...API,
     y: 252,
     h: 286,
-    what: "One turn is up to 8 model calls and their tool calls, 10 s in all, streamed to the browser as it goes. Claude proposes; the server checks every tool call and owns the data.",
+    what: "One turn is up to 8 model calls and their tool calls, 10 s in all, streamed to the browser as it goes. It starts by reading the traveller's saved preferences, which go to the model with the message and are checked against the plan afterwards. Claude proposes; the server checks every tool call and owns the data.",
     where: ["apps/api/src/planner"],
   },
   {

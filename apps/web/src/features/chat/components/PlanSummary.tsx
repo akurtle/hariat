@@ -1,4 +1,10 @@
-import type { EvConnector, FuelType, PlanView } from "@hariat/shared";
+import {
+  EV_CONNECTOR_LABELS as PLUG,
+  FUEL_TYPE_LABELS as FUEL,
+  OBJECTIVE_LABELS as OBJECTIVE,
+  TRAVEL_MODE_LABELS as MODE,
+  type PlanView,
+} from "@hariat/shared";
 
 const ROLE: Record<PlanView["slots"][number]["role"], string> = {
   origin: "From",
@@ -6,38 +12,12 @@ const ROLE: Record<PlanView["slots"][number]["role"], string> = {
   destination: "To",
 };
 
-const MODE: Record<PlanView["mode"], string> = { drive: "Drive", walk: "Walk", bicycle: "Cycle" };
-
 const kindLabel = (kind: string) =>
   kind === "pickup_dropoff"
     ? "pick-up or drop-off"
     : kind === "ev_charging"
       ? "EV charging"
       : kind.replace(/_/g, " ");
-
-const FUEL: Record<FuelType, string> = {
-  regular: "regular gas",
-  midgrade: "mid-grade gas",
-  premium: "premium gas",
-  diesel: "diesel",
-  e85: "E85",
-  lpg: "propane (LPG)",
-};
-const PLUG: Record<EvConnector, string> = {
-  ccs1: "CCS1",
-  ccs2: "CCS2",
-  chademo: "CHAdeMO",
-  j1772: "J1772",
-  type_2: "Type 2",
-  nacs: "NACS (Tesla)",
-};
-
-const OBJECTIVE: Record<Exclude<PlanView["objective"], "fastest">, string> = {
-  fewest_stops: "Fewest stops",
-  lowest_fuel: "Lowest fuel (least driving)",
-  accessible: "Most accessible",
-  balanced: "Balance time and distance",
-};
 
 /** Currencies written with a plain "$", as the card's budget check writes them. */
 const DOLLARS = new Set(["CAD", "USD", "AUD", "NZD"]);

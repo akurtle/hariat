@@ -1332,3 +1332,68 @@ same value, or Ollama reloads the model on the first turn. What each model did, 
   model is good enough.
 - _No cost or cache numbers._ Ollama runs cost nothing per token, so the eval shows no cost,
   and cache rows read 0.
+
+## 40. Saved preferences: set explicitly in the app, applied by the model, checked by code
+
+**Decision.** The traveller can save trip settings in a new **Preferences** tab, and the
+planner applies them to every trip:
+
+- **What can be saved** is a fixed list, each value from an enum: default travel mode,
+  objective, wheelchair-accessible parking (prefer or must), the fuel the car takes, the
+  charger plug, avoid tolls, avoid highways. Turning a setting off deletes it.
+- **Where it lives:** the `preferences` table that was already in the schema (one row per
+  key, `source = 'explicit'` enforced by a CHECK), owned by the demo user like saved trips.
+  `GET /api/preferences`, `PUT` and `DELETE /api/preferences/:key`, and `DELETE
+  /api/preferences` for "Delete all". The `PUT` body is `{ "value": … }` and nothing else.
+- **How the planner gets them:** read at the start of every turn and added to the
+  traveller's message as one line, in the plan's own field names ("avoid tolls (driving);
+  fuel_type diesel, must (with a fuel stop)"). A prompt rule (planner-v12) says to write
+  each into the plan where it fits the trip, unless the traveller says otherwise in the
+  conversation.
+- **How it's checked:** after the turn, code compares the plan with the saved preferences.
+  The answer lists those that apply to this trip (fuel type only with a fuel stop, avoid and
+  parking only when driving, lowest fuel only when driving) as "Using your preferences" or
+  "Not used this time".
+- **If they can't be read** (database down), the turn plans without them and logs it.
+
+**Why.**
+
+- _Explicit only, as the plan said._ Nothing is inferred from trips, and nothing sensitive is
+  kept: enum values, no free text, no places. "Home" and "work" were in the original key
+  list and are left out: they're precise locations.
+- _The model applies them because only it can read an override._ "Tolls are fine today"
+  needs language understanding. If code forced preferences into the plan, the traveller
+  couldn't override one by saying so; if the model alone handled them, a dropped preference
+  would vanish silently. So the model writes the plan and code reports what it did with each
+  preference.
+- _Read every turn, not cached in the session,_ so a change or a delete in the settings
+  applies to the very next message. One indexed query a turn.
+- _All of them, every turn, rather than only the relevant ones._ The plan wanted retrieval
+  filtered by the request, but relevance depends on the plan (is there a fuel stop?), which
+  doesn't exist until the model writes it. With seven short enum values, sending all of
+  them costs a few tokens; the relevance filter applies to what the traveller is shown.
+- _In the message, not the system prompt,_ so the cached prefix stays the same for everyone.
+
+**Measured.** Replay eval 39 of 39, with three new cases:
+
+- D1: "avoid tolls" and "diesel" saved, request mentions neither. The model is told both,
+  the solver picks the station with diesel, the route avoids tolls, and both show as used.
+- D2: "avoid tolls" saved, request says tolls are fine today. The plan doesn't avoid them and
+  the answer shows "Avoid tolls" as not used.
+- D3: the same request as D1 with nothing saved: no preferences sent or shown.
+
+Unit tests cover the API (keys and values validated, extra body fields rejected, 404 and 503),
+the relevance and used rules, and a turn that stops using a preference once it's deleted. A
+Postgres test runs the store as the app role, restoring any preferences already saved.
+Checked in the browser: setting, deleting one and deleting all. Not run with a live model
+(no API credit), so whether Claude follows the rule is unmeasured.
+
+**Trade-offs.**
+
+- _The model can still ignore one._ The check makes that visible ("Not used this time"), but
+  it doesn't tell an override the traveller asked for from one the model dropped.
+- _No "always do this" from the chat._ The plan had the model propose a preference
+  ("always avoid tolls") for the traveller to confirm. That needs a ninth tool and a confirm
+  step; the settings tab is the only way to save one for now.
+- _Shared by everyone who can reach the API,_ like saved trips, until sign-in exists.
+- _`last_used_at` isn't updated._ The column exists; nothing writes it yet.
