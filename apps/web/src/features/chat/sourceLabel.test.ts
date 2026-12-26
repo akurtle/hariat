@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlanStep } from "@hariat/shared";
-import { sourceLabel } from "./sourceLabel";
+import { modelName, sourceLabel } from "./sourceLabel";
 
 const place = (provider: "google" | "photon") => ({
   ref: "p1",
@@ -63,5 +63,13 @@ describe("sourceLabel", () => {
     const label = sourceLabel({ source: "fallback", fallbackReason, steps: [] });
     expect(label).toMatch(pattern);
     expect(label).not.toMatch(/Planned by/);
+  });
+});
+
+describe("modelName", () => {
+  it("names the model in the step list by provider, never assuming Claude", () => {
+    expect(modelName("Ollama (qwen3:4b)")).toBe("Ollama");
+    expect(modelName("Claude")).toBe("Claude");
+    expect(modelName(undefined)).toBe("Model");
   });
 });

@@ -362,6 +362,8 @@ export function createPlanner(deps: PlannerDeps): Planner {
       reply: FALLBACK_REPLY[reason],
       source: "fallback",
       fallbackReason: reason,
+      // So the step list can name the model that failed.
+      ...(deps.model && deps.plannedBy && { plannedBy: deps.plannedBy }),
       steps: steps.map(publicStep),
       prefill: queries,
     };

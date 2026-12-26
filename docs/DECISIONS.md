@@ -1386,7 +1386,8 @@ Unit tests cover the API (keys and values validated, extra body fields rejected,
 the relevance and used rules, and a turn that stops using a preference once it's deleted. A
 Postgres test runs the store as the app role, restoring any preferences already saved.
 Checked in the browser: setting, deleting one and deleting all. Not run with a live model
-(no API credit), so whether Claude follows the rule is unmeasured.
+(no API credit), so whether Claude follows the rule is unmeasured. Run since on a local model:
+see 41.
 
 **Trade-offs.**
 
@@ -1398,7 +1399,56 @@ Checked in the browser: setting, deleting one and deleting all. Not run with a l
 - _Shared by everyone who can reach the API,_ like saved trips, until sign-in exists.
 - _`last_used_at` isn't updated._ The column exists; nothing writes it yet.
 
-## 41. Routes are reused for five minutes at most, and settings live in one place
+## 41. Running the planner on a small local model: what fails, and three fixes
+
+**What was run.** D1 to D3 and one chat turn ("Take me to Signal Hill", avoid tolls saved) on
+Ollama with qwen3:4b, thinking on, `PLAN_MAX_STEPS=8`, a 240 s turn deadline.
+
+- _Preferences:_ the model followed the planner-v12 rule every time. D1 put avoid tolls and
+  diesel (must) in the plan without being asked; D2 ("tolls are fine today") left tolls out;
+  D3 (nothing saved) had neither. The chat turn's answer showed "Avoid tolls" as used.
+- _Turns:_ D3 planned the whole trip but took 131 s. D1 ran out of steps (8) one call before
+  saving; D2 hit the 240 s deadline. Each model call took 5 to 75 s.
+
+**Why steps fail.** The step list shows each tool call the server rejected. They are the
+server's checks working, on a model that breaks rules Claude follows:
+
+- `plan_required`: looked a place up before writing the plan (the prompt says plan first).
+- `invalid_plan` / `invalid_args`: a required field left out (`summary`, `order_rules`), a
+  route with one stop, a destination marked optional. With Claude the tool schemas are
+  strict, so the API won't send such a call; Ollama has no strict mode, so validation is the
+  only check.
+- `unknown_ref`: a place ref the model made up. `plan_mismatch`: searched for "here".
+
+Each rejection costs a model call, and a small model makes one call a step where Claude
+batches several, so 8 steps run out.
+
+**Decision.**
+
+1. _`order_rules` defaults to an empty list._ It's still required in the tool schema, so
+   Claude's strict schema and its speed don't change (an optional property slowed every
+   call by about 0.8 s, see 32); only a model without strict tools is spared a failed call
+   for leaving it out. The other required fields stay required: a missing summary or
+   destination is a real gap in the plan, not a missing empty list.
+2. _The step list names the model that ran._ It said "Claude" for every model step; it now
+   takes the name from `plannedBy` ("Ollama" for "Ollama (qwen3:4b)"). A fallback answer
+   carries `plannedBy` too, so the step list of a failed turn names the model that failed.
+   `plannedBy` is left out when no model is configured.
+3. _Guidance, not new defaults:_ README and `.env.example` say to raise the timeouts and
+   `PLAN_MAX_STEPS` (16) for a local model. The defaults stay tuned to Claude and the brief's
+   10 s.
+
+**Trade-offs.**
+
+- _Not made to pass._ A 4B model still takes minutes a turn and wastes steps; the turn budget
+  can't be met locally on this machine. Bigger models (qwen3:8b and up) should fail less;
+  not measured.
+- _More defaults would hide more mistakes._ Defaulting `summary` or the destination would let
+  a wrong plan through; the server keeps rejecting it and the model gets a message to fix it.
+- _`OLLAMA_THINK=off` is not measured_ on these cases: faster per call, possibly more
+  rejected calls.
+
+## 42. Routes are reused for five minutes at most, and settings live in one place
 
 **Decision.** Four changes from a review of the whole code base:
 
