@@ -208,12 +208,51 @@ is [docs/SECURITY_PRIVACY.md](docs/SECURITY_PRIVACY.md). In short:
 - Secrets live only in `.env`, which git ignores. Only `VITE_*` settings reach the browser,
   and none of them are secret.
 
+## What I designed, built and checked myself
+
+Claude Code wrote most of the code (see [AI coding tools used](#ai-coding-tools-used)). My part
+was deciding what to build and how it should behave, reviewing each change, and checking it in
+the running app.
+
+**Designed**
+
+- The scope: capability A (required) plus B, I and J, then D. C, E, F, G and H were left out
+  to keep the planner's guarantees solid within five days.
+  <!-- TODO: one line on why this mix, in your words -->
+- The planner's safety rules: the model never sees coordinates and can only use places a tool
+  returned; numbers in a reply must come from a tool; saving a trip needs the user's Confirm.
+  <!-- TODO: confirm these were your calls, or reword -->
+- Running the planner on a local model (Ollama) as well as Claude, so it works with no API key
+  and the conversation stays on the machine.
+- Saved preferences set only in a settings tab, never inferred from trips, with "home" and
+  "work" left out because they're exact locations.
+- A rule for the work itself: every architecture change gets an entry in
+  [docs/DECISIONS.md](docs/DECISIONS.md) with the reasons and the trade-offs.
+  <!-- TODO: anything else you designed (DEVELOPMENT_PLAN, data model, UI layout) -->
+
+**Built**
+
+- <!-- TODO: code you wrote or changed by hand, e.g. the Ollama context-window setting
+  (`OLLAMA_NUM_CTX`) -->
+
+**Checked**
+
+- I reviewed every pull request before merging it (#1 to #14).
+- I used the app in the browser after each feature, and fixed what I found:
+  - When the API credit ran out, the fallback said the planner "didn't respond", which wasn't
+    what happened. It now says the planner is unavailable.
+  - On Ollama, the step list labelled every model call "Claude" and showed failed steps. That
+    led to the model name being shown, one rule being relaxed for models without strict tool
+    schemas, and [DECISIONS 41](docs/DECISIONS.md).
+- I ran the planner on qwen3:4b on my own machine, including the 39 eval cases. <!-- TODO: add the pass rate once the Ollama run is in -->
+  <!-- TODO: anything else you checked by hand: a phone, location denied, Postgres roles -->
+
 ## AI coding tools used
 
 - **Claude Code** (Anthropic), in VS Code, with the Claude Opus 5.5 model. Used for most of the
   code, tests, eval cases and docs, and to run the checks: typecheck, lint, format, tests,
   evals and a secret scan before each commit. Commits made with it end with a
-  `Co-Authored-By: Claude` line, which 28 of the 33 commits on `main` have.
+  `Co-Authored-By: Claude` line, which 34 of the 39 commits on `main` have (merges not counted).
 - **gstack's `/browse` skill**: a headless Chromium driven from Claude Code, used to click
   through the web app and take screenshots when checking UI changes.
 
