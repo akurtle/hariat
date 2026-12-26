@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { FallbackReason, ParseSource } from "@hariat/shared";
 import { z } from "zod";
+import { FALLBACK_BETA, type Effort } from "../ai/anthropic";
 
 export interface ParsedRequest {
   reply: string;
@@ -24,7 +25,7 @@ export interface BasicParseOptions {
 
 export interface AiParserOptions extends BasicParseOptions {
   model: string;
-  effort: "low" | "medium" | "high" | "xhigh" | "max";
+  effort: Effort;
   maxTokens: number;
   timeoutMs: number;
 }
@@ -100,7 +101,7 @@ export function createAiParser(opts: AiParserOptions): Parser {
         // Thinking is always on for current models; effort sets how much.
         output_config: { effort: opts.effort, format: betaZodOutputFormat(Intent) },
         // If a safety classifier declines, the API retries on its recommended fallback model.
-        betas: ["server-side-fallback-2026-07-01"],
+        betas: [FALLBACK_BETA],
         fallbacks: "default",
         system,
         messages: [{ role: "user", content: `${context}New message: ${message}` }],

@@ -1,9 +1,9 @@
-import type {
-  EvConnector,
-  FuelType,
-  TravelMode,
-  TripConstraints,
-  TripObjective,
+import {
+  EV_CONNECTOR_LABELS,
+  FUEL_TYPE_LABELS,
+  type TravelMode,
+  type TripConstraints,
+  type TripObjective,
 } from "@hariat/shared";
 import type { PlaceRequirement } from "./solve";
 
@@ -13,24 +13,6 @@ import type { PlaceRequirement } from "./solve";
  * data: true, false, or undefined when the provider didn't say. The solver, the
  * card's checks and the relax options all work from this list (DECISIONS 36).
  */
-
-export const FUEL_LABEL: Record<FuelType, string> = {
-  regular: "regular gas",
-  midgrade: "mid-grade gas",
-  premium: "premium gas",
-  diesel: "diesel",
-  e85: "E85",
-  lpg: "propane (LPG)",
-};
-
-export const PLUG_LABEL: Record<EvConnector, string> = {
-  ccs1: "CCS1",
-  ccs2: "CCS2",
-  chademo: "CHAdeMO",
-  j1772: "J1772",
-  type_2: "Type 2",
-  nacs: "NACS (Tesla)",
-};
 
 const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 
@@ -85,7 +67,7 @@ export function requirementsOf(
   }
   if (c.fuel_type) {
     const fuel = c.fuel_type.type;
-    const name = FUEL_LABEL[fuel];
+    const name = FUEL_TYPE_LABELS[fuel];
     out.push({
       id: "fuel_type",
       strength: c.fuel_type.strength,
@@ -101,7 +83,7 @@ export function requirementsOf(
   }
   if (c.ev_connector) {
     const plug = c.ev_connector.type;
-    const name = `${PLUG_LABEL[plug]} charging`;
+    const name = `${EV_CONNECTOR_LABELS[plug]} charging`;
     out.push({
       id: "ev_connector",
       strength: c.ev_connector.strength,

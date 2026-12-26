@@ -27,19 +27,25 @@ export const config = {
     /** Accept a position the browser already has if it's this recent. */
     maxAgeMs: parseNumber("VITE_LOCATION_MAX_AGE_MS", env.VITE_LOCATION_MAX_AGE_MS, 60_000),
     /** How long a location message stays up. */
-    messageMs: 8_000,
+    messageMs: parseNumber("VITE_LOCATION_MESSAGE_MS", env.VITE_LOCATION_MESSAGE_MS, 8_000),
+    /** In trip mode, accept a fix the browser already has if it's this recent. */
+    watchMaxAgeMs: parseNumber(
+      "VITE_LOCATION_WATCH_MAX_AGE_MS",
+      env.VITE_LOCATION_WATCH_MAX_AGE_MS,
+      5_000,
+    ),
   },
   directions: {
     /** Pause after typing before the From/To fields search (keeps geocoder use fair). */
     suggestDelayMs: parseNumber("VITE_SUGGEST_DELAY_MS", env.VITE_SUGGEST_DELAY_MS, 350),
     /** Covers the API's geocoder budget. */
-    searchTimeoutMs: 8_000,
+    searchTimeoutMs: parseNumber("VITE_SEARCH_TIMEOUT_MS", env.VITE_SEARCH_TIMEOUT_MS, 8_000),
     /** Covers the API's Routes budget. */
-    routeTimeoutMs: 10_000,
+    routeTimeoutMs: parseNumber("VITE_ROUTE_TIMEOUT_MS", env.VITE_ROUTE_TIMEOUT_MS, 10_000),
   },
   trips: {
     /** Saved-trip reads and writes are quick database calls. */
-    timeoutMs: 8_000,
+    timeoutMs: parseNumber("VITE_TRIPS_TIMEOUT_MS", env.VITE_TRIPS_TIMEOUT_MS, 8_000),
     /** In trip mode, a stop counts as reached within this distance. */
     arriveRadiusM: parseNumber("VITE_ARRIVE_RADIUS_M", env.VITE_ARRIVE_RADIUS_M, 75),
     /** In trip mode, how often the remaining route is refreshed from your position. */
@@ -56,4 +62,6 @@ export const config = {
   },
   /** Longer than the planner's whole-turn limit (PLAN_TURN_DEADLINE_MS, 10 s), so the API answers first. */
   chatTimeoutMs: parseNumber("VITE_CHAT_TIMEOUT_MS", env.VITE_CHAT_TIMEOUT_MS, 20_000),
+  /** Confirming or rejecting a proposed trip: one database write. */
+  confirmTimeoutMs: parseNumber("VITE_CONFIRM_TIMEOUT_MS", env.VITE_CONFIRM_TIMEOUT_MS, 10_000),
 } as const;

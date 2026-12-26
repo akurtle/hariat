@@ -15,6 +15,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig, loadDotEnv } from "../src/config";
 import { createAnthropicModel, warmUpModel, type WarmUpResult } from "../src/planner/model";
+import { plannerOptions } from "../src/planner/options";
 import { PLANNER_PROMPT_VERSION, PLANNER_SYSTEM } from "../src/planner/prompt";
 import { createOllamaModel, warmUpOllama } from "../src/planner/ollama";
 import { TOOL_DEFINITIONS } from "../src/planner/tools";
@@ -51,13 +52,7 @@ async function main() {
     model = ollama ? `ollama:${config.OLLAMA_MODEL}` : config.AI_MODEL;
     if (!ollama) effort = config.AI_EFFORT;
     // The planner's limits as the app runs them, from .env; FAULT_INJECT is never used here.
-    const live = {
-      maxSteps: config.PLAN_MAX_STEPS,
-      modelTimeoutMs: config.AI_TIMEOUT_MS,
-      turnDeadlineMs: config.PLAN_TURN_DEADLINE_MS,
-      toolAttempts: config.PLAN_TOOL_ATTEMPTS,
-      toolRetryDelayMs: config.PLAN_TOOL_RETRY_DELAY_MS,
-    };
+    const live = { ...plannerOptions(config), faults: {} };
     options = { ...options, ...live };
     const ollamaOptions = {
       baseUrl: config.OLLAMA_BASE_URL,
@@ -79,13 +74,14 @@ async function main() {
     };
     // The API warms the model at start-up (DECISIONS 29); a live run starts the same way.
     if (ollama) {
-      const r = await warmUpOllama(ollamaOptions);
+      const r = await warmUpOllama(ollamaOptions, config.OLLAMA_WARMUP_TIMEOUT_MS);
       console.log(`warm-up: ${config.OLLAMA_MODEL} loaded in ${r.ms} ms`);
     } else if (config.PLAN_WARMUP === "on") {
       warmUp = await warmUpModel(
         { model, effort: config.AI_EFFORT, maxTokens: config.PLAN_MAX_TOKENS },
         PLANNER_SYSTEM,
         TOOL_DEFINITIONS,
+        config.PLAN_WARMUP_TIMEOUT_MS,
       );
       console.log(`warm-up: ${warmUp.ms} ms, cache write ${warmUp.cacheWriteTokens} tokens`);
     }

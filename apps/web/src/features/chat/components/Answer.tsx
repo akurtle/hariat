@@ -33,6 +33,7 @@ interface Props {
 export function Answer(props: Props) {
   const { response, isActive, selectedKey, onSelect, onChoose, proposalState } = props;
   const { clarification, proposal, prefill, plan, infeasible } = response;
+  const optionPins = placesToPins(clarification?.options ?? []);
 
   return (
     <div className={`answer${isActive ? "" : " answer--past"}`}>
@@ -51,11 +52,11 @@ export function Answer(props: Props) {
 
       {clarification && clarification.options.length > 0 && (
         <ResultList
-          pins={placesToPins(clarification.options)}
+          pins={optionPins}
           selectedKey={isActive ? selectedKey : null}
           onSelect={(key) => {
             onSelect(key);
-            const option = clarification.options[Number(key.split(":")[1])];
+            const option = clarification.options[optionPins.findIndex((p) => p.key === key)];
             if (option) {
               onChoose(`${option.name}${option.address ? `, ${option.address}` : ""}`);
             }

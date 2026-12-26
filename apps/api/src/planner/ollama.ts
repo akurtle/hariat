@@ -283,7 +283,7 @@ export function createOllamaModel(opts: OllamaModelOptions): PlannerModel {
  */
 export async function warmUpOllama(
   opts: OllamaModelOptions,
-  timeoutMs = 120_000,
+  timeoutMs: number,
 ): Promise<{ ms: number }> {
   const started = performance.now();
   await post(

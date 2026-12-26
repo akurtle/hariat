@@ -92,7 +92,7 @@
 }
 
 .trip-status--active {
-  background: #e3f3f1;
+  background: var(--teal-wash);
   color: var(--teal);
 }
 
@@ -151,7 +151,7 @@
 }
 
 .trip-detail__delete {
-  color: #8c2340;
+  color: var(--raspberry-ink);
 }
 
 /* Trip mode */

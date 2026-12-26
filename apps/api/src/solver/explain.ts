@@ -1,9 +1,16 @@
-import type { ConstraintCheck, PlanInfeasible, TimelineStop, TripSolution } from "@hariat/shared";
-import { budgetStatus, isShopping, money, moneyRange, spendOf, type RouteTolls } from "./budget";
+import {
+  formatMoney,
+  type ConstraintCheck,
+  type PlanInfeasible,
+  type TimelineStop,
+  type TripSolution,
+} from "@hariat/shared";
+import { budgetStatus, isShopping, moneyRange, spendOf, type RouteTolls } from "./budget";
 import {
   accessibilityGaps,
   requirementAt,
   solve,
+  type Compared,
   type MustBroken,
   type Option,
   type SolveInput,
@@ -56,7 +63,7 @@ function budgetCheck(input: SolveInput, o: Option, route?: RouteTolls): Constrai
   const spend = spendOf(input, o.visits, route);
   if (!budget || !spend) return null;
   const cur = budget.currency;
-  const limit = money(budget.amount, cur);
+  const limit = formatMoney(budget.amount, cur);
   const party = budget.people > 1 ? ` for ${budget.people}` : "";
   const status = budgetStatus(budget, spend);
   const total = moneyRange(spend.low, spend.high, cur);
@@ -79,7 +86,7 @@ function budgetCheck(input: SolveInput, o: Option, route?: RouteTolls): Constrai
   if (parts.length === 0) parts.push("nothing with a price on this trip");
   if (spend.tolls?.kind === "none") parts.push("no tolls");
   if (spend.tolls?.kind === "priced" && spend.counted.length)
-    parts.push(`includes ${money(spend.tolls.amount, cur)} in tolls`);
+    parts.push(`includes ${formatMoney(spend.tolls.amount, cur)} in tolls`);
   if (spend.tolls?.kind === "unpriced") parts.push("tolls with no price");
   if (spend.notCounted.length) parts.push(`not counting what you buy at ${list(spend.notCounted)}`);
   return {
@@ -215,10 +222,14 @@ function objectiveReasons(
   input: SolveInput,
   best: Option,
   all: Option[],
-  considered: number,
+  compared: Compared,
   tz: number,
 ): string[] {
-  const of = `of ${considered} option${considered === 1 ? "" : "s"} compared`;
+  const { considered, truncated } = compared;
+  // Capped: the best of those compared, and the traveller is told there were others.
+  const of = truncated
+    ? `of the ${considered} options compared (there were more than I could check)`
+    : `of ${considered} option${considered === 1 ? "" : "s"} compared`;
   const arrives = `arrives ${clock(best.arriveMs, tz)}`;
   const feasible = all.filter((o) => o.mustBroken.length === 0);
   const fastest = [...feasible].sort((a, b) => a.arriveMs - b.arriveMs || a.cost - b.cost)[0];
@@ -270,11 +281,11 @@ export function reasonsFor(
   input: SolveInput,
   best: Option,
   all: Option[],
-  considered: number,
+  compared: Compared,
   tz: number,
 ): string[] {
   const reasons: string[] = [];
-  reasons.push(...objectiveReasons(input, best, all, considered, tz));
+  reasons.push(...objectiveReasons(input, best, all, compared, tz));
 
   input.stops.forEach((stop, stopIndex) => {
     if (stop.role !== "stop") return;
@@ -341,7 +352,7 @@ export function reasonsFor(
           );
           if (pricey.length)
             reasons.push(
-              `Passed over ${list(pricey.map((c) => c.name))}: more than your ${money(b.amount, b.currency)} budget by itself.`,
+              `Passed over ${list(pricey.map((c) => c.name))}: more than your ${formatMoney(b.amount, b.currency)} budget by itself.`,
             );
         }
       }
@@ -420,7 +431,7 @@ export function solutionOf(
   input: SolveInput,
   final: Option,
   reasons: string[],
-  considered: number,
+  compared: Compared,
   tz: number,
   /** The final route's tolls, for the budget; absent before the route is computed. */
   route?: RouteTolls,
@@ -431,12 +442,17 @@ export function solutionOf(
     checks: checksFor(input, final, tz, route),
     reasons,
     skipped: final.skipped.map((i) => input.stops[i]!.label),
-    considered,
+    considered: compared.considered,
   };
 }
 
 /** Round up to the next 5 minutes, for a deadline people would say out loud. */
 const roundUp5 = (ms: number) => Math.ceil(ms / 300_000) * 300_000;
+
+/** Each relaxed plan is solved again, so its search is capped lower than the first one. */
+const RELAX_MAX_OPTIONS = 5_000;
+/** Ways out offered at once: enough to choose from without reading a list. */
+const RELAX_OPTIONS_SHOWN = 4;
 
 /**
  * Why nothing fits, and what to relax. Each option is checked by solving again
@@ -447,6 +463,8 @@ export function infeasibleOf(
   nearest: Option | null,
   all: Option[],
   tz: number,
+  /** The search was capped, so an option nobody checked might have worked. */
+  truncated = false,
 ): PlanInfeasible {
   const reasons: string[] = [];
   if (!nearest) {
@@ -476,7 +494,7 @@ export function infeasibleOf(
       const b = input.budget;
       const cheapest = Math.min(...all.map((o) => spendOf(input, o.visits)?.low ?? Infinity));
       reasons.push(
-        `Even the cheapest choice of places comes to ${money(Math.round(cheapest), b.currency)}${b.people > 1 ? ` for ${b.people}` : ""}, over your ${money(b.amount, b.currency)}.`,
+        `Even the cheapest choice of places comes to ${formatMoney(Math.round(cheapest), b.currency)}${b.people > 1 ? ` for ${b.people}` : ""}, over your ${formatMoney(b.amount, b.currency)}.`,
       );
     }
     const req = input.requirements.find((r) => r.id === broken);
@@ -488,9 +506,11 @@ export function infeasibleOf(
     }
   }
 
+  if (truncated) reasons.push("There were more combinations than I could check.");
+
   const options: PlanInfeasible["options"] = [];
   const attempt = (change: Partial<SolveInput>) => {
-    const r = solve({ ...input, ...change, maxOptions: 5_000 });
+    const r = solve({ ...input, ...change, maxOptions: RELAX_MAX_OPTIONS });
     return r.status === "solved" ? r.best : null;
   };
 
@@ -543,7 +563,7 @@ export function infeasibleOf(
       const amount = Math.max(budget.amount + 1, need);
       if (attempt({ budget: { ...budget, amount } })) {
         const party = budget.people > 1 ? ` for ${budget.people}` : "";
-        const at = money(amount, budget.currency);
+        const at = formatMoney(amount, budget.currency);
         options.push({
           label: `Raise the budget to ${at}${party}`,
           message: `My budget can go up to ${at}${party}.`,
@@ -563,5 +583,5 @@ export function infeasibleOf(
       });
     }
   });
-  return { reasons, options: options.slice(0, 4) };
+  return { reasons, options: options.slice(0, RELAX_OPTIONS_SHOWN) };
 }

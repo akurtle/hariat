@@ -3,6 +3,7 @@ import {
   FUEL_TYPE_LABELS as FUEL,
   OBJECTIVE_LABELS as OBJECTIVE,
   TRAVEL_MODE_LABELS as MODE,
+  formatMoney,
   type PlanView,
 } from "@hariat/shared";
 
@@ -18,9 +19,6 @@ const kindLabel = (kind: string) =>
     : kind === "ev_charging"
       ? "EV charging"
       : kind.replace(/_/g, " ");
-
-/** Currencies written with a plain "$", as the card's budget check writes them. */
-const DOLLARS = new Set(["CAD", "USD", "AUD", "NZD"]);
 
 /** Leaves out a detail that only repeats what was searched for ("pharmacy · pharmacy"). */
 const differs = (a: string | null | undefined, b: string | null) =>
@@ -49,8 +47,9 @@ function constraintsOf(plan: PlanView): string[] {
     out.push(`${PLUG[c.ev_connector.type]} charging (${c.ev_connector.strength})`);
   if (c.budget) {
     const { amount, currency, people, strength } = c.budget;
-    const sum = DOLLARS.has(currency) ? `$${amount}` : `${amount} ${currency}`;
-    out.push(`Budget ${sum}${people > 1 ? ` for ${people}` : ""} (${strength})`);
+    out.push(
+      `Budget ${formatMoney(amount, currency)}${people > 1 ? ` for ${people}` : ""} (${strength})`,
+    );
   }
   if (plan.order === "flexible") out.push("Any order");
   if (plan.objective !== "fastest") out.push(OBJECTIVE[plan.objective]);

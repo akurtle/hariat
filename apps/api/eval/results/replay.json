@@ -1,16 +1,19 @@
 {
   "mode": "replay",
   "model": "scripted",
-  "promptVersion": "planner-v12",
-  "startedAt": "2026-12-26T11:36:14.454Z",
-  "durationMs": 20061,
+  "promptVersion": "planner-v13",
+  "startedAt": "2026-12-26T12:50:21.909Z",
+  "durationMs": 20100,
   "options": {
     "maxSteps": 8,
     "modelTimeoutMs": 10000,
     "turnDeadlineMs": 10000,
+    "minModelCallMs": 1000,
     "toolAttempts": 2,
     "toolRetryDelayMs": 0,
     "proposalTtlMs": 900000,
+    "routeMaxAgeMs": 300000,
+    "minMoveM": 50,
     "faults": {},
     "maxSearches": 3,
     "maxWaitMinutes": 30,
@@ -95,7 +98,7 @@
       ],
       "turns": [
         {
-          "wallMs": 5,
+          "wallMs": 23,
           "modelCalls": 2,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -372,7 +375,7 @@
       ],
       "turns": [
         {
-          "wallMs": 0,
+          "wallMs": 1,
           "modelCalls": 2,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -382,7 +385,7 @@
           "outcome": "clarification"
         },
         {
-          "wallMs": 0,
+          "wallMs": 1,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -466,7 +469,7 @@
       ],
       "turns": [
         {
-          "wallMs": 3,
+          "wallMs": 7,
           "modelCalls": 4,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -617,7 +620,7 @@
       ],
       "turns": [
         {
-          "wallMs": 10007,
+          "wallMs": 10008,
           "modelCalls": 1,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -696,7 +699,7 @@
       ],
       "turns": [
         {
-          "wallMs": 10009,
+          "wallMs": 10008,
           "modelCalls": 2,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -1270,7 +1273,7 @@
       ],
       "turns": [
         {
-          "wallMs": 3,
+          "wallMs": 4,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -1448,7 +1451,7 @@
       ],
       "turns": [
         {
-          "wallMs": 0,
+          "wallMs": 1,
           "modelCalls": 2,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -1547,7 +1550,7 @@
       ],
       "turns": [
         {
-          "wallMs": 1,
+          "wallMs": 2,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -1631,7 +1634,7 @@
       ],
       "turns": [
         {
-          "wallMs": 0,
+          "wallMs": 1,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -2373,7 +2376,7 @@
       ],
       "turns": [
         {
-          "wallMs": 2,
+          "wallMs": 4,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -3036,7 +3039,7 @@
       ],
       "turns": [
         {
-          "wallMs": 0,
+          "wallMs": 1,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -3120,7 +3123,7 @@
       ],
       "turns": [
         {
-          "wallMs": 0,
+          "wallMs": 1,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -3361,7 +3364,7 @@
       ],
       "turns": [
         {
-          "wallMs": 1,
+          "wallMs": 0,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,

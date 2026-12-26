@@ -93,6 +93,8 @@ export function createDbTripSaver(db: Db): TripSaver {
           originLabel: origin.name,
           originLat: coarse.lat,
           originLng: coarse.lng,
+          objective: proposal.objective,
+          deadlineAt: proposal.deadlineAt ? new Date(proposal.deadlineAt) : null,
         })
         .returning({ id: trips.id });
       const tripId = trip!.id;

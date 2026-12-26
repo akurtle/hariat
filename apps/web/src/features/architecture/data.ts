@@ -2,6 +2,32 @@
 // parts connect, and what happens, step by step, in each user flow. Keep it in
 // step with the code and with docs/ARCHITECTURE.md (the long-form version).
 
+import { ROUTE_LIMITS } from "@hariat/shared";
+import { config } from "@/config/env";
+import { ACCURACY_FACTOR } from "@/features/trips/offRoute";
+import { SERVER_DEFAULTS } from "./serverDefaults";
+
+/** The settings the page quotes, in the units it quotes them in. */
+export const SERVER = {
+  steps: SERVER_DEFAULTS.PLAN_MAX_STEPS,
+  turnS: SERVER_DEFAULTS.PLAN_TURN_DEADLINE_MS / 1000,
+  proposalMin: SERVER_DEFAULTS.PLAN_PROPOSAL_TTL_MS / 60_000,
+  sessionH: SERVER_DEFAULTS.PLAN_SESSION_TTL_MS / 3_600_000,
+  sessions: SERVER_DEFAULTS.PLAN_MAX_SESSIONS,
+  plansPerMin: SERVER_DEFAULTS.PLAN_RATE_LIMIT,
+  searchesPerMin: SERVER_DEFAULTS.PLACES_RATE_LIMIT,
+  routesPerMin: SERVER_DEFAULTS.ROUTE_RATE_LIMIT,
+  tripCallsPerMin: SERVER_DEFAULTS.TRIPS_RATE_LIMIT,
+  duplicateM: SERVER_DEFAULTS.DUPLICATE_RADIUS_M,
+};
+export const TRIP = {
+  arriveM: config.trips.arriveRadiusM,
+  rerouteS: config.trips.rerouteMs / 1000,
+  offRouteM: config.trips.offRoute.thresholdM,
+  fixes: config.trips.offRoute.fixes,
+  minGapS: config.trips.offRoute.minGapMs / 1000,
+};
+
 export type LaneId = "browser" | "api" | "outside" | "database";
 /** Who a step belongs to in the step-by-step lanes: one per process or company. */
 export type ActorId = "browser" | "api" | "claude" | "google" | "osm" | "postgres";
@@ -120,7 +146,7 @@ export const NODES: ArchNode[] = [
   {
     id: "ui",
     label: "React app",
-    sub: "Ask · Directions · Trips",
+    sub: "Ask · Directions · Trips · Prefs",
     lane: "browser",
     actor: "browser",
     ...B,
@@ -155,7 +181,7 @@ export const NODES: ArchNode[] = [
     ...B,
     y: 672,
     h: 116,
-    what: "Runs while a saved trip is under way: ticks a stop off within 75 m, notices when you leave the route (3 fixes in a row over 50 m from it), and asks for a new route every 60 s, at each stop, and as soon as you're off route.",
+    what: `Runs while a saved trip is under way: ticks a stop off within ${TRIP.arriveM} m, notices when you leave the route (${TRIP.fixes} fixes in a row over ${TRIP.offRouteM} m from it), and asks for a new route every ${TRIP.rerouteS} s, at each stop, and as soon as you're off route.`,
     where: ["apps/web/src/features/trips/useTripRun.ts", "apps/web/src/features/trips/offRoute.ts"],
   },
 
@@ -206,7 +232,7 @@ export const NODES: ArchNode[] = [
     ...API,
     y: 252,
     h: 286,
-    what: "One turn is up to 8 model calls and their tool calls, 10 s in all, streamed to the browser as it goes. It starts by reading the traveller's saved preferences, which go to the model with the message and are checked against the plan afterwards. Claude proposes; the server checks every tool call and owns the data.",
+    what: `One turn is up to ${SERVER.steps} model calls and their tool calls, ${SERVER.turnS} s in all, streamed to the browser as it goes. It starts by reading the traveller's saved preferences, which go to the model with the message and are checked against the plan afterwards. Claude proposes; the server checks every tool call and owns the data.`,
     where: ["apps/api/src/planner"],
   },
   {
@@ -240,7 +266,7 @@ export const NODES: ArchNode[] = [
   {
     id: "sessions",
     label: "Sessions",
-    sub: "in memory · 1 h idle",
+    sub: `in memory · ${SERVER.sessionH} h idle`,
     lane: "api",
     actor: "api",
     parent: "planner",
@@ -248,13 +274,13 @@ export const NODES: ArchNode[] = [
     y: 460,
     w: CHIP.w,
     h: CHIP.h,
-    what: "Each conversation's messages, its place registry (p1, p2, here), its plan, cached routes and pending proposals. Kept in memory: at most 500, dropped after an hour idle, gone on restart.",
+    what: `Each conversation's messages, its place registry (p1, p2, here), its plan, cached routes and pending proposals. Kept in memory: at most ${SERVER.sessions}, dropped after ${SERVER.sessionH} h idle, gone on restart.`,
     where: ["apps/api/src/planner/session.ts"],
   },
   {
     id: "loop",
     label: "Tool loop",
-    sub: "≤ 8 model calls · 10 s",
+    sub: `≤ ${SERVER.steps} model calls · ${SERVER.turnS} s`,
     lane: "api",
     actor: "api",
     parent: "planner",
@@ -413,7 +439,7 @@ export const NODES: ArchNode[] = [
     y: 622,
     w: 216,
     h: 190,
-    what: "Saved trips (trips, trip_stops, trip_revisions), idempotency_keys and agent_traces. The API connects as hariat_app, which can change rows but not the schema; migrations run as a separate role. 13 tables, some for later features (preferences, disruptions, eval runs).",
+    what: "Saved trips (trips, trip_stops, trip_revisions), preferences, idempotency_keys and agent_traces. The API connects as hariat_app, which can change rows but not the schema; migrations run as a separate role. 13 tables, some for later features (sign-in, disruptions, eval runs).",
     where: ["apps/api/src/db/schema.ts", "apps/api/drizzle", "db/init"],
   },
 ];
@@ -512,10 +538,9 @@ export const FLOWS: Flow[] = [
         from: "gate",
         to: "gate",
         text: "Rate limit, size cap, strict Zod",
-        detail:
-          "20 turns a minute per IP. Unknown fields are rejected before the planner sees anything.",
+        detail: `${SERVER.plansPerMin} turns a minute per IP. Unknown fields are rejected before the planner sees anything.`,
       },
-      { from: "gate", to: "loop", text: "Start the turn: 10 s for all of it" },
+      { from: "gate", to: "loop", text: `Start the turn: ${SERVER.turnS} s for all of it` },
       {
         from: "loop",
         to: "sessions",
@@ -573,7 +598,11 @@ export const FLOWS: Flow[] = [
         detail:
           "Reused if this turn already computed it, so the card's numbers always match its stops.",
       },
-      { from: "tools", to: "sessions", text: "Pending proposal: 15 minutes to confirm" },
+      {
+        from: "tools",
+        to: "sessions",
+        text: `Pending proposal: ${SERVER.proposalMin} minutes to confirm`,
+      },
       {
         from: "loop",
         to: "check",
@@ -605,13 +634,13 @@ export const FLOWS: Flow[] = [
       {
         from: "gate",
         to: "gate",
-        text: "Size cap and Zod; the key must be 8–255 safe characters",
+        text: "Rate limit, size cap and Zod; the key must be 8–255 safe characters",
       },
       { from: "gate", to: "confirm", text: "Confirm" },
       {
         from: "confirm",
         to: "sessions",
-        text: "Find the proposal: still pending, under 15 minutes old?",
+        text: `Find the proposal: still pending, under ${SERVER.proposalMin} minutes old?`,
         detail: "Two presses in flight at once share a single save.",
       },
       {
@@ -640,21 +669,21 @@ export const FLOWS: Flow[] = [
         from: "ui",
         to: "gate",
         text: "POST /api/places/search as you type",
-        detail: "350 ms after you stop typing; 60 searches a minute per IP.",
+        detail: `${config.directions.suggestDelayMs} ms after you stop typing; ${SERVER.searchesPerMin} searches a minute per IP.`,
       },
       { from: "gate", to: "directions", text: "Search" },
       {
         from: "directions",
         to: "photon",
         text: "A box around the map centre, then worldwide",
-        detail: "Same-named places within 200 m are merged into one.",
+        detail: `Same-named places within ${SERVER.duplicateM} m are merged into one.`,
       },
       { from: "directions", to: "ui", text: "Suggestions" },
       {
         from: "ui",
         to: "gate",
-        text: "POST /api/route: 2–10 stops and a mode",
-        detail: "Drive, walk or bicycle. 30 routes a minute per IP.",
+        text: `POST /api/route: 2–${ROUTE_LIMITS.stopsMax} stops and a mode`,
+        detail: `Drive, walk or bicycle. ${SERVER.routesPerMin} routes a minute per IP.`,
       },
       { from: "gate", to: "directions", text: "Route" },
       {
@@ -700,19 +729,18 @@ export const FLOWS: Flow[] = [
         to: "run",
         text: "watchPosition: a fix every second or so, with its accuracy",
       },
-      { from: "run", to: "run", text: "Within 75 m of the next stop? Tick it off" },
+      { from: "run", to: "run", text: `Within ${TRIP.arriveM} m of the next stop? Tick it off` },
       {
         from: "run",
         to: "run",
-        text: "3 fixes in a row over 50 m from the line? Off route",
-        detail: "Or 1.5 × the fix's accuracy if that's wider, so one vague fix isn't a detour.",
+        text: `${TRIP.fixes} fixes in a row over ${TRIP.offRouteM} m from the line? Off route`,
+        detail: `Or ${ACCURACY_FACTOR} × the fix's accuracy if that's wider, so one vague fix isn't a detour.`,
       },
       {
         from: "run",
         to: "gate",
         text: "POST /api/route: from here through the stops left",
-        detail:
-          "Every 60 s, at each stop, and at once when off route (at least 15 s after the last one).",
+        detail: `Every ${TRIP.rerouteS} s, at each stop, and at once when off route (at least ${TRIP.minGapS} s after the last one).`,
       },
       { from: "gate", to: "directions", text: "Route" },
       { from: "directions", to: "routes", text: "computeRoutes" },
@@ -749,14 +777,13 @@ export const FLOWS: Flow[] = [
       {
         from: "sessions",
         to: "sessions",
-        text: "Each request sweeps sessions idle over an hour",
-        detail:
-          "At 500 sessions, the least recently used idle one goes first. All of them are lost on restart, by design.",
+        text: `Each request sweeps sessions idle over ${SERVER.sessionH} h`,
+        detail: `At ${SERVER.sessions} sessions, the least recently used idle one goes first. All of them are lost on restart, by design.`,
       },
       {
         from: "sessions",
         to: "sessions",
-        text: "A proposal older than 15 minutes turns expired when it's next read",
+        text: `A proposal older than ${SERVER.proposalMin} minutes turns expired when it's next read`,
       },
       { from: "gate", to: "gate", text: "Rate-limit windows roll every 60 s, per IP" },
       {

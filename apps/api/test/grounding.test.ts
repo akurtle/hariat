@@ -63,6 +63,12 @@ describe("grounding: reading numbers", () => {
     ]);
   });
 
+  it("reads money in any currency, by symbol, word or code", () => {
+    for (const price of ["£12", "€12", "12 EUR", "CAD 12", "12 pounds"]) {
+      expect(read(`Parking is ${price}.`), price).toEqual([{ unit: "money", value: 12 }]);
+    }
+  });
+
   it("ignores numbers without a unit", () => {
     expect(read("Two stops: 40 Water Street, then Route 1, option 3.")).toEqual([]);
   });
@@ -112,6 +118,13 @@ describe("grounding: checking a reply", () => {
       evidence(),
     );
     expect(r.ungrounded.map((q) => q.text)).toEqual(["40 minute", "25 km", "$8", "30%"]);
+  });
+
+  it("checks a price against the amounts the tools returned, in any currency", () => {
+    const ev = emptyEvidence();
+    addData(ev, { price: { currency: "GBP", low: 5, high: 10 } }, 0);
+    expect(checkGrounding("Lunch is £5 to £10.", ev).ungrounded).toEqual([]);
+    expect(checkGrounding("Lunch is £25.", ev).ungrounded).toHaveLength(1);
   });
 
   it("flags a clock time that matches nothing", () => {

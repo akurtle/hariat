@@ -90,7 +90,7 @@ export interface SolveInput {
   maxOptions?: number;
 }
 
-/** Soft-constraint costs, in minutes of travel they're worth. See DECISIONS.md 25. */
+/** Soft-constraint costs, in minutes of travel they're worth. See DECISIONS.md 26. */
 export const PENALTY = {
   latePerMinute: 3,
   detourPerMinute: 2,
@@ -146,22 +146,15 @@ export interface Option {
   cost: number;
 }
 
-export type SolveResult =
-  | {
-      status: "solved";
-      best: Option;
-      ranked: Option[];
-      all: Option[];
-      considered: number;
-      truncated: boolean;
-    }
-  | {
-      status: "infeasible";
-      nearest: Option | null;
-      all: Option[];
-      considered: number;
-      truncated: boolean;
-    };
+/** How much was compared, and whether the cap stopped the search before it saw everything. */
+export interface Compared {
+  considered: number;
+  truncated: boolean;
+}
+
+export type SolveResult = Compared & { all: Option[] } & (
+    { status: "solved"; best: Option } | { status: "infeasible"; nearest: Option | null }
+  );
 
 const minutes = (ms: number) => ms / 60_000;
 
@@ -389,13 +382,20 @@ function* fillings(input: SolveInput, order: number[]): Generator<Visit[]> {
   yield* walk(0);
 }
 
+/** Default cap on the complete options compared. */
+const MAX_OPTIONS = 50_000;
+
+const bitCount = (n: number) => n.toString(2).replaceAll("0", "").length;
+
 /**
  * Exhaustive search over optional-stop subsets × orders × candidates. Plans are
  * small (≤ 8 stops in between, a few candidates each), so this finishes in
- * milliseconds; maxOptions caps the rare large case and marks it truncated.
+ * milliseconds; maxOptions caps the rare large case and marks it truncated. The cap is
+ * shared between the ways to keep or skip the optional stops, smallest first, and what one
+ * doesn't use goes to the rest: a capped search has still tried keeping each stop.
  */
 export function solve(input: SolveInput): SolveResult {
-  const cap = input.maxOptions ?? 50_000;
+  const cap = input.maxOptions ?? MAX_OPTIONS;
   const middle = input.stops.map((s, i) => ({ s, i })).filter(({ s }) => s.role === "stop");
   const optional = middle.filter(({ s }) => !s.required).map(({ i }) => i);
   const required = middle.filter(({ s }) => s.required).map(({ i }) => i);
@@ -403,16 +403,21 @@ export function solve(input: SolveInput): SolveResult {
   const all: Option[] = [];
   let truncated = false;
 
-  outer: for (let mask = 0; mask < 1 << optional.length; mask++) {
+  // One mask per way to keep (1) or skip (0) each optional stop, fewest kept first.
+  const masks = Array.from({ length: 1 << optional.length }, (_, mask) => mask).sort(
+    (a, b) => bitCount(a) - bitCount(b) || a - b,
+  );
+  for (const [n, mask] of masks.entries()) {
+    const share = all.length + Math.ceil((cap - all.length) / (masks.length - n));
     const kept = optional.filter((_, b) => mask & (1 << b));
     const skipped = optional.filter((_, b) => !(mask & (1 << b)));
     // Plan order for the stops kept; orders() permutes them when the order is flexible.
     const included = [...required, ...kept].sort((a, b) => a - b);
-    for (const order of orders(input, included)) {
+    search: for (const order of orders(input, included)) {
       for (const visits of fillings(input, order)) {
-        if (all.length >= cap) {
+        if (all.length >= share) {
           truncated = true;
-          break outer;
+          break search;
         }
         const legs = legsFor(input, visits);
         if (legs) all.push(evaluate(input, visits, legs, skipped));
@@ -427,7 +432,6 @@ export function solve(input: SolveInput): SolveResult {
     return {
       status: "solved",
       best: feasible[0]!,
-      ranked: feasible.slice(0, 20),
       all,
       considered: all.length,
       truncated,
@@ -437,8 +441,3 @@ export function solve(input: SolveInput): SolveResult {
     [...all].sort((a, b) => a.mustBroken.length - b.mustBroken.length || byCost(a, b))[0] ?? null;
   return { status: "infeasible", nearest, all, considered: all.length, truncated };
 }
-
-/** Same visits in the same order? */
-export const sameRoute = (a: Option, b: Option) =>
-  a.visits.length === b.visits.length &&
-  a.visits.every((v, i) => v.candidate.ref === b.visits[i]!.candidate.ref);
