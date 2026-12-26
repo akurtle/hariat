@@ -251,6 +251,21 @@ Both fixes are in DECISIONS 28.
 - **Model choice not measured.** Opus at effort low was chosen, not compared. A smaller
   model might be faster and good enough, or might fail the ambiguous cases.
 
+## Running on a local model
+
+`MODEL_PROVIDER=ollama` runs the same planner on a model served by Ollama (default
+`qwen3:8b`), through an adapter that converts the messages and tool calls to Ollama's
+`/api/chat` and back (DECISIONS 39). Everything on the server side of the model interface is
+unchanged: the tools, the typed plan, argument validation, place refs, the solver, the
+grounding check and confirmation.
+
+What it loses: strict tool schemas (bad arguments are rejected by the server, but each costs
+a call to recover), prompt caching, effort, and the refusal fallback. A local model on a
+laptop is likely to need more than 10 s for a turn, so trying it means raising
+`AI_TIMEOUT_MS` and `PLAN_TURN_DEADLINE_MS`. The prompt was tuned on Claude. Nothing here has
+been measured on a real Ollama yet; `pnpm eval:live` with `MODEL_PROVIDER=ollama` runs the
+eval cases on it and saves the run to `eval/results/live-ollama.json`.
+
 ## Next
 
 1. A live rerun on the current prompt, with three samples a case, to get a pass rate and

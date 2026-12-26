@@ -2,10 +2,13 @@
  * Runs the evaluation and writes docs/TEST_CASES.md.
  *
  *   pnpm eval                 replay: scripted model, free, deterministic (also runs in CI)
- *   pnpm eval:live            live: Claude on every case that isn't replay-only (costs tokens)
+ *   pnpm eval:live            live: Claude on every case that isn't replay-only (costs tokens);
+ *                             with MODEL_PROVIDER=ollama, the local Ollama model instead (free)
  *   pnpm eval -- --case A1,B2 only these cases (the report is still rebuilt from saved runs)
  *
- * Each run is saved to eval/results/<mode>.json; the report shows the latest of each.
+ * Each run is saved to eval/results/<mode>.json; the report shows the latest of each. An Ollama
+ * run is saved to eval/results/live-ollama.json and printed, but kept out of the report, so
+ * TEST_CASES.md stays a record of the Claude planner.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -13,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { loadConfig, loadDotEnv } from "../src/config";
 import { createAnthropicModel, warmUpModel, type WarmUpResult } from "../src/planner/model";
 import { PLANNER_PROMPT_VERSION, PLANNER_SYSTEM } from "../src/planner/prompt";
+import { createOllamaModel, warmUpOllama } from "../src/planner/ollama";
 import { TOOL_DEFINITIONS } from "../src/planner/tools";
 import { CASES } from "./cases";
 import { EVAL_OPTIONS, runCase, type Mode, type RunOptions } from "./harness";
@@ -37,12 +41,15 @@ async function main() {
   let effort: string | undefined;
   let warmUp: WarmUpResult | undefined;
   let options: Record<string, unknown> = { ...EVAL_OPTIONS };
+  let ollama = false;
   if (mode === "live") {
     loadDotEnv();
     const config = loadConfig();
-    if (!process.env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY isn't set (see .env)");
-    model = config.AI_MODEL;
-    effort = config.AI_EFFORT;
+    ollama = config.MODEL_PROVIDER === "ollama";
+    if (!ollama && !process.env.ANTHROPIC_API_KEY)
+      throw new Error("ANTHROPIC_API_KEY isn't set (see .env)");
+    model = ollama ? `ollama:${config.OLLAMA_MODEL}` : config.AI_MODEL;
+    if (!ollama) effort = config.AI_EFFORT;
     // The planner's limits as the app runs them, from .env; FAULT_INJECT is never used here.
     const live = {
       maxSteps: config.PLAN_MAX_STEPS,
@@ -52,16 +59,29 @@ async function main() {
       toolRetryDelayMs: config.PLAN_TOOL_RETRY_DELAY_MS,
     };
     options = { ...options, ...live };
+    const ollamaOptions = {
+      baseUrl: config.OLLAMA_BASE_URL,
+      model: config.OLLAMA_MODEL,
+      maxTokens: config.PLAN_MAX_TOKENS,
+      keepAlive: config.OLLAMA_KEEP_ALIVE,
+      numCtx: config.OLLAMA_NUM_CTX,
+      ...(config.OLLAMA_THINK && { think: config.OLLAMA_THINK === "on" }),
+    };
     runOptions = {
-      model: createAnthropicModel({
-        model,
-        effort: config.AI_EFFORT,
-        maxTokens: config.PLAN_MAX_TOKENS,
-      }),
+      model: ollama
+        ? createOllamaModel(ollamaOptions)
+        : createAnthropicModel({
+            model,
+            effort: config.AI_EFFORT,
+            maxTokens: config.PLAN_MAX_TOKENS,
+          }),
       options: live,
     };
     // The API warms the model at start-up (DECISIONS 29); a live run starts the same way.
-    if (config.PLAN_WARMUP === "on") {
+    if (ollama) {
+      const r = await warmUpOllama(ollamaOptions);
+      console.log(`warm-up: ${config.OLLAMA_MODEL} loaded in ${r.ms} ms`);
+    } else if (config.PLAN_WARMUP === "on") {
       warmUp = await warmUpModel(
         { model, effort: config.AI_EFFORT, maxTokens: config.PLAN_MAX_TOKENS },
         PLANNER_SYSTEM,
@@ -100,7 +120,10 @@ async function main() {
   };
 
   // A partial run (--case) is printed but not saved, so the report always covers every case.
-  if (!only) {
+  if (!only && ollama) {
+    mkdirSync(RESULTS_DIR, { recursive: true });
+    writeFileSync(resolve(RESULTS_DIR, "live-ollama.json"), JSON.stringify(run, null, 2) + "\n");
+  } else if (!only) {
     mkdirSync(RESULTS_DIR, { recursive: true });
     writeFileSync(resolve(RESULTS_DIR, `${mode}.json`), JSON.stringify(run, null, 2) + "\n");
     const load = (m: Mode): EvalRun | undefined => {
@@ -117,7 +140,11 @@ async function main() {
         ? `; p50 ${(m.latencyP50 / 1000).toFixed(1)} s, p95 ${(m.latencyP95 / 1000).toFixed(1)} s` +
           (m.totalCost !== undefined ? `; about $${m.totalCost.toFixed(2)}` : "")
         : "") +
-      (only ? " (partial run: not saved)" : `\nwrote ${REPORT}`),
+      (only
+        ? " (partial run: not saved)"
+        : ollama
+          ? `\nwrote ${resolve(RESULTS_DIR, "live-ollama.json")} (not in the report)`
+          : `\nwrote ${REPORT}`),
   );
   process.exitCode = results.every((r) => r.pass) ? 0 : 1;
 }

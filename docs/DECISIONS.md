@@ -139,15 +139,16 @@ fallback when the AI times out (keeping what the user typed). Building it first 
 demo can't be fully broken by the model, and the orchestrator's routing step can reuse it.
 
 **Choices inside it.**
-- *Pick, don't guess.* Typed text alone is never routed; editing a chosen place un-chooses
+
+- _Pick, don't guess._ Typed text alone is never routed; editing a chosen place un-chooses
   it. Same rule the AI will follow: coordinates come only from the geocoder.
-- *POST for search.* What the user types stays out of URLs and access logs. Searches wait for
+- _POST for search._ What the user types stays out of URLs and access logs. Searches wait for
   a 350 ms pause and cancel the previous request, to keep public-geocoder use fair; the
   endpoint has its own rate limit (60 per minute).
-- *No stale numbers.* Every form change bumps a revision; a route shown is always for the
+- _No stale numbers._ Every form change bumps a revision; a route shown is always for the
   form as it is now, and a late answer for an older form is dropped.
-- *No auto-recompute.* Routes are fetched only on "Get route": each is a billed Routes call.
-- *Your location* is sent only when the user picks it as a stop, at full precision (the
+- _No auto-recompute._ Routes are fetched only on "Get route": each is a billed Routes call.
+- _Your location_ is sent only when the user picks it as a stop, at full precision (the
   route needs it), and isn't logged or stored.
 
 ## 14. The planner runs a manual tool loop on the server
@@ -659,12 +660,12 @@ claude-opus-5-5. A live eval run warms up first, as the API does.
 
 **Measured** (live eval, 18 cases, same prompt planner-v5):
 
-| | Before | After |
-|---|---|---|
-| Cases passed | 17 / 18 (A1 fell back on a cold start) | 18 / 18 |
-| Input read from the cache | 0% | 94% |
-| Cost per turn / whole run | $0.073 / $1.54 | $0.021 / $0.46 |
-| Turn latency p50 / p95 | 7.9 s / 10.0 s | 6.9 s / 8.8 s |
+|                           | Before                                 | After          |
+| ------------------------- | -------------------------------------- | -------------- |
+| Cases passed              | 17 / 18 (A1 fell back on a cold start) | 18 / 18        |
+| Input read from the cache | 0%                                     | 94%            |
+| Cost per turn / whole run | $0.073 / $1.54                         | $0.021 / $0.46 |
+| Turn latency p50 / p95    | 7.9 s / 10.0 s                         | 6.9 s / 8.8 s  |
 
 A separate check confirmed the warm-up's entry is the one real calls read. With a prompt
 never seen before, the warm-up wrote 5,237 tokens, and the next real request read all 5,237
@@ -1249,3 +1250,85 @@ short slow road. Not run live yet (API credit).
   searched, not of every road, so a different candidate pool can shift the balance.
 - _The entrance is checked only for the accessible objective._ There's no
   "accessible entrance: must" constraint yet; parking has one (DECISIONS 35).
+
+## 39. A local model through Ollama, as a third planner provider behind the same model interface
+
+**Decision.** `MODEL_PROVIDER=ollama` runs the trip planner on a model served by a local
+Ollama (`OLLAMA_BASE_URL`, `OLLAMA_MODEL`, default `qwen3:8b`). Claude stays the default AI
+provider, and switching between the two is one setting.
+
+- **An adapter, not a second planner.** `createOllamaModel` (`apps/api/src/planner/ollama.ts`)
+  implements the same `PlannerModel` function the Claude client does.
+  - It turns the planner's messages into Ollama's `/api/chat` format: `tool_use` blocks become
+    `tool_calls`, and each `tool_result` becomes a `tool` message named after its call.
+  - It turns Ollama's reply back into the assistant message the loop reads: tool calls become
+    `tool_use` blocks with generated ids, since Ollama has none.
+  - The tool loop, `draft_plan` checks, place refs, solver, numeric grounding check and
+    confirmation run unchanged.
+- **What Ollama doesn't have is dropped**: prompt caching, effort, the refusal fallback and
+  strict tool grammars. Thinking blocks from an earlier Claude turn aren't sent.
+- **Timeouts and errors map to the same fallbacks.** A call past its time is an
+  `OllamaError` with code `timeout`, which `isModelTimeout` treats like the Claude client's,
+  so the turn falls back with "took too long". Anything else (Ollama not running, a model
+  that isn't pulled) falls back with "unavailable".
+- **The warm-up loads the model** at start-up: a chat with no messages, with
+  `keep_alive` (default 30 min) so it stays loaded between turns.
+- **The app names who planned it.** `PlanResponse.plannedBy` ("Claude", "Ollama (qwen3:8b)")
+  replaces the label's fixed "Planned by Claude".
+- **`pnpm eval:live` follows the setting.** With Ollama the run is saved to
+  `eval/results/live-ollama.json` and printed, but kept out of `docs/TEST_CASES.md`, which
+  stays the Claude planner's record.
+- **Only the planner.** `/api/chat`, the older one-shot parser, stays on the basic parser
+  with Ollama.
+
+**Why.**
+
+- _A planner that runs with no account and no bill._ Claude needs API credit; the in-app
+  planner fell back for every turn when it ran out. A local model keeps the AI path
+  demonstrable, and the conversation never leaves the machine.
+- _The interface was already there._ The model sits behind one function so tests and the
+  eval can script it. A third implementation touches no planner logic, and every safety
+  control that matters is on the server side of that function: allow-listed tools, Zod
+  validation of every argument, the plan contract, place refs instead of coordinates, and
+  `save_trip` only proposing.
+- _The native API, not a compatibility layer._ `/api/chat` with tools is stable across
+  Ollama versions and its shape is small enough to test against a fake server.
+
+**Measured.** 11 adapter tests against a fake Ollama server: the message and tool
+translation both ways, string-encoded arguments, a cut-off reply, a missing model (404),
+Ollama not running, a timeout, a malformed reply, the warm-up, and one whole planner turn
+that ends in a proposal named "Ollama (qwen3:8b)" with no coordinates sent. The replay eval
+is unchanged.
+
+**Run against a real Ollama** (0.40, on CPU, no GPU). The first runs found a bug the fake
+server couldn't show. Ollama loaded the model with a 4,096-token context. The planner's system
+prompt and tools are about 5,400 tokens, and Ollama drops the overflow without an error. The
+model never saw some rules and tools: it searched before drafting a plan, then said
+`draft_plan` didn't exist. The adapter now sends `num_ctx` on every call and at warm-up
+(`OLLAMA_NUM_CTX`, default 16,384; config rejects values under 8,192). The warm-up uses the
+same value, or Ollama reloads the model on the first turn. What each model did, with the fix:
+
+- `llama3.2` (3B) wrote the tool's arguments as JSON text instead of calling the tool.
+- `qwen3:4b` with thinking off narrated its reasoning as the reply and called no tools.
+- `qwen3:4b` with thinking on (`OLLAMA_THINK=on`) completed turns. On "Take me from The
+  Rooms to Signal Hill" it drafted a plan, searched both places and asked which of five real
+  Signal Hill matches was meant. It broke the plan rules four times along the way and
+  recovered each time. The turn took about 2.5 minutes, at 10–25 s a call on this CPU, so
+  this ran with `AI_TIMEOUT_MS=120000`, `PLAN_TURN_DEADLINE_MS=240000` and
+  `VITE_CHAT_TIMEOUT_MS=270000`.
+- `FAULT_INJECT` (the recovery demo) derails a 4B model, so leave it off on Ollama.
+
+**Trade-offs.**
+
+- _Slower, and probably past 10 s._ A local model on a laptop usually takes several seconds
+  a call, and a trip takes 3 or more calls. With the default budget most turns would fall
+  back to the Directions form; `.env.example` says to raise `AI_TIMEOUT_MS` and
+  `PLAN_TURN_DEADLINE_MS` to try it, which gives up the brief's 10 s target.
+- _No strict tools._ Claude's arguments are constrained to the schema; a local model's
+  aren't. Bad arguments are still rejected before anything runs, but each one costs a model
+  call to recover, so expect more failed steps and turns that hit the step limit.
+- _Quality depends on the model._ The prompt was tuned on Claude (planner-v11). Small models
+  handle 8 tools and a typed plan poorly; the eval on Ollama is how to find out which
+  model is good enough.
+- _No cost or cache numbers._ Ollama runs cost nothing per token, so the eval shows no cost,
+  and cache rows read 0.

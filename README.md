@@ -14,7 +14,7 @@ Built for the Hariat Technologies Associate AI Engineer assessment (see [Status]
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Places and addresses                                 | **Real**: live OpenStreetMap data from the public Photon geocoder. The planner can use **Google Places** instead (`PLACES_PROVIDER=google`), which adds opening hours.                      |
 | Map                                                  | **Real**: OpenFreeMap vector tiles.                                                                                                                                                         |
-| Trip planning                                        | **Claude** (`claude-opus-5-5`) when `MODEL_PROVIDER=anthropic`, calling eight server-side tools. Without it, the planner says so and opens the Directions form with your request filled in. |
+| Trip planning                                        | **Claude** (`claude-opus-5-5`) with `MODEL_PROVIDER=anthropic`, or a local **Ollama** model with `MODEL_PROVIDER=ollama`, calling eight server tools. Otherwise, the Directions form opens. |
 | Stop durations                                       | **Estimates** from a fixed table (coffee 15 min, fuel 10 min, …), labelled as estimates.                                                                                                    |
 | Saved trips                                          | **Real** rows in Postgres, listed in the **Trips** tab, but owned by a shared **demo user** until sign-in exists.                                                                           |
 | Starting a trip                                      | **Google Maps** (real turn-by-turn), or **trip mode** in the app: real position and live re-routing, but arrival is judged by a 75 m radius and there's no voice guidance.                  |
@@ -40,6 +40,12 @@ To let Claude plan trips, set `MODEL_PROVIDER=anthropic` in `.env`, then run
 `ant auth login` (or set `ANTHROPIC_API_KEY`). Without it, the planner falls back to the
 Directions form. Planning also needs routing (below), and saving a confirmed trip needs Postgres.
 
+To plan with a local model instead, install [Ollama](https://ollama.com), run
+`ollama pull qwen3:8b` (or another model with tool calling, set as `OLLAMA_MODEL`), and set
+`MODEL_PROVIDER=ollama`. No key, and the conversation stays on your machine. A local model is
+usually slower than the 10 s turn budget, so raise `AI_TIMEOUT_MS` and `PLAN_TURN_DEADLINE_MS`
+(e.g. to 60000) to try it.
+
 To demo failed-tool recovery, set `FAULT_INJECT=geocode_place:2`: the first place search in
 each conversation fails twice (the retry is used up), and the step list under the answer shows
 the model recovering. `geocode_place:1` shows the retry alone.
@@ -58,7 +64,7 @@ Every setting is listed in [.env.example](.env.example) with its default.
 | `pnpm test`         | Unit and route tests (no database needed)                       |
 | `pnpm test:int`     | Database tests against the local Postgres, as the app role      |
 | `pnpm eval`         | Planner evaluation, scripted model; writes docs/TEST_CASES.md   |
-| `pnpm eval:live`    | The same cases with Claude (needs the key; costs a few dollars) |
+| `pnpm eval:live`    | The same cases live, on Claude (costs a few dollars) or Ollama. |
 | `pnpm lint`         | ESLint                                                          |
 | `pnpm format:check` | Prettier                                                        |
 | `pnpm typecheck`    | TypeScript in every package                                     |
@@ -211,7 +217,7 @@ and capability B phase 1: must/prefer constraints solved by code: deadline, deto
 hours via Google Places, optional stops, order, five objectives (fastest, fewest stops, lowest fuel, accessible,
 balanced), with explanations and
 relax options when nothing fits; stops searched along the route; tolls and highways avoided;
-wheelchair-accessible parking; fuel type and EV plug; a budget from price ranges and tolls;
+wheelchair-accessible parking; fuel type and EV plug; a budget from price ranges and tolls; the planner on a local Ollama model as an alternative to Claude;
 place registry, argument validation,
 bounded retries, fault injection, clarification, confirmation before saving with an
 Idempotency-Key, a check that the reply's numbers came from the tools, fallback to the
@@ -220,7 +226,7 @@ delete), the manual Directions form with routes and ETAs on the map, Google Rout
 place search, location on request, Postgres with least-privilege roles, per-step traces,
 an evaluation of 36 planner cases (replay in CI; live with Claude, the last full run passed 20
 of 20 with every turn within 10 s, before the on-the-way case was added; see
-[docs/TEST_CASES.md](docs/TEST_CASES.md)), 352 tests (339 unit, 13 against Postgres).
+[docs/TEST_CASES.md](docs/TEST_CASES.md)), 377 tests (364 unit, 13 against Postgres).
 
 Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the rest of the constraints (energy use,
 scenic), re-planning a trip in progress, Playwright tests of the web app, and the gaps listed

@@ -72,6 +72,7 @@ How this is enforced:
 | Service | Receives | When | Default |
 |---|---|---|---|
 | Anthropic (Claude) | Your planner messages, and the tool results: place names and addresses, route times and distances. **Not** your coordinates or any place coordinates. | Each planner turn, when `MODEL_PROVIDER=anthropic` | Off (`scripted`) |
+| Ollama | The same as Anthropic, sent to `OLLAMA_BASE_URL` instead. With the default `localhost` it never leaves the machine; pointing it at another host sends it there, unencrypted unless the URL is `https`. | Each planner turn, when `MODEL_PROVIDER=ollama` | Off (`scripted`) |
 | Google Places | Search text (e.g. "coffee") and a point to search near, which can be your location | Planner searches, when `PLACES_PROVIDER=google` | Off |
 | Google Routes / Route Matrix | The coordinates of every point routed, your location included when a route starts there | Routes, re-routes in trip mode, and the solver, when `ROUTING_PROVIDER=google` | Off |
 | Photon (komoot, OpenStreetMap) | Search text, and the map centre rounded to ~110 m | Place search | On |

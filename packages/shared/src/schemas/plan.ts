@@ -376,6 +376,8 @@ export interface PlanResponse {
   sessionId: string;
   reply: string;
   source: PlanSource;
+  /** With source "ai": the model that planned it, as the app names it ("Claude"). */
+  plannedBy?: string;
   fallbackReason?: FallbackReason | "deadline" | "step_limit";
   /**
    * The planner needs a starting point and the traveller hasn't shared their location:

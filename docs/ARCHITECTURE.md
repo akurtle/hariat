@@ -35,7 +35,7 @@ flowchart LR
   end
 
   DB[("PostgreSQL 16<br/>role hariat_app: DML only")]
-  ANT[("Anthropic API<br/>untrusted output")]
+  ANT[("Anthropic API, or a local Ollama<br/>untrusted output")]
   PH[("Photon geocoder<br/>OpenStreetMap data")]
   OFM[("OpenFreeMap<br/>map tiles")]
   GR[("Google Routes API<br/>computeRoutes")]
@@ -228,7 +228,7 @@ the places come from OpenStreetMap.
 | Data                    | Browser                    | API                          | Sent to                                   | Stored                                 |
 | ----------------------- | -------------------------- | ---------------------------- | ----------------------------------------- | -------------------------------------- |
 | Device location         | In memory, after a tap (or, if already allowed, a trip request with no start); watched continuously only during trip mode | Sent with planner messages once shared; kept in the session's place registry (memory, gone after 1 h idle) and used to start routes. In trip mode, sent with a re-route request once a minute, at each stop and on leaving the route | Google Routes, when a route starts there, and Google Places, as the start of the route polyline in a search on the way; never to Anthropic (the model sees only the ref `here`) | Only on Confirm, rounded to 3 dp, wherever it appears in the trip (row, stops, plan) |
-| Planner conversation    | Thread in memory           | Session in memory (≤ 1 h idle, ≤ 500 sessions) | Anthropic (messages, tool results with place names and addresses) | Never                                  |
+| Planner conversation    | Thread in memory           | Session in memory (≤ 1 h idle, ≤ 500 sessions) | Anthropic, or Ollama with `MODEL_PROVIDER=ollama` (messages, tool results with place names and addresses) | Never                                  |
 | Confirmed trip          | Trips tab, while open      | Read from the latest revision's plan | Google Routes (to refresh the route when opened); Google Maps (stop coordinates, only on "Start in Google Maps") | `trips`, `trip_stops`, `trip_revisions`, owned by the demo user until sign-in exists; deleted for good on Delete |
 | Map centre              | Rounded to 3 dp (≈110 m)   | Used for the search box      | Photon (as a bounding box)                | Never                                  |
 | Message + last 6        | In memory (page lifetime)  | Passed through               | Anthropic (only when AI is on); Photon gets the search strings | Never                                  |

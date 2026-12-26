@@ -133,6 +133,8 @@ export interface PlannerOptions {
 export interface PlannerDeps {
   /** Absent when no AI is configured: every turn falls back. */
   model?: PlannerModel;
+  /** Who plans, as the app names it: "Claude", "Ollama (qwen3:8b)". */
+  plannedBy?: string;
   sessions: SessionStore;
   /** The planner's place search (Google Places when configured, which knows opening hours). */
   geocode: Geocoder;
@@ -538,6 +540,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
             sessionId: session.id,
             reply,
             source: "ai",
+            ...(deps.plannedBy && { plannedBy: deps.plannedBy }),
             steps: steps.map(publicStep),
             ...(plan && { plan }),
             ...(askLocation() && { askLocation: true }),
@@ -640,6 +643,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
             sessionId: session.id,
             reply,
             source: "ai",
+            ...(deps.plannedBy && { plannedBy: deps.plannedBy }),
             steps: steps.map(publicStep),
             ...(plan && { plan }),
             ...(clarification &&

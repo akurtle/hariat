@@ -9,6 +9,12 @@ describe("sourceLabel", () => {
     expect(label).toMatch(/Google Routes/);
   });
 
+  it("names the local model when Ollama planned it", () => {
+    const label = sourceLabel({ source: "ai", plannedBy: "Ollama (qwen3:8b)" });
+    expect(label).toMatch(/^Planned by Ollama \(qwen3:8b\)\./);
+    expect(label).not.toMatch(/Claude/);
+  });
+
   it("credits Google Maps when the places shown came from Google", () => {
     const place = {
       ref: "p1",

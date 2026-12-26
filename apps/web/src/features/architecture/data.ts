@@ -182,7 +182,7 @@ export const NODES: ArchNode[] = [
     ...API,
     y: 84,
     h: 60,
-    what: "Loads the root .env and checks every setting with Zod; a bad one stops the server and names the variable without printing its value. Picks the providers (Claude or scripted, Google or Photon) and opens the database pool.",
+    what: "Loads the root .env and checks every setting with Zod; a bad one stops the server and names the variable without printing its value. Picks the providers (Claude, Ollama or scripted; Google or Photon) and opens the database pool.",
     where: ["apps/api/src/server.ts", "apps/api/src/config.ts"],
   },
   {
@@ -194,7 +194,7 @@ export const NODES: ArchNode[] = [
     ...API,
     y: 168,
     h: 60,
-    what: "Just after start-up, one small call to Claude with the planner's system prompt and tools, so the first real turn hits a warm cache. It runs in the background and a failure only logs. PLAN_WARMUP=off skips it; PLAN_WARMUP_INTERVAL_MS repeats it.",
+    what: "Just after start-up, one small call to Claude with the planner's system prompt and tools, so the first real turn hits a warm cache. It runs in the background and a failure only logs. With Ollama it loads the local model into memory instead. PLAN_WARMUP=off skips it; PLAN_WARMUP_INTERVAL_MS repeats it.",
     where: ["apps/api/src/planner/model.ts"],
   },
   {
@@ -354,7 +354,7 @@ export const NODES: ArchNode[] = [
     actor: "claude",
     ...OUT,
     y: 168,
-    what: "Claude Opus 5.5 with 8 strict tool definitions. It sees place names, addresses and refs, never coordinates, and its output is treated as untrusted. Off (scripted) unless MODEL_PROVIDER=anthropic.",
+    what: "Claude Opus 5.5 with 8 strict tool definitions. It sees place names, addresses and refs, never coordinates, and its output is treated as untrusted. Off (scripted) unless MODEL_PROVIDER=anthropic. MODEL_PROVIDER=ollama runs the same loop on a local Ollama model instead, through an adapter, without strict tools or caching.",
     where: ["apps/api/src/planner/model.ts", "apps/api/src/planner/prompt.ts"],
   },
   {
