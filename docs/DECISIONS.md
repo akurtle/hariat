@@ -1672,3 +1672,27 @@ sent to the model were the same for everybody. The tables were already there.
   `DEMO_USER=on`, but they aren't moved to a new account.
 - _If the database is down, a signed-in person is treated as a guest_ and their conversation
   starts again; planning itself goes on.
+
+## 49. A daily token budget per person
+
+**Decision.** Each signed-in user gets 200,000 model tokens a day (UTC) and each guest 50,000,
+set by `AI_DAILY_TOKENS` and `AI_DAILY_TOKENS_GUEST` (0 = no limit). Past that, a request goes
+straight to the Directions form with what was asked for, and no model is called. Users' counts
+are in a new table, `ai_usage`; guests' are in memory, by IP address.
+
+**Why.** Spend was capped per turn and per minute, not per day: 20 turns a minute, all day, was
+allowed. The planner's tokens are the app's main running cost.
+
+**Alternatives and trade-offs.**
+
+- _A budget in dollars_ would be fairer between models but needs a price table kept up to date.
+  Tokens read from the prompt cache aren't counted, since they cost a twentieth of the rest.
+- _Adding up `agent_traces`_ would need no table, but would tie traces to a person, and they're
+  kept anonymous on purpose.
+- _It's checked before a turn, not during it,_ so the turn that crosses the line finishes. The
+  overshoot is one turn per conversation running at that moment.
+- _A model call that timed out reports no tokens,_ so it isn't counted.
+- _Guests behind one address share a budget,_ and a restart clears it. Storing addresses would
+  be the alternative.
+- _If the count can't be read, planning goes on._ A database fault shouldn't stop the planner;
+  the per-minute limits still apply.

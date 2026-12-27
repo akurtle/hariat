@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { agentTraces, authSessions, idempotencyKeys, trips } from "../db/schema";
+import { agentTraces, aiUsage, authSessions, idempotencyKeys, trips } from "../db/schema";
 
 /** How long each kind of row is kept. Trips carry their own date (`purge_after`). */
 export interface RetentionOptions {
@@ -98,6 +98,9 @@ export async function purgeExpired(
     .delete(authSessions)
     .where(lt(authSessions.expiresAt, now))
     .returning({ id: authSessions.id });
+
+  // Only today's count matters; a day's margin costs nothing.
+  await db.delete(aiUsage).where(lt(aiUsage.day, before(2).toISOString().slice(0, 10)));
 
   return {
     trips: purgedTrips,

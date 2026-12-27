@@ -34,6 +34,8 @@ export function sourceLabel(
       return "The AI planner took too long, so nothing was planned.";
     case "step_limit":
       return "The AI planner couldn’t finish, so nothing was planned.";
+    case "budget":
+      return "Today’s AI allowance is used up, so nothing was planned.";
     case "refusal":
       return "The AI planner declined this request.";
     case "error":

@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createDbUsageStore } from "../src/ai/budget";
 import { createAuth } from "../src/auth/service";
 import { createDbAuthStore } from "../src/auth/store";
 import { createDbTraceSink } from "../src/chat/trace";
@@ -91,13 +92,14 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
     expect(r.rows[0]).toEqual({ u: "hariat_app" });
   });
 
-  it("has all 13 tables", async () => {
+  it("has all 14 tables", async () => {
     const r = await database.db.execute(
       sql`select table_name from information_schema.tables where table_schema = 'public' order by 1`,
     );
     expect(r.rows.map((row) => row.table_name)).toEqual([
       "agent_sessions",
       "agent_traces",
+      "ai_usage",
       "auth_sessions",
       "disruptions",
       "eval_events",
@@ -711,6 +713,19 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
       .from(preferences)
       .where(eq(preferences.userId, up.user.id));
     expect(left).toEqual([]);
+  });
+
+  it("adds up a user's tokens per day, and purges old days", async () => {
+    const userId = await newUser();
+    const usage = createDbUsageStore(database.db);
+    const today = new Date().toISOString().slice(0, 10);
+    expect(await usage.used(userId, today)).toBe(0);
+    await Promise.all([usage.add(userId, today, 100), usage.add(userId, today, 50)]);
+    await usage.add(userId, "2026-01-01", 7);
+    expect(await usage.used(userId, today)).toBe(150);
+    await purgeExpired(database.db, { traceDays: 14, idempotencyDays: 2 });
+    expect(await usage.used(userId, "2026-01-01")).toBe(0);
+    expect(await usage.used(userId, today)).toBe(150);
   });
 
   it("gives the demo account one id, and nobody can sign in to it", async () => {

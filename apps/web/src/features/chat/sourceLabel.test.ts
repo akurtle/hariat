@@ -56,6 +56,7 @@ describe("sourceLabel", () => {
     ["timeout", /took too long/],
     ["deadline", /took too long/],
     ["step_limit", /couldn’t finish/],
+    ["budget", /allowance is used up/],
     ["refusal", /declined/],
     ["error", /is unavailable/],
     ["not_configured", /isn’t set up/],

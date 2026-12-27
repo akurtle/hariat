@@ -439,7 +439,7 @@ export const NODES: ArchNode[] = [
     y: 622,
     w: 216,
     h: 190,
-    what: "Accounts (users, auth_sessions), saved trips (trips, trip_stops, trip_revisions), preferences, idempotency_keys and agent_traces. The API connects as hariat_app, which can change rows but not the schema; migrations run as a separate role. The API deletes trips 90 days after their last use, traces after 14 days. 13 tables, some for later features (disruptions, eval runs).",
+    what: "Accounts (users, auth_sessions), saved trips (trips, trip_stops, trip_revisions), preferences, idempotency_keys and agent_traces. The API connects as hariat_app, which can change rows but not the schema; migrations run as a separate role. The API deletes trips 90 days after their last use, traces after 14 days. 14 tables, some for later features (disruptions, eval runs).",
     where: ["apps/api/src/db/schema.ts", "apps/api/drizzle", "db/init"],
   },
 ];
