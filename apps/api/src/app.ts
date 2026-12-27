@@ -31,6 +31,7 @@ import type { Geocoder } from "./chat/geocode";
 import type { ChatHandler } from "./chat/service";
 import type { DisruptionStore } from "./disruptions/store";
 import type { RouteWatch } from "./disruptions/watch";
+import type { InspectStore } from "./inspect/store";
 import { apiHeaders, errorForLog, sameOriginWrites } from "./http/security";
 import { PlannerError, type Planner, type PlannerErrorKind } from "./planner/service";
 import { RoutingError, type RoutingErrorKind, type Router } from "./routing/types";
@@ -68,6 +69,8 @@ export interface AppDeps {
   watch?: RouteWatch;
   /** Simulated disruptions (SIM_DISRUPTIONS=on). Left out, the endpoints don't exist. */
   simulate?: Pick<DisruptionStore, "addSimulated" | "clearSimulated">;
+  /** The /traces page (TRACE_VIEWER=on). Left out, the endpoints don't exist. */
+  inspect?: InspectStore;
   /** Accounts and sign-in. */
   auth?: Auth;
   /** Caps sign-in, sign-up and account deletion per client: password guesses. */
@@ -88,6 +91,8 @@ export interface AppDeps {
   /** Express "trust proxy" value; set only when a known proxy sets X-Forwarded-For. */
   trustProxy?: boolean | number;
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** What the user sees for each routing failure. Details stay in the server log. */
 const ROUTING_ERRORS: Record<RoutingErrorKind, { status: number; error: string }> = {
@@ -146,6 +151,7 @@ export function createApp({
   routeRateLimit,
   watch,
   simulate,
+  inspect,
   trips,
   tripsRateLimit,
   preferences,
@@ -404,10 +410,34 @@ export function createApp({
     });
   }
 
+  // Development only: what the planner did, and the eval runs (DECISIONS 55).
+  if (inspect) {
+    const inspectLimiter = limiter(tripsRateLimit);
+    const read = (path: string, run: (store: InspectStore, id: string) => Promise<unknown>) =>
+      app.get(path, inspectLimiter, async (req, res) => {
+        const id = String(req.params.id ?? "");
+        if (req.params.id !== undefined && !UUID.test(id)) {
+          res.status(400).json({ error: "That isn't a valid id." });
+          return;
+        }
+        try {
+          const found = await run(inspect, id);
+          if (found) res.json(found);
+          else res.status(404).json({ error: "Nothing with that id." });
+        } catch (err) {
+          console.warn(`inspect store failed (${(err as Error).name})`);
+          res.status(503).json({ error: "Traces can't be read right now." });
+        }
+      });
+    read("/api/inspect/traces", (s) => s.traces());
+    read("/api/inspect/traces/:id", (s, id) => s.trace(id));
+    read("/api/inspect/evals", (s) => s.evalRuns());
+    read("/api/inspect/evals/:id", (s, id) => s.evalRun(id));
+  }
+
   // Saved trips, each user's own (DECISIONS 24, 48).
   const tripsLimiter = limiter(tripsRateLimit);
   const parseTripBody = express.json({ limit: TRIP_LIMITS.bodyMaxBytes });
-  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   /** Runs a trip-store call; the database being down becomes a readable 503. */
   async function withTrips(
     req: express.Request,

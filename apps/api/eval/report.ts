@@ -6,6 +6,8 @@ export interface EvalRun {
   model: string;
   effort?: string;
   promptVersion: string;
+  /** The commit it ran on, with "+" when there were uncommitted changes. */
+  gitSha?: string;
   /** The warm-up before a live run, as the API does at start-up. */
   warmUp?: { ms: number; cacheWriteTokens: number; cacheReadTokens: number };
   startedAt: string;

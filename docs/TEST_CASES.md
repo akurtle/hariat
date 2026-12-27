@@ -13,11 +13,11 @@ The same deterministic checks grade both modes. A model's wording is never compa
 
 | | Live (Claude) | Replay (scripted) |
 |---|---|---|
-| Run at | 2026-12-25 14:50 UTC | 2026-12-27 13:13 UTC |
+| Run at | 2026-12-25 14:50 UTC | 2026-12-27 13:25 UTC |
 | Model | claude-opus-5-5 (effort low) | scripted |
 | Prompt version | planner-v5 | planner-v15 |
 | Warm-up before the run | 0.7 s (cache write 0 tokens) | none |
-| Wall clock, whole run | 164.6 s | 20.2 s |
+| Wall clock, whole run | 164.6 s | 20.3 s |
 
 ## Metrics
 
@@ -40,7 +40,7 @@ The same deterministic checks grade both modes. A model's wording is never compa
 | Replies replaced for ungrounded numbers (turns) | 0% (0/24) | 4% (2/51) |
 | Turns that fell back | 8% (2/24) | 8% (4/51) |
 | Cases with an unexpected fallback | 0 | 0 |
-| Latency per turn, p50 / p95 | 7.0 s / 10.0 s | 3 / 30 ms (no model) |
+| Latency per turn, p50 / p95 | 7.0 s / 10.0 s | 3 / 33 ms (no model) |
 | Model calls per turn (mean) | 2.7 | 2.9 |
 | Tokens per turn, uncached in / cache read / cache write / out (mean) | 7 / 14776 / 1201 / 658 | n/a |
 | Input read from the prompt cache | 92% (354616/383601) | n/a |

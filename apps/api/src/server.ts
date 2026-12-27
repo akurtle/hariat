@@ -11,6 +11,7 @@ import { createDb } from "./db/client";
 import { DEMO_USER_EMAIL, ensureDemoUserId } from "./db/demoUser";
 import { createDbDisruptionStore } from "./disruptions/store";
 import { createRouteWatch } from "./disruptions/watch";
+import { createDbInspectStore } from "./inspect/store";
 import { purgeExpired, schedulePurge } from "./jobs/purge";
 import { createAnthropicModel, warmUpModel } from "./planner/model";
 import { createDbPreferenceStore } from "./preferences/store";
@@ -82,6 +83,10 @@ const route = googleRouter && withAlternatives(googleRouter);
 const disruptions = createDbDisruptionStore(database.db);
 if (config.SIM_DISRUPTIONS === "on") {
   console.warn("SIM_DISRUPTIONS is on: signed-in users can put simulated closures on every trip");
+}
+
+if (config.TRACE_VIEWER === "on") {
+  console.warn("TRACE_VIEWER is on: anyone who can reach this API can read planner traces");
 }
 
 // Matrix calls use the Routes key: same API, same Google Cloud project.
@@ -194,6 +199,7 @@ const app = createApp({
   routeRateLimit: { windowMs: config.ROUTE_RATE_WINDOW_MS, limit: config.ROUTE_RATE_LIMIT },
   ...(googleRouter && { watch: createRouteWatch({ router: googleRouter, store: disruptions }) }),
   ...(config.SIM_DISRUPTIONS === "on" && { simulate: disruptions }),
+  ...(config.TRACE_VIEWER === "on" && { inspect: createDbInspectStore(database.db) }),
   auth: createAuth(createDbAuthStore(database.db), { sessionMs }),
   authRateLimit: { windowMs: config.AUTH_RATE_WINDOW_MS, limit: config.AUTH_RATE_LIMIT },
   sessionMs,

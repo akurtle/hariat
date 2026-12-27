@@ -17,6 +17,7 @@ import {
   agentTraces,
   authSessions,
   disruptions,
+  evalRuns,
   idempotencyKeys,
   preferences,
   tripRevisions,
@@ -32,6 +33,10 @@ import {
   createDbTripSaver,
 } from "../src/planner/store";
 import { createDbPreferenceStore } from "../src/preferences/store";
+import { createDbInspectStore } from "../src/inspect/store";
+import type { CaseResult } from "../eval/harness";
+import type { EvalRun } from "../eval/report";
+import { saveEvalRun } from "../eval/save";
 import { createDbDisruptionStore } from "../src/disruptions/store";
 import { purgeExpired } from "../src/jobs/purge";
 import { createDbTripStore } from "../src/trips/store";
@@ -847,6 +852,94 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
       [0, "planner_model", null, "ok", null],
       [1, "planner_tool", "geocode_place", "error", "upstream"],
     ]);
+  });
+
+  it("reads a planner turn back from its trace, newest first", async () => {
+    const traceId = randomUUID();
+    createdTraces.push(traceId);
+    await createDbPlannerTraceSink(database.db)({
+      traceId,
+      sessionId: randomUUID(),
+      outcome: "proposal",
+      promptVersion: "test",
+      replyCheck: { numbers: 2, ungrounded: 0, replaced: false },
+      steps: [
+        { kind: "model", ok: true, detail: "tool_use", latencyMs: 900, tokensIn: 50, model: "m" },
+        {
+          kind: "tool",
+          name: "geocode_place",
+          ok: false,
+          detail: "upstream",
+          errorCode: "upstream",
+          latencyMs: 100,
+          attempts: 2,
+        },
+      ],
+    });
+    const store = createDbInspectStore(database.db);
+    const list = await store.traces();
+    expect(list.map((t) => t.at)).toEqual(
+      list
+        .map((t) => t.at)
+        .sort()
+        .reverse(),
+    );
+    expect(list.find((t) => t.traceId === traceId)).toMatchObject({
+      outcome: "proposal",
+      steps: 2,
+      failedSteps: 1,
+      callMs: 1_000,
+      tokensIn: 50,
+      model: "m",
+    });
+    const trace = await store.trace(traceId);
+    expect(trace?.replyCheck).toEqual({ numbers: 2, ungrounded: 0, replaced: false });
+    expect(trace?.calls.map((c) => [c.name, c.ok, c.errorCode, c.attempts])).toEqual([
+      ["model", true, null, null],
+      ["geocode_place", false, "upstream", 2],
+    ]);
+    expect(await store.trace(randomUUID())).toBeNull();
+  });
+
+  it("saves an eval run once, and reads its failures first", async () => {
+    // SYNTHETIC run.
+    const check = (pass: boolean) => ({ label: "Ends well", kind: "outcome" as const, pass });
+    const evalCase = (id: string, pass: boolean): CaseResult => ({
+      id,
+      title: `Case ${id}`,
+      capability: "A",
+      mode: "replay",
+      expected: "A trip",
+      expectOutcome: ["proposal"],
+      asked: false,
+      actual: "proposal",
+      finalOutcome: "proposal",
+      pass,
+      checks: [check(pass)],
+      turns: [],
+    });
+    const run: EvalRun = {
+      mode: "replay",
+      model: `test-${randomUUID()}`,
+      promptVersion: "test",
+      gitSha: "abc1234+",
+      startedAt: new Date().toISOString(),
+      durationMs: 5,
+      options: {},
+      cases: [evalCase("A10", true), evalCase("A2", true), evalCase("B1", false)],
+    };
+    const id = await saveEvalRun(database.db, run);
+    try {
+      expect(await saveEvalRun(database.db, run)).toBeNull();
+      const store = createDbInspectStore(database.db);
+      const saved = await store.evalRun(id!);
+      expect(saved).toMatchObject({ cases: 3, passed: 2, gitSha: "abc1234+" });
+      expect(saved?.results.map((r) => r.caseId)).toEqual(["B1", "A2", "A10"]);
+      expect(saved?.results[0]).toMatchObject({ passed: false, title: "Case B1", slowestMs: 0 });
+      expect((await store.evalRuns()).map((r) => r.id)).toContain(id);
+    } finally {
+      await database.db.delete(evalRuns).where(eq(evalRuns.id, id!));
+    }
   });
 
   it("saves, replaces and deletes a user's preferences, and only theirs", async () => {

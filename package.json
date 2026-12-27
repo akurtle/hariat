@@ -20,6 +20,7 @@
     "eval": "pnpm --filter @hariat/api eval",
     "eta:fit": "pnpm --filter @hariat/api eta:fit",
     "eval:live": "pnpm --filter @hariat/api eval:live",
+    "eval:save": "pnpm --filter @hariat/api eval:save",
     "db:up": "docker compose up -d --wait",
     "db:down": "docker compose down",
     "db:reset": "docker compose down -v && docker compose up -d --wait",

@@ -2,8 +2,9 @@
   "mode": "replay",
   "model": "scripted",
   "promptVersion": "planner-v15",
-  "startedAt": "2026-12-27T13:13:46.431Z",
-  "durationMs": 20227,
+  "gitSha": "422cdb8+",
+  "startedAt": "2026-12-27T13:25:14.450Z",
+  "durationMs": 20319,
   "options": {
     "maxSteps": 8,
     "modelTimeoutMs": 10000,
@@ -98,7 +99,7 @@
       ],
       "turns": [
         {
-          "wallMs": 30,
+          "wallMs": 26,
           "modelCalls": 2,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -192,7 +193,7 @@
       ],
       "turns": [
         {
-          "wallMs": 4,
+          "wallMs": 3,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -202,7 +203,7 @@
           "outcome": "proposal"
         },
         {
-          "wallMs": 18,
+          "wallMs": 11,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -286,7 +287,7 @@
       ],
       "turns": [
         {
-          "wallMs": 1,
+          "wallMs": 2,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -469,7 +470,7 @@
       ],
       "turns": [
         {
-          "wallMs": 7,
+          "wallMs": 33,
           "modelCalls": 4,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -547,7 +548,7 @@
       ],
       "turns": [
         {
-          "wallMs": 25,
+          "wallMs": 11,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -699,7 +700,7 @@
       ],
       "turns": [
         {
-          "wallMs": 10004,
+          "wallMs": 10007,
           "modelCalls": 2,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -784,7 +785,7 @@
       ],
       "turns": [
         {
-          "wallMs": 5,
+          "wallMs": 4,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -868,7 +869,7 @@
       ],
       "turns": [
         {
-          "wallMs": 2,
+          "wallMs": 1,
           "modelCalls": 4,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -952,7 +953,7 @@
       ],
       "turns": [
         {
-          "wallMs": 3,
+          "wallMs": 2,
           "modelCalls": 4,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -1036,7 +1037,7 @@
       ],
       "turns": [
         {
-          "wallMs": 5,
+          "wallMs": 3,
           "modelCalls": 4,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -1273,7 +1274,7 @@
       ],
       "turns": [
         {
-          "wallMs": 6,
+          "wallMs": 5,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -1639,7 +1640,7 @@
           "outcome": "infeasible"
         },
         {
-          "wallMs": 3,
+          "wallMs": 2,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -1728,7 +1729,7 @@
       ],
       "turns": [
         {
-          "wallMs": 6,
+          "wallMs": 4,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -1896,7 +1897,7 @@
       ],
       "turns": [
         {
-          "wallMs": 4,
+          "wallMs": 5,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -1985,7 +1986,7 @@
       ],
       "turns": [
         {
-          "wallMs": 2,
+          "wallMs": 3,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -2163,7 +2164,7 @@
       ],
       "turns": [
         {
-          "wallMs": 2,
+          "wallMs": 3,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -2262,7 +2263,7 @@
       ],
       "turns": [
         {
-          "wallMs": 3,
+          "wallMs": 5,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -2554,7 +2555,7 @@
       ],
       "turns": [
         {
-          "wallMs": 4,
+          "wallMs": 3,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -3014,7 +3015,7 @@
       ],
       "turns": [
         {
-          "wallMs": 1,
+          "wallMs": 2,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -3187,7 +3188,7 @@
       ],
       "turns": [
         {
-          "wallMs": 3,
+          "wallMs": 4,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -3380,7 +3381,7 @@
       ],
       "turns": [
         {
-          "wallMs": 2,
+          "wallMs": 1,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -3568,7 +3569,7 @@
       ],
       "turns": [
         {
-          "wallMs": 3,
+          "wallMs": 2,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -3662,7 +3663,7 @@
       ],
       "turns": [
         {
-          "wallMs": 4,
+          "wallMs": 3,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -3746,7 +3747,7 @@
       ],
       "turns": [
         {
-          "wallMs": 4,
+          "wallMs": 3,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -3908,7 +3909,7 @@
       ],
       "turns": [
         {
-          "wallMs": 3,
+          "wallMs": 2,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -3987,7 +3988,7 @@
       ],
       "turns": [
         {
-          "wallMs": 1,
+          "wallMs": 0,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
