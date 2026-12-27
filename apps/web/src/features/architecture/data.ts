@@ -302,7 +302,7 @@ export const NODES: ArchNode[] = [
     y: 380,
     w: CHIP.w,
     h: CHIP.h,
-    what: 'draft_plan, geocode_place, search_nearby_places, compute_route, estimate_stop_duration, optimize_trip, ask_clarification and save_trip. Strict arguments, refs instead of coordinates, one retry on a transient failure, typed errors. A stop wanted "on the way" is searched along the route between the trip\'s ends.',
+    what: 'draft_plan, geocode_place, search_nearby_places, compute_route, estimate_stop_duration, optimize_trip, ask_clarification, save_trip and offer_preference. Strict arguments, refs instead of coordinates, one retry on a transient failure, typed errors. A stop wanted "on the way" is searched along the route between the trip\'s ends.',
     where: ["apps/api/src/planner/tools.ts"],
   },
   {

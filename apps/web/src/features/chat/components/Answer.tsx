@@ -1,9 +1,10 @@
-import type { PlanResponse, PlanStep, TripProposal } from "@hariat/shared";
+import type { PlanResponse, PlanStep, PreferenceSetting, TripProposal } from "@hariat/shared";
 import type { LocationPermission } from "@/features/location/geolocate";
 import { placesToPins } from "@/features/places/pins";
 import { modelName, sourceLabel } from "../sourceLabel";
-import type { ProposalState } from "../useChat";
+import type { OfferState, ProposalState } from "../useChat";
 import { PlanSummary } from "./PlanSummary";
+import { PreferenceOffer } from "./PreferenceOffer";
 import { PreferenceUses } from "./PreferenceUses";
 import { ProposalCard } from "./ProposalCard";
 import { ResultList } from "./ResultList";
@@ -27,6 +28,10 @@ interface Props {
   onChooseRoute: (proposalId: string, index: number) => void;
   onConfirm: (p: TripProposal) => void;
   onReject: (p: TripProposal) => void;
+  /** Where the offer to save this preference stands. */
+  offerState: (setting: PreferenceSetting) => OfferState;
+  onSavePreference: (setting: PreferenceSetting) => void;
+  onDismissPreference: (setting: PreferenceSetting) => void;
   /** Opens the Directions form filled in with these searches. */
   onPrefill: (queries: string[]) => void;
   onOpenTrips: () => void;
@@ -103,6 +108,16 @@ export function Answer(props: Props) {
           onOpenTrips={props.onOpenTrips}
         />
       )}
+
+      {response.offeredPreferences?.map((p) => (
+        <PreferenceOffer
+          key={p.key}
+          setting={p}
+          state={props.offerState(p)}
+          onSave={() => props.onSavePreference(p)}
+          onDismiss={() => props.onDismissPreference(p)}
+        />
+      ))}
 
       {response.source === "fallback" && prefill && prefill.length > 0 && (
         <button type="button" className="chip" onClick={() => props.onPrefill(prefill)}>

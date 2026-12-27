@@ -86,3 +86,13 @@
   margin-left: -10px;
   color: var(--raspberry);
 }
+
+.prefs__used {
+  color: var(--slate);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.prefs__label .prefs__used {
+  display: block;
+}

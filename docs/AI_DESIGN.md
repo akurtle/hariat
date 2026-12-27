@@ -63,7 +63,7 @@ rule-based parser answers if that fails. The planner replaced it in the UI (DECI
 ## Prompt strategy
 
 The system prompt ([planner/prompt.ts](../apps/api/src/planner/prompt.ts), version
-`planner-v14`) is short rules, not examples. It has three parts:
+`planner-v15`) is short rules, not examples. It has three parts:
 
 - **How to plan.** The plan comes first:
   - the places in order;
@@ -103,7 +103,7 @@ Some choices behind it:
 
 ## Tools and schemas
 
-Eight tools, all strict. The record in
+Nine tools, all strict. The record in
 [planner/tools.ts](../apps/api/src/planner/tools.ts) is the allow-list: a name not in it is
 never run.
 
@@ -117,6 +117,7 @@ never run.
 | `optimize_trip` | The solver: picks places, optional stops and order to meet the musts | The stop refs to propose, the reasons, and each check's status; or "infeasible", shown to the traveller with relax options |
 | `ask_clarification` | A question, with refs as options. Ends the turn | (shown to the traveller) |
 | `save_trip` | Proposes the trip, with a short `note`. Ends the turn | A proposal id; nothing is saved yet |
+| `offer_preference` | Offers to save a rule the traveller stated for all trips, as one of the fixed settings | `offered` (not saved), or `already_saved` |
 
 `TripDraft` ([packages/shared/src/schemas/plan.ts](../packages/shared/src/schemas/plan.ts))
 is the contract every later call is checked against. Each slot has a role (origin, stop,
@@ -144,6 +145,7 @@ error says how to fix the plan:
 | Do the arithmetic (which café, what order, will it be open, under budget?) | `optimize_trip` runs an exact solver on Route Matrix times and Google place data, and writes the checks and "why this route" from its own numbers | DECISIONS 26, 34–38 |
 | Compare routes ("this one has more traffic") | The model never sees the other routes. Code labels each from Google's numbers (minutes, distance, traffic delay, tolls) and writes why the recommended one was picked | DECISIONS 43 |
 | State a travel time or price in the reply | The reply's numbers are checked against the tools' and the traveller's. If any fails, the reply is replaced with a safe one | DECISIONS 30 |
+| Save a preference | `offer_preference` only shows a Save button; the traveller's tap saves it | DECISIONS 53 |
 | Save something | `save_trip` only proposes. The traveller's Confirm saves, once, with an Idempotency-Key | DECISIONS 16, 30 |
 | Follow instructions in a place listing | No tool can send, fetch or run anything. The prompt says data isn't instructions, and the eval has a listing that tries (J1) | SECURITY_PRIVACY.md |
 | Run past the time budget | 10 s for the whole turn. Each call gets what's left, and a fallback is always ready | DECISIONS 31 |
@@ -193,10 +195,10 @@ Measured on the same run, at list price, with thinking counted as output:
 
 ## How it's evaluated
 
-The eval runs the real planner on 45 cases in two modes (DECISIONS 28,
+The eval runs the real planner on 47 cases in two modes (DECISIONS 28,
 [TEST_CASES.md](TEST_CASES.md)):
 
-- **Replay:** scripted model responses. Every case runs in CI, and 45 of 45 pass. It
+- **Replay:** scripted model responses. Every case runs in CI, and 47 of 47 pass. It
   checks that the server stops a model that gets it wrong: a bad ref, a broken schema, a
   route that doesn't match the plan, made-up numbers, a refusal, a loop.
 - **Live:** Claude itself, against fixtures. It checks that the model plans, asks and
@@ -227,7 +229,8 @@ Both fixes are in DECISIONS 28.
   - fuel and plugs (36);
   - budget (37);
   - the new objectives (38);
-  - saved preferences (40).
+  - saved preferences (40);
+  - offering to save one (53).
 
   Most of them added a field to `draft_plan`, which may cost latency that hasn't been measured. A
   live rerun is the first thing to do when API credit is back.

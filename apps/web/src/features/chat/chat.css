@@ -664,3 +664,33 @@
   font-size: 14px;
   line-height: 1.5;
 }
+
+/* A preference the planner offers to save */
+
+.pref-offer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  font-size: 14px;
+}
+
+.pref-offer__text,
+.pref-offer__saved {
+  margin: 0;
+}
+
+.pref-offer__saved {
+  color: var(--teal);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.pref-offer__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

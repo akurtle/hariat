@@ -89,6 +89,9 @@ export function ChatView({ chat, onPrefill, onOpenTrips, changing }: Props) {
                     onChooseRoute={chat.chooseRoute}
                     onConfirm={(p) => void chat.confirm(p)}
                     onReject={(p) => void chat.reject(p)}
+                    offerState={(p) => chat.offerState(turn.id, p.key)}
+                    onSavePreference={(p) => void chat.savePreference(turn.id, p)}
+                    onDismissPreference={(p) => chat.dismissPreference(turn.id, p.key)}
                     onPrefill={onPrefill}
                     onOpenTrips={onOpenTrips}
                   />

@@ -9,6 +9,7 @@ import type {
   PlanStep,
   PlanStreamEvent,
   PlanView,
+  PreferenceKey,
   PreferenceSetting,
   TripProposal,
 } from "@hariat/shared";
@@ -164,6 +165,8 @@ export interface PlannerDeps {
   plannedBy?: string;
   /** The traveller's saved preferences, read at the start of each turn. A guest has no id. */
   loadPreferences?: (userId: string | undefined) => Promise<PreferenceSetting[]>;
+  /** Notes that a proposed trip used these saved preferences. */
+  preferencesUsed?: (userId: string, keys: PreferenceKey[]) => Promise<void>;
   sessions: SessionStore;
   /** The planner's place search (Google Places when configured, which knows opening hours). */
   geocode: Geocoder;
@@ -540,6 +543,9 @@ export function createPlanner(deps: PlannerDeps): Planner {
         const uses = plan ? preferenceUses(prefs, plan) : [];
         return uses.length ? { preferences: uses } : {};
       };
+      /** Offered this turn, one per key: the last one the model settled on. */
+      const offered = new Map<PreferenceKey, PreferenceSetting>();
+      const offers = () => (offered.size ? { offeredPreferences: [...offered.values()] } : {});
       const context = [
         ...session.notes,
         preferencesContext(prefs),
@@ -562,6 +568,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
         center: req.center,
         // Without the browser's offset, times are read and shown in UTC.
         utcOffsetMinutes: req.utcOffsetMinutes ?? 0,
+        preferences: prefs,
         maxWaitMinutes: options.maxWaitMinutes,
         maxCandidates: options.maxCandidates,
         proposalTtlMs: options.proposalTtlMs,
@@ -670,6 +677,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
             steps: steps.map(publicStep),
             ...(plan && { plan }),
             ...prefUses(plan),
+            ...offers(),
             ...(askLocation() && { askLocation: true }),
           };
         }
@@ -725,6 +733,11 @@ export function createPlanner(deps: PlannerDeps): Planner {
         for (const o of outcomes) steps.push({ ...o.step, errorCode: o.errorCode });
         session.messages.push({ role: "user", content: outcomes.map((o) => o.result) });
 
+        for (const { success } of outcomes) {
+          const p = success?.offeredPreference;
+          if (p) offered.set(p.key, p);
+        }
+
         const clarification = outcomes.find((o) => o.success?.clarification)?.success
           ?.clarification;
         const proposal = outcomes.find((o) => o.success?.proposal)?.success?.proposal;
@@ -766,6 +779,13 @@ export function createPlanner(deps: PlannerDeps): Planner {
             steps,
             promptVersion: PLANNER_PROMPT_VERSION,
           });
+          const uses = prefUses(plan);
+          const used = uses.preferences?.filter((u) => u.used).map((u) => u.key) ?? [];
+          if (proposal && opts.userId && used.length) {
+            deps.preferencesUsed?.(opts.userId, used).catch((err: unknown) => {
+              console.warn(`preference use not recorded (${(err as Error).name})`);
+            });
+          }
           return {
             sessionId: session.id,
             reply,
@@ -773,7 +793,8 @@ export function createPlanner(deps: PlannerDeps): Planner {
             ...(deps.plannedBy && { plannedBy: deps.plannedBy }),
             steps: steps.map(publicStep),
             ...(plan && { plan }),
-            ...prefUses(plan),
+            ...uses,
+            ...offers(),
             ...(clarification &&
               askLocation(outcomes.some((o) => o.success?.askLocation)) && { askLocation: true }),
             ...(clarification

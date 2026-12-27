@@ -861,6 +861,13 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
       expect.objectContaining({ key: "fuel_type", value: "premium" }),
     ]);
 
+    // Using one records when, and only on that one; a new value hasn't been used yet.
+    await store.used(["fuel_type"]);
+    expect((await store.list()).map((p) => typeof p.lastUsedAt)).toEqual(["object", "string"]);
+    expect((await other.list())[0]!.lastUsedAt).toBeNull();
+    await store.set({ key: "fuel_type", value: "premium" });
+    expect((await store.list())[1]!.lastUsedAt).toBeNull();
+
     expect(await store.remove("fuel_type")).toBe(true);
     expect(await store.remove("fuel_type")).toBe(false);
     expect(await store.clear()).toBe(1);

@@ -4,7 +4,7 @@ import type { FallbackReason, PlaceHours } from "./chat";
 import { CHAT_LIMITS, EV_CONNECTORS, FUEL_TYPES } from "./chat";
 import type { EvConnector, FuelType, PlacePrice } from "./chat";
 import { LatLng } from "./geo";
-import type { PlanPreferenceUse } from "./preferences";
+import type { PlanPreferenceUse, PreferenceSetting } from "./preferences";
 import {
   ROUTE_AVOIDS,
   ROUTE_LIMITS,
@@ -500,6 +500,12 @@ export interface PlanResponse {
   infeasible?: PlanInfeasible;
   /** Saved preferences that apply to this plan, and whether it uses each one. */
   preferences?: PlanPreferenceUse[];
+  /**
+   * Standing rules the traveller just stated ("always avoid tolls"), offered as saved
+   * preferences. Nothing is saved until they press Save, which is an ordinary
+   * `PUT /api/preferences/:key`.
+   */
+  offeredPreferences?: PreferenceSetting[];
 }
 
 export interface ConfirmResponse {

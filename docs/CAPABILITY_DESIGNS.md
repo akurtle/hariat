@@ -178,7 +178,7 @@ confirm or cancel."
 
 ## D. Persistent, privacy-aware trip memory and personalization
 
-**Status: the core is built** (DECISIONS 40). This section records what shipped and designs
+**Status: built** (DECISIONS 40, 48, 53), except items 3 and 5 below. This section records what shipped and designs
 what's left.
 
 **The brief asks for:**
@@ -195,7 +195,7 @@ what's left.
 | Only the relevant ones | The planner gets every saved value each turn, as one line in the traveller's message: seven short enums cost a few tokens, and relevance depends on a plan that doesn't exist yet. Relevance applies to what the traveller is shown: fuel type only with a fuel stop, avoid and parking only when driving. |
 | Shown to the user | Code compares the plan with the saved values. The answer lists each one that applies as "Using your preferences" or "Not used this time". |
 | Inspect, edit, delete | `GET /api/preferences`, `PUT` and `DELETE /api/preferences/:key`, and `DELETE /api/preferences` for "Delete all". Turning a setting off deletes its row. |
-| Session apart from long-term | The planner session (memory, 1 h) holds the conversation. The table holds only what the traveller set, and the planner can't write to it. |
+| Session apart from long-term | The planner session (memory, 1 h) holds the conversation. The table holds only what the traveller set, and the planner can't write to it: it can only offer a rule the traveller states (DECISIONS 53). |
 | Nothing inferred, no location history | `source = 'explicit'` is enforced by a database check. Home and work were left out because they're precise locations. Trip-mode positions stay in the browser. |
 
 **Tested:**
@@ -207,20 +207,15 @@ what's left.
 ### What's left, and the design for it
 
 1. **Per-user, behind sign-in** (groundwork 1): done, DECISIONS 48.
-2. **"Always avoid tolls" from the chat.**
-   - A ninth tool, `propose_preference({ key, value })`. The prompt allows it only when the
-     traveller states a standing rule.
-   - It creates a `save_preference` pending action (groundwork 3), and the answer shows a
-     Save button. Nothing is written until the traveller taps it.
-   - "Avoid tolls this time" stays in that trip's plan only.
-   - Eval cases: "always avoid tolls" proposes and saves nothing before Save. "I'm diabetic,
-     find a pharmacy" proposes nothing.
+2. **"Always avoid tolls" from the chat.** Done, DECISIONS 53: the tool is `offer_preference`, the
+   answer shows a Save button, and it's the ordinary `PUT` that saves. No `pending_actions` row.
+   Eval cases D4 and D5.
 3. **Telling an override from a dropped preference.** Today "Not used this time" covers
    both. The plan would record where each constraint came from: `"request"`,
    `"preference"`, or `"overridden"` (with the message that overrode it). Then code can flag
    a preference the model dropped without being asked.
-4. **`last_used_at`.** The column exists and nothing writes it yet. Written when a preference
-   applies, it would let the tab show "last used 4 months ago" next to Delete.
+4. **`last_used_at`.** Done, DECISIONS 53: set when a proposed trip uses the preference, and shown
+   in the tab.
 5. **Saved places, if wanted.** They were left out on purpose (DECISIONS 40). If added:
    - They'd work like `here`: the model sees a ref (`home`), never coordinates.
    - The row keeps the provider place id, the label and the address.

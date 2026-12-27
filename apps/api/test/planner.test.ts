@@ -681,6 +681,7 @@ describe("planner: the backend validates every tool call", () => {
       "draft_plan",
       "estimate_stop_duration",
       "geocode_place",
+      "offer_preference",
       "optimize_trip",
       "save_trip",
       "search_nearby_places",

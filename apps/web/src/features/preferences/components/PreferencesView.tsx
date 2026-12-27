@@ -11,6 +11,7 @@ import {
   type PreferenceKey,
 } from "@hariat/shared";
 import type { PreferencesState } from "../usePreferences";
+import { lastUsed } from "../lastUsed";
 import "../preferences.css";
 
 interface Choice {
@@ -79,6 +80,11 @@ export function PreferencesView({ prefs }: { prefs: PreferencesState }) {
     const p = saved?.find((x) => x.key === key);
     return p ? String(p.value) : "";
   };
+  /** When a trip last used it, so an old setting is easy to spot. Nothing if it isn't set. */
+  const usedLine = (key: PreferenceKey) => {
+    const p = saved?.find((x) => x.key === key);
+    return p && <span className="prefs__used">{lastUsed(p.lastUsedAt)}</span>;
+  };
   const choose = (key: PreferenceKey, value: string) => {
     if (!value) return void prefs.change(key, null);
     const setting = PreferenceSetting.safeParse({ key, value });
@@ -103,7 +109,10 @@ export function PreferencesView({ prefs }: { prefs: PreferencesState }) {
         <form className="prefs__form" onSubmit={(e) => e.preventDefault()}>
           {CHOICES.map((c) => (
             <label key={c.key} className="prefs__row">
-              <span className="prefs__label">{c.label}</span>
+              <span className="prefs__label">
+                {c.label}
+                {usedLine(c.key)}
+              </span>
               <select
                 className="prefs__select"
                 value={valueOf(c.key)}
@@ -132,6 +141,7 @@ export function PreferencesView({ prefs }: { prefs: PreferencesState }) {
                   }
                 />
                 {a.label}
+                {usedLine(a.key)}
               </label>
             ))}
           </fieldset>

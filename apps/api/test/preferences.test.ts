@@ -1,5 +1,12 @@
 import Anthropic from "@anthropic-ai/sdk";
-import type { Place, PlanView, PreferenceSetting, Route, RouteRequest } from "@hariat/shared";
+import type {
+  Place,
+  PlanView,
+  PreferenceKey,
+  PreferenceSetting,
+  Route,
+  RouteRequest,
+} from "@hariat/shared";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app";
@@ -91,6 +98,7 @@ describe("preferences API", () => {
       list: () => Promise.reject(new Error("connection refused")),
       set: () => Promise.reject(new Error("connection refused")),
       remove: () => Promise.reject(new Error("connection refused")),
+      used: () => Promise.reject(new Error("connection refused")),
       clear: () => Promise.reject(new Error("connection refused")),
     };
     const res = await request(appWith(broken)).get("/api/preferences");
@@ -258,11 +266,22 @@ const reply = (content: Block[]) =>
     usage: { input_tokens: 10, output_tokens: 5 },
   }) as unknown as Anthropic.Beta.BetaMessage;
 
-/** Drafts here → Signal Hill by car, avoiding what it's told, and stops there. */
-function drafting(avoid: string[]) {
+/** Drafts here → Signal Hill by car, avoiding what it's told, and stops there or proposes it. */
+function drafting(avoid: string[], propose = false) {
   const sent: Msg[][] = [];
   const model: PlannerModel = async ({ messages }) => {
     sent.push(structuredClone(messages));
+    if (propose && sent.length === 2)
+      return reply([toolUse("geocode_place", { slot: "s2", query: "Signal Hill" })]);
+    if (propose && sent.length === 3)
+      return reply([
+        toolUse("save_trip", {
+          title: "Signal Hill",
+          stop_refs: ["here", "p1"],
+          mode: "drive",
+          note: null,
+        }),
+      ]);
     if (sent.length > 1)
       return reply([{ type: "text", text: "Where to next?", citations: null } as Block]);
     return reply([
@@ -304,10 +323,15 @@ function drafting(avoid: string[]) {
   return { model, sent };
 }
 
-function plannerWith(model: PlannerModel, loadPreferences?: () => Promise<PreferenceSetting[]>) {
+function plannerWith(
+  model: PlannerModel,
+  loadPreferences?: () => Promise<PreferenceSetting[]>,
+  preferencesUsed?: (userId: string, keys: PreferenceKey[]) => Promise<void>,
+) {
   return createPlanner({
     model,
     ...(loadPreferences && { loadPreferences }),
+    ...(preferencesUsed && { preferencesUsed }),
     sessions: new SessionStore({ ttlMs: 60_000, maxSessions: 10 }),
     geocode: vi.fn(async () => [HILL]),
     route: vi.fn(async (req: RouteRequest) => route(req)),
@@ -365,6 +389,44 @@ describe("planner turn with saved preferences", () => {
     });
     expect(firstMessage(sent)).not.toContain("saved preferences");
     expect(res.preferences).toBeUndefined();
+  });
+
+  /** Offers it, then ends with a line of text. */
+  const offering = (preference: string): PlannerModel => {
+    let calls = 0;
+    return async () =>
+      calls++ === 0
+        ? reply([toolUse("offer_preference", { preference })])
+        : reply([{ type: "text", text: "Press Save to keep that.", citations: null } as Block]);
+  };
+
+  it("offers a rule the traveller stated, and saves nothing itself", async () => {
+    const store = createMemoryPreferenceStore();
+    const res = await plannerWith(offering("fuel_type:diesel"), () => store.list()).turn({
+      message: "My car takes diesel, remember that",
+    });
+    expect(res.offeredPreferences).toEqual([{ key: "fuel_type", value: "diesel" }]);
+    expect(await store.list()).toEqual([]);
+  });
+
+  it("doesn't offer one that's saved already, or a setting that doesn't exist", async () => {
+    const store = createMemoryPreferenceStore([{ key: "avoid_tolls", value: true }]);
+    for (const p of ["avoid_tolls:true", "home:here", "fuel_type:true"]) {
+      const res = await plannerWith(offering(p), () => store.list()).turn({ message: "Always" });
+      expect(res.offeredPreferences).toBeUndefined();
+    }
+  });
+
+  it("notes which saved ones a signed-in traveller's proposed trip used", async () => {
+    const preferencesUsed = vi.fn(async () => {});
+    const saved = async (): Promise<PreferenceSetting[]> => [
+      { key: "avoid_tolls", value: true },
+      { key: "avoid_highways", value: true },
+    ];
+    const planner = plannerWith(drafting(["tolls"], true).model, saved, preferencesUsed);
+    const res = await planner.turn({ message: "Signal Hill", here: HERE }, { userId: "u1" });
+    expect(res.proposal).toBeDefined();
+    expect(preferencesUsed).toHaveBeenCalledExactlyOnceWith("u1", ["avoid_tolls"]);
   });
 
   it("plans without them when they can't be read", async () => {
