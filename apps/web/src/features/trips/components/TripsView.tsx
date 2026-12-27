@@ -1,6 +1,9 @@
 import type { LatLng } from "@hariat/shared";
+import { config } from "@/config/env";
+import type { SimulatedDrive } from "../useSimulatedDrive";
 import type { TripRun } from "../useTripRun";
 import type { TripsState } from "../useTrips";
+import { DemoTools } from "./DemoTools";
 import { TripDetail } from "./TripDetail";
 import { TripList } from "./TripList";
 import { TripMode } from "./TripMode";
@@ -14,10 +17,11 @@ interface Props {
   onStartInApp: () => void;
   /** Stops following the position (trip finished or trip mode left). */
   onStopFollowing: () => void;
+  drive: SimulatedDrive;
 }
 
 /** Saved trips: the list, one trip, or a trip in progress. */
-export function TripsView({ trips, run, position, onStartInApp, onStopFollowing }: Props) {
+export function TripsView({ trips, run, position, onStartInApp, onStopFollowing, drive }: Props) {
   if (trips.screen === "running" && trips.trip) {
     return (
       <TripMode
@@ -34,6 +38,22 @@ export function TripsView({ trips, run, position, onStartInApp, onStopFollowing 
           onStopFollowing();
           trips.leaveTripMode();
         }}
+        onUseReroute={({ alert }) => {
+          void trips.acceptReroute(alert.reroute!.id).then((taken) => {
+            // Taken: the new route comes with the next refresh. Not: it went stale, look again.
+            if (taken) run.rerouted(alert.id);
+            else run.checkAgain(alert.id);
+          });
+        }}
+        tools={
+          config.trips.demoTools && (
+            <DemoTools
+              drive={drive}
+              path={run.route?.path ?? trips.route?.path ?? null}
+              onChanged={() => run.checkAgain()}
+            />
+          )
+        }
       />
     );
   }

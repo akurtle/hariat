@@ -69,6 +69,13 @@ function fakeStore(): TripStore & { trips: Map<string, SavedTrip> } {
       t.completedAt = status === "completed" ? "2026-12-22T13:00:00.000Z" : null;
       return t;
     },
+    async reroute(id, change) {
+      const t = trips.get(id);
+      if (!t) return null;
+      if (t.status !== "active") return "mismatch";
+      t.via = change.via;
+      return t;
+    },
     async remove(id) {
       return trips.delete(id);
     },
@@ -132,6 +139,7 @@ describe("saved trips API", () => {
       list: () => Promise.reject(new Error("connect ECONNREFUSED")),
       get: () => Promise.reject(new Error("down")),
       setStatus: () => Promise.reject(new Error("down")),
+      reroute: () => Promise.reject(new Error("down")),
       remove: () => Promise.reject(new Error("down")),
       clear: () => Promise.reject(new Error("down")),
     };

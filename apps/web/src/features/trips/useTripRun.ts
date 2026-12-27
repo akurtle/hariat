@@ -1,7 +1,14 @@
-import type { EtaForecast, LatLng, Route, SavedTrip } from "@hariat/shared";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  DISRUPTION_LIMITS,
+  type EtaForecast,
+  type LatLng,
+  type Route,
+  type SavedTrip,
+} from "@hariat/shared";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { config } from "@/config/env";
-import { fetchRoute } from "@/features/directions/api";
+import { watchRoute } from "./api";
+import { addDelays, stillAhead, type Delays, type ShownAlert } from "./disruptions";
 import { checkOffRoute, startOffRoute, type OffRouteState } from "./offRoute";
 import { addRefresh, progressOf, startPace, type Pace } from "./pace";
 import { tripEta } from "./useTrips";
@@ -29,6 +36,18 @@ export interface TripRun {
   offRoute: boolean;
   /** Marks the next stop reached by hand (GPS can be off by tens of metres). */
   markHere: () => void;
+  /** Disruptions ahead that haven't been dealt with. */
+  alerts: ShownAlert[];
+  /** The last refresh couldn't read the disruption list. */
+  unchecked: boolean;
+  /** The arrival range on a route from here, worked out at a given time (ms). */
+  etaOf: (route: Route, at: number) => EtaForecast | null;
+  /** Puts an alert away: it isn't shown again on this trip. */
+  dismiss: (id: string) => void;
+  /** Checks now. With an alert's id, that one is looked at afresh. */
+  checkAgain: (id?: string) => void;
+  /** After a reroute was taken: every other offer was worked out for the old route. */
+  rerouted: (id: string) => void;
 }
 
 interface RunState {
@@ -42,6 +61,8 @@ interface RunState {
   detours: number;
   /** The trip's via points left behind: passed, or on a leg left by a detour. */
   skippedVia: ReadonlySet<number>;
+  /** The via points those indices are into: a reroute replaces them. */
+  via: SavedTrip["via"] | null;
 }
 
 const idle = (key: string | null, stopCount: number | null): RunState => ({
@@ -51,6 +72,7 @@ const idle = (key: string | null, stopCount: number | null): RunState => ({
   offRoute: startOffRoute(),
   detours: 0,
   skippedVia: new Set(),
+  via: null,
 });
 
 /**
@@ -72,6 +94,9 @@ export function useTripRun(
   const [route, setRoute] = useState<Route | null>(null);
   const [routeError, setRouteError] = useState<string | null>(null);
   const [pace, setPace] = useState<Pace>(startPace);
+  const [alerts, setAlerts] = useState<ShownAlert[]>([]);
+  const [unchecked, setUnchecked] = useState(false);
+  const [checks, setChecks] = useState(0);
 
   // Adjust state while rendering (React's pattern for state that follows props):
   // a new run starts from the origin with no route yet; a new position may tick off
@@ -81,6 +106,10 @@ export function useTripRun(
     setRoute(null);
     setRouteError(null);
     setPace(startPace());
+    setAlerts([]);
+    setUnchecked(false);
+  } else if (state.progress && trip && state.via !== trip.via) {
+    setState({ ...state, via: trip.via, skippedVia: new Set() });
   } else if (state.progress && trip && position && position !== state.checked) {
     const offRoute = checkOffRoute(
       state.offRoute,
@@ -130,6 +159,13 @@ export function useTripRun(
   useEffect(() => {
     skippedRef.current = skipped ?? new Set();
   }, [skipped]);
+  // Kept for the whole run: one alert per disruption, and what traffic was like before.
+  const shownRef = useRef(new Set<string>());
+  const delaysRef = useRef<Delays>(new Map());
+  useEffect(() => {
+    shownRef.current = new Set();
+    delaysRef.current = new Map();
+  }, [key]);
   const detours = state.key === key ? state.detours : 0;
   const lastRerouteAt = useRef(0);
   const detoursHandled = useRef(detours);
@@ -141,14 +177,29 @@ export function useTripRun(
       if (!here) return;
       lastRerouteAt.current = Date.now();
       const ahead = via ? viaAhead(via, next, skippedRef.current) : [];
-      fetchRoute({
-        stops: [here, ...stops.slice(next).map(({ lat, lng }) => ({ lat, lng }))],
-        mode,
-        ...(avoid && avoid.length > 0 && { avoid }),
-        ...(ahead.length > 0 && { via: ahead }),
+      const left = stops.slice(next);
+      watchRoute({
+        route: {
+          stops: [here, ...left.map(({ lat, lng }) => ({ lat, lng }))],
+          mode,
+          ...(avoid && avoid.length > 0 && { avoid }),
+          ...(ahead.length > 0 && { via: ahead }),
+        },
+        dwellMinutes: left.map((s) => s.dwellMinutes ?? 0),
+        ignore: [...shownRef.current].slice(-DISRUPTION_LIMITS.ignoreMax),
+        delaysBefore: left.map((_, i) => delaysRef.current.get(next + i) ?? null),
       })
-        .then((r) => {
+        .then(({ route: r, alert, ahead: known, checked }) => {
           if (cancelled) return;
+          const jam = alert?.kind === "congestion";
+          delaysRef.current = addDelays(delaysRef.current, r, next, jam);
+          if (alert) shownRef.current.add(alert.id);
+          const at = Date.now();
+          setAlerts((old) => [
+            ...(alert ? [{ alert, stop: next + alert.leg, route: r, at }] : []),
+            ...stillAhead(old, next, known, checked).filter((a) => a.alert.id !== alert?.id),
+          ]);
+          setUnchecked(!checked);
           setRoute(r);
           setRouteError(null);
           const toNextSeconds = r.legs[0]?.durationSeconds ?? 0;
@@ -171,12 +222,38 @@ export function useTripRun(
       clearTimeout(first);
       clearInterval(timer);
     };
-  }, [next, hasPosition, stops, mode, avoid, via, detours]);
+  }, [next, hasPosition, stops, mode, avoid, via, detours, checks]);
 
   const eta = useMemo(() => {
     if (!trip || !route || next === null || !pace.last) return null;
     return tripEta(trip, route, next - 1, pace.last.at, progressOf(pace, route.durationSeconds));
   }, [trip, route, next, pace]);
+
+  const etaOf = useCallback(
+    (r: Route, at: number) =>
+      trip && next !== null && r.legs.length === trip.stops.length - next
+        ? tripEta(trip, r, next - 1, at, progressOf(pace, r.durationSeconds))
+        : null,
+    [trip, next, pace],
+  );
+  const dismiss = useCallback(
+    (id: string) => setAlerts((old) => old.filter((a) => a.alert.id !== id)),
+    [],
+  );
+  const checkAgain = useCallback(
+    (id?: string) => {
+      if (id) {
+        shownRef.current.delete(id);
+        dismiss(id);
+      }
+      setChecks((n) => n + 1);
+    },
+    [dismiss],
+  );
+  const rerouted = useCallback((id: string) => {
+    shownRef.current = new Set([id]);
+    setAlerts([]);
+  }, []);
 
   return {
     progress,
@@ -193,6 +270,12 @@ export function useTripRun(
       state.key === key &&
       state.offRoute.offRoute &&
       state.offRoute.path === (route?.path ?? null),
+    alerts: next === null ? [] : alerts.filter((a) => a.stop >= next),
+    unchecked,
+    etaOf,
+    dismiss,
+    checkAgain,
+    rerouted,
     markHere: () => setState((s) => (s.progress ? { ...s, progress: markReached(s.progress) } : s)),
   };
 }

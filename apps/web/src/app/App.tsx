@@ -1,4 +1,4 @@
-import { roundLatLng } from "@hariat/shared";
+import { roundLatLng, type LatLng } from "@hariat/shared";
 import type { MapLibreMap } from "maplibre-gl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Panel, type PanelTab } from "@/components/Panel";
@@ -17,6 +17,7 @@ import { MapView } from "@/features/map/components/MapView";
 import { PreferencesView } from "@/features/preferences/components/PreferencesView";
 import { usePreferences } from "@/features/preferences/usePreferences";
 import { TripsView } from "@/features/trips/components/TripsView";
+import { useSimulatedDrive } from "@/features/trips/useSimulatedDrive";
 import { useTripRun } from "@/features/trips/useTripRun";
 import { useTrips } from "@/features/trips/useTrips";
 
@@ -65,7 +66,13 @@ export function App() {
     };
   }, [clearChat, resetTrips, resetPrefs, stopWatching]);
   const running = trips.screen === "running";
-  const run = useTripRun(trips.trip, running, location.position, location.accuracyM);
+  // The demo's simulated drive needs the run's route, and the run needs its position.
+  const [drivePath, setDrivePath] = useState<LatLng[] | null>(null);
+  const drive = useSimulatedDrive(drivePath);
+  const position = drive.position ?? location.position;
+  const run = useTripRun(trips.trip, running, position, drive.position ? null : location.accuracyM);
+  const runPath = run.route?.path ?? null;
+  if (runPath !== drivePath) setDrivePath(runPath);
   const openTrips = useCallback(() => setView("trips"), []);
 
   // The AI fallback: open the Directions form with what the user asked for.
@@ -84,9 +91,16 @@ export function App() {
   const needsSignIn = auth.user === null && (view === "trips" || view === "preferences");
   // In trip mode: the route from here; otherwise the trip's route right now.
   const tripPath = running ? (run.route?.path ?? null) : (trips.route?.path ?? null);
+  const offered = running
+    ? (run.alerts.find((a) => a.alert.reroute)?.alert.reroute?.route.path ?? null)
+    : null;
   const tripRoutes = useMemo(
-    () => (tripPath ? [{ path: tripPath, selected: true }] : []),
-    [tripPath],
+    () => [
+      ...(tripPath ? [{ path: tripPath, selected: true }] : []),
+      // The way round on offer, drawn like any other route not chosen.
+      ...(offered ? [{ path: offered, selected: false }] : []),
+    ],
+    [tripPath, offered],
   );
   const map = onTrips
     ? { pins: trips.pins, routes: tripRoutes, onSelectRoute: undefined }
@@ -106,7 +120,7 @@ export function App() {
           selectedKey={view === "ask" ? chat.selectedKey : null}
           onSelect={(key) => view === "ask" && chat.activeId && chat.select(chat.activeId, key)}
           follow={onTrips && running}
-          userLocation={location.position}
+          userLocation={running ? position : location.position}
           controls={<LocateButton status={location.status} onClick={location.locate} />}
         />
         {location.message && (
@@ -151,9 +165,13 @@ export function App() {
             <TripsView
               trips={trips}
               run={run}
-              position={location.position}
+              position={position}
+              drive={drive}
               onStartInApp={location.watch}
-              onStopFollowing={location.stopWatching}
+              onStopFollowing={() => {
+                location.stopWatching();
+                drive.stop();
+              }}
             />
           ) : onDirections ? (
             <DirectionsView

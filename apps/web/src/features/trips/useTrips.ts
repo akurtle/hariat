@@ -8,7 +8,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchRoute } from "@/features/directions/api";
 import { pinLetter, stopColor, type Pin } from "@/features/places/pins";
-import { deleteAllTrips, deleteTrip, getTrip, listTrips, setTripStatus } from "./api";
+import { deleteAllTrips, deleteTrip, getTrip, listTrips, setTripStatus, takeReroute } from "./api";
 
 export type TripsScreen = "list" | "detail" | "running";
 
@@ -40,6 +40,8 @@ export interface TripsState {
   start: (inApp: boolean) => Promise<void>;
   finish: () => Promise<void>;
   /** Leaves trip mode without finishing the trip. */
+  /** Takes a route offered on a disruption card. False if it couldn't be taken. */
+  acceptReroute: (rerouteId: string) => Promise<boolean>;
   leaveTripMode: () => void;
 }
 
@@ -189,6 +191,19 @@ export function useTrips(active: boolean): TripsState {
     [act],
   );
 
+  /** Takes a route offered on a disruption card. False if it couldn't be taken. */
+  const acceptReroute = useCallback(
+    async (rerouteId: string) => {
+      let taken = false;
+      await act(async (t) => {
+        setTrip(await takeReroute(t.id, rerouteId));
+        taken = true;
+      });
+      return taken;
+    },
+    [act],
+  );
+
   const leaveTripMode = useCallback(() => setScreen("detail"), []);
 
   const eta = useMemo(
@@ -218,6 +233,7 @@ export function useTrips(active: boolean): TripsState {
     remove,
     start,
     finish,
+    acceptReroute,
     leaveTripMode,
   };
 }

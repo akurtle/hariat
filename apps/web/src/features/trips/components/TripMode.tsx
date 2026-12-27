@@ -2,7 +2,10 @@ import type { SavedTrip } from "@hariat/shared";
 import { pinLetter, stopColor } from "@/features/places/pins";
 import { EtaRange } from "@/features/eta/EtaRange";
 import { formatDistance, formatDuration } from "@/lib/format";
+import type { ReactNode } from "react";
+import type { ShownAlert } from "../disruptions";
 import type { TripRun } from "../useTripRun";
+import { DisruptionCard } from "./DisruptionCard";
 
 interface Props {
   trip: SavedTrip;
@@ -12,10 +15,23 @@ interface Props {
   error: string | null;
   onFinish: () => void;
   onLeave: () => void;
+  onUseReroute: (shown: ShownAlert) => void;
+  /** Demo tools, when they're turned on. */
+  tools?: ReactNode;
 }
 
 /** A trip in progress: the next stop, time and distance left, and the stops ticked off. */
-export function TripMode({ trip, run, hasPosition, busy, error, onFinish, onLeave }: Props) {
+export function TripMode({
+  trip,
+  run,
+  hasPosition,
+  busy,
+  error,
+  onFinish,
+  onLeave,
+  onUseReroute,
+  tools,
+}: Props) {
   const { progress, next, finished, route, routeError, offRoute } = run;
   const reached = progress?.reached ?? 0;
   const nextStop = next !== null ? trip.stops[next] : undefined;
@@ -27,6 +43,16 @@ export function TripMode({ trip, run, hasPosition, busy, error, onFinish, onLeav
 
   return (
     <div className="trips">
+      {run.alerts.map((shown) => (
+        <DisruptionCard
+          key={shown.alert.id}
+          shown={shown}
+          trip={trip}
+          run={run}
+          busy={busy}
+          onUse={onUseReroute}
+        />
+      ))}
       <section
         className="trip-mode"
         aria-label={`Trip in progress: ${trip.title}`}
@@ -67,6 +93,9 @@ export function TripMode({ trip, run, hasPosition, busy, error, onFinish, onLeav
             {offRoute && !routeError && (
               <p className="notice">You're off the route. Finding a new one from here…</p>
             )}
+            {run.unchecked && (
+              <p className="notice">Couldn't check for closures and other disruptions.</p>
+            )}
             {routeError && <p className="notice">{routeError}</p>}
             <div className="trip-mode__actions">
               <button type="button" className="primary-button" onClick={run.markHere}>
@@ -97,6 +126,7 @@ export function TripMode({ trip, run, hasPosition, busy, error, onFinish, onLeav
           ))}
         </ol>
 
+        {tools}
         <button type="button" className="link-button" onClick={onLeave}>
           Back to the trip
         </button>

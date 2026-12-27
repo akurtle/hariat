@@ -46,6 +46,10 @@ export const config = {
   trips: {
     /** Saved-trip reads and writes are quick database calls. */
     timeoutMs: parseNumber("VITE_TRIPS_TIMEOUT_MS", env.VITE_TRIPS_TIMEOUT_MS, 8_000),
+    /** A refresh that finds a disruption also looks for a way round: up to four Routes calls. */
+    watchTimeoutMs: parseNumber("VITE_WATCH_TIMEOUT_MS", env.VITE_WATCH_TIMEOUT_MS, 30_000),
+    /** "on": a simulated drive and road closures in trip mode (needs SIM_DISRUPTIONS=on). */
+    demoTools: env.VITE_DEMO_TOOLS === "on",
     /** In trip mode, a stop counts as reached within this distance. */
     arriveRadiusM: parseNumber("VITE_ARRIVE_RADIUS_M", env.VITE_ARRIVE_RADIUS_M, 75),
     /** In trip mode, how often the remaining route is refreshed from your position. */

@@ -57,6 +57,9 @@ const EnvSchema = z
     AUTH_SESSION_DAYS: positiveInt.max(365).default(7),
     // "on": a request without a sign-in acts as one shared demo account. Local demos only.
     DEMO_USER: z.enum(["on", "off"]).default("off"),
+    // "on": POST /api/sim/disruptions puts a simulated closure (or other disruption) on the map
+    // for every trip on this server, always labelled SIMULATED. Demos only: refused in production.
+    SIM_DISRUPTIONS: z.enum(["on", "off"]).default("off"),
     // Retention: rows past their date are deleted at start-up and every PURGE_INTERVAL_MS (0 = off).
     // Trips carry their own date (90 days from saving, starting or finishing one).
     PURGE_INTERVAL_MS: z.coerce
@@ -186,6 +189,10 @@ const EnvSchema = z
     DUPLICATE_RADIUS_M: positiveInt.default(200),
     MAX_SEARCHES: positiveInt.default(3),
     RESULTS_PER_SEARCH: positiveInt.default(5),
+  })
+  .refine((env) => env.SIM_DISRUPTIONS === "off" || env.NODE_ENV !== "production", {
+    path: ["SIM_DISRUPTIONS"],
+    message: "must be off in production",
   })
   .refine((env) => env.ROUTING_PROVIDER !== "google" || !!env.GOOGLE_ROUTES_API_KEY, {
     path: ["GOOGLE_ROUTES_API_KEY"],

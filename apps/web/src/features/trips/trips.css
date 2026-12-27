@@ -244,3 +244,83 @@
   margin: 4px 0 0 -10px;
   color: var(--raspberry-ink);
 }
+
+/* A disruption ahead */
+
+.disruption {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  background: var(--paper);
+  border: 2px solid var(--raspberry-ink);
+  border-radius: 16px;
+}
+
+.disruption__source {
+  align-self: flex-start;
+  margin: 0;
+  padding: 2px 8px;
+  border: 1px solid var(--slate);
+  border-radius: 999px;
+  color: var(--slate);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.disruption__source--provider {
+  border-color: var(--teal);
+  color: var(--teal);
+}
+
+/* Not the real thing: dashed, as well as saying so. */
+.disruption__source--simulated,
+.disruption__source--user {
+  border-style: dashed;
+}
+
+.disruption__title {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.25;
+}
+
+.disruption__text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.disruption__text--worse {
+  color: var(--raspberry-ink);
+  font-weight: 600;
+}
+
+.disruption__quote {
+  color: var(--slate);
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
+.disruption__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.disruption__actions .primary-button {
+  flex: 1;
+}
+
+.demo-tools {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  font-size: 13px;
+}
+
+.demo-tools p {
+  margin: 4px 0 0;
+}

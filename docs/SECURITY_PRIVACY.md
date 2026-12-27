@@ -103,14 +103,14 @@ default, only Photon and OpenFreeMap are contacted, and neither receives your ex
 | Server log (stdout) | Wherever you send stdout; the app doesn't write log files | Log lines carry error class names and HTTP status codes, not request content. An unexpected error logs its class, its code and where it was thrown, not its message, which can hold a failed query's values. |
 | Sign-ins (`auth_sessions`) | 7 days, or until you sign out | `AUTH_SESSION_DAYS`, checked on every request; the purge job removes old rows |
 | Account (`users`: email, password hash) | Until you delete it | `DELETE /api/auth/account` |
+| Disruptions (`disruptions`: kind, area, description) | A day after they end | The purge job. No user id: they aren't about a person |
 | Browser | The sign-in cookie, for as long as the sign-in | Nothing else persists past closing the tab |
 
 The purge job runs when the API starts and every 6 hours (`PURGE_INTERVAL_MS`), or by hand with
 `pnpm db:purge` (DECISIONS 47). While the API is off, nothing is deleted.
 
 These tables exist in the schema but are empty in this version: `agent_sessions`,
- `pending_actions`, `disruptions`, `eval_runs` and
-`eval_events`. Conversations and proposals live in server memory instead (DECISIONS.md).
+`pending_actions`, `eval_runs` and `eval_events`. Conversations and proposals live in server memory instead (DECISIONS.md).
 
 ## User deletion controls
 
@@ -190,7 +190,7 @@ These tables exist in the schema but are empty in this version: `agent_sessions`
   | `/api/plan` | 20 |
   | `/api/chat` | 20 |
   | `/api/places/search` | 60 |
-  | `/api/route` | 30 |
+  | `/api/route` and `/api/route/watch`, together | 30 |
   | `/api/trips` | 120 |
   | Signing in, signing up, deleting an account | 10 |
 

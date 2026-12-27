@@ -6,7 +6,7 @@ most of J (security) and the core of D (saved preferences, DECISIONS 40). This n
 the others: C (voice), E (predictive ETA), F (disruptions), G (photos), H (local knowledge),
 and what's left of D.
 
-**Built since this was written:** D's first part, and E (DECISIONS 50). Their sections say so at
+**Built since this was written:** D's first part, E (DECISIONS 50) and most of F (51). Their sections say so at
 the top. Nothing in the app claims the rest. Each section says what the
 brief asks, what already exists to build on, the design, how it stays safe and private, how
 it would be tested, and what it costs. Effort figures are estimates. The system as built is
@@ -308,6 +308,12 @@ in code. No model call is involved.
 
 ## F. Proactive event and disruption intelligence
 
+> **Built** (DECISIONS 51), except the feeds: simulated closures and Google's traffic work; a
+> weather or closure feed, user reports and re-solving for another fuel stop don't. Differences:
+> offers are kept in memory instead of `pending_actions`; the check has its own endpoint
+> (`POST /api/route/watch`); without a way round, no delay is estimated; and the setting is
+> `SIM_DISRUPTIONS=on`.
+
 **The brief asks for:**
 - Detecting a meaningful disruption: a simulated closure, severe weather, event congestion,
   or a change in fuel or charging availability.
@@ -315,7 +321,7 @@ in code. No model call is involved.
 - Showing the evidence, the source and the impact.
 - Telling verified provider data apart from simulated or user-supplied information.
 
-**Today:** the `disruptions` table exists. Its columns are a `kind` (closure, congestion,
+**Before it was built:** the `disruptions` table existed. Its columns are a `kind` (closure, congestion,
 weather, fuel_unavailable), GeoJSON geometry, a severity, a `source` (`SIMULATED`,
 `PROVIDER`, `USER`, enforced by a database check) and an active window. Nothing uses it.
 Trip mode refreshes the route every 60 s, which is where detection hooks in.
