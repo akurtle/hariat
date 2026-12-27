@@ -1,5 +1,7 @@
 import { TRAVEL_MODE_LABELS, type TripProposal } from "@hariat/shared";
 import { stopColor, pinLetter } from "@/features/places/pins";
+import { chosenOf, clampChoice, proposalOptions } from "@/features/routes/options";
+import { RouteChoices } from "@/features/routes/RouteChoices";
 import { formatDistance, formatDuration } from "@/lib/format";
 import type { ProposalState } from "../useChat";
 import { CheckList, clockTime, OPENING_LABEL, SolutionDetails } from "./SolutionDetails";
@@ -7,6 +9,9 @@ import { CheckList, clockTime, OPENING_LABEL, SolutionDetails } from "./Solution
 interface Props {
   proposal: TripProposal;
   state: ProposalState;
+  /** The route chosen: 0 is the recommended one, then the alternatives. */
+  selectedRoute: number;
+  onSelectRoute: (index: number) => void;
   onConfirm: () => void;
   onReject: () => void;
   /** Opens the Trips tab, where saved trips can be started. */
@@ -18,8 +23,13 @@ interface Props {
  * Google Routes, stop times from a fixed estimate table), never from the model.
  * Nothing is saved until Confirm.
  */
-export function ProposalCard({ proposal, state, onConfirm, onReject, onOpenTrips }: Props) {
-  const { route, stops, solution } = proposal;
+export function ProposalCard(props: Props) {
+  const { proposal, state, onConfirm, onReject, onOpenTrips } = props;
+  const options = proposalOptions(proposal);
+  const selected = clampChoice(props.selectedRoute, options.length);
+  // The numbers, checks and timeline of the route chosen: each route has its own.
+  const { route, avoidChecks, solution } = chosenOf(proposal, selected);
+  const { stops } = proposal;
   const travelSeconds = route.durationSeconds;
   const totalSeconds = travelSeconds + proposal.dwellMinutes * 60;
   const traffic =
@@ -66,14 +76,22 @@ export function ProposalCard({ proposal, state, onConfirm, onReject, onOpenTrips
         {traffic && ` · ${traffic}`}
       </p>
       {solution ? (
-        <SolutionDetails solution={solution} extraChecks={proposal.avoidChecks} />
+        <SolutionDetails solution={solution} extraChecks={avoidChecks} />
       ) : (
-        proposal.avoidChecks.length > 0 && (
+        avoidChecks.length > 0 && (
           <div className="solution">
-            <CheckList checks={proposal.avoidChecks} />
+            <CheckList checks={avoidChecks} />
           </div>
         )
       )}
+      <RouteChoices
+        options={options}
+        selected={selected}
+        onSelect={props.onSelectRoute}
+        // The solver's reasons (stops and order) go with the route's own (roads).
+        extraWhy={solution?.reasons ?? []}
+        disabled={proposal.status !== "pending" || state.busy}
+      />
       {route.warnings.map((w) => (
         <p key={w} className="notice">
           {w}

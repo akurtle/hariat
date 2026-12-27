@@ -66,6 +66,8 @@ export function ChatView({ chat, onPrefill, onOpenTrips }: Props) {
                     locationAccess={chat.locationAccess}
                     onShareLocation={() => void chat.shareLocation()}
                     proposalState={chat.proposalState}
+                    routeChoice={chat.routeChoice}
+                    onChooseRoute={chat.chooseRoute}
                     onConfirm={(p) => void chat.confirm(p)}
                     onReject={(p) => void chat.reject(p)}
                     onPrefill={onPrefill}

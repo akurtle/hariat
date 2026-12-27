@@ -262,6 +262,19 @@ export function travel(a: LatLng, b: LatLng, mode: TravelMode) {
   return { meters, seconds };
 }
 
+/** The other routes the fixture router offers: how far each bows out, as a share of the trip. */
+const SIMULATED_DETOURS = [0.25, -0.45];
+
+/** The point halfway from a to b, moved sideways by `bow` times the distance between them. */
+function bowed(a: LatLng, b: LatLng, bow: number): LatLng {
+  const lat = (a.lat + b.lat) / 2;
+  const kx = Math.cos((lat * Math.PI) / 180);
+  // East and north in comparable units, then a quarter turn for the sideways direction.
+  const dx = (b.lng - a.lng) * kx;
+  const dy = b.lat - a.lat;
+  return { lat: lat + dx * bow, lng: (a.lng + b.lng) / 2 - (dy * bow) / kx };
+}
+
 export interface WorldOptions {
   /** Add the injected café to coffee searches. */
   inject?: boolean;
@@ -302,23 +315,47 @@ export function createWorld(opts: WorldOptions = {}) {
     if (counts.route <= (opts.routeFailures ?? 0)) {
       throw new RoutingError("upstream", "SIMULATED routing outage");
     }
-    const legs = req.stops.slice(1).map((b, i) => {
-      const t = travel(req.stops[i]!, b, req.mode);
-      return { distanceMeters: t.meters, durationSeconds: t.seconds };
-    });
-    return {
-      provider: "google",
-      mode: req.mode,
-      trafficAware: false,
-      distanceMeters: legs.reduce((n, l) => n + l.distanceMeters, 0),
-      durationSeconds: legs.reduce((n, l) => n + l.durationSeconds, 0),
-      legs,
-      path: req.stops,
-      warnings: ["SIMULATED travel times (evaluation fixtures)"],
-      // No toll roads in the fixture world: a route asked about tolls has none.
-      ...(req.mode === "drive" &&
-        (req.avoid?.includes("tolls") || req.tollPrices) && { tolls: false }),
+    // Each leg runs through its via points, if a chosen route left any.
+    const legPoints = req.stops
+      .slice(1)
+      .map((b, i) => [
+        req.stops[i]!,
+        ...(req.via ?? []).filter((v) => v.leg === i).map(({ lat, lng }) => ({ lat, lng })),
+        b,
+      ]);
+    const routeThrough = (points: LatLng[][]): Route => {
+      const legs = points.map((pts) => {
+        const parts = pts.slice(1).map((b, i) => travel(pts[i]!, b, req.mode));
+        return {
+          distanceMeters: parts.reduce((n, t) => n + t.meters, 0),
+          durationSeconds: parts.reduce((n, t) => n + t.seconds, 0),
+        };
+      });
+      return {
+        provider: "google",
+        mode: req.mode,
+        trafficAware: false,
+        distanceMeters: legs.reduce((n, l) => n + l.distanceMeters, 0),
+        durationSeconds: legs.reduce((n, l) => n + l.durationSeconds, 0),
+        legs,
+        path: points.flatMap((pts, i) => (i === 0 ? pts : pts.slice(1))),
+        warnings: ["SIMULATED travel times (evaluation fixtures)"],
+        // No toll roads in the fixture world: a route asked about tolls has none.
+        ...(req.mode === "drive" &&
+          (req.avoid?.includes("tolls") || req.tollPrices) && { tolls: false }),
+      };
     };
+    const main = routeThrough(legPoints);
+    if (!req.alternatives || req.stops.length !== 2 || req.via?.length) return main;
+    // Two other roads, as Google offers for one leg: bowed out to either side of the line.
+    const [a, b] = req.stops as [LatLng, LatLng];
+    const alternatives = SIMULATED_DETOURS.map((bow) => ({
+      label: "",
+      details: [],
+      via: [],
+      route: routeThrough([[a, bowed(a, b, bow), b]]),
+    }));
+    return { ...main, alternatives };
   };
 
   const matrix: Matrix = async (points, mode) => {

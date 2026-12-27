@@ -1482,3 +1482,55 @@ batches several, so 8 steps run out.
   the page still shows the default.
 - _The prompt changed (planner-v13):_ two tool descriptions no longer promise "up to 5" results,
   since that number is a setting. Replay eval: 39 of 39. Not measured on a live model.
+
+## 43. Other routes: up to three, compared by code, and the one you choose is the one saved
+
+**Decision.** Every route, in the chat and in the Directions form, comes with Google's other
+routes when there are any: up to 3 in all. Each is drawn in its own colour, with a label on the
+map ("+4 min · more traffic", "+2 min · 1.2 km longer"). Tap a line, its label or the list
+under the card to choose one. **Why this route** opens a short list of reasons, and for another
+route, how it compares. Confirm saves the route you chose.
+
+- **`withAlternatives(router)`** (`routing/alternatives.ts`) wraps the Google router. Google
+  gives other routes only for two stops and no stops between, so a trip with stops is routed
+  one leg at a time. Each other route swaps one leg's alternative into the recommended route.
+- **Code writes every word.** The labels, the details and the reasons come from the route
+  numbers: minutes, distance, traffic delay and tolls. The model never sees the other routes.
+  Each difference is taken from the rounded figures shown, so "+2 min" always matches
+  "12 min against 10 min".
+- **Filters.** A route is dropped if it's more than 50% slower, if it never strays more than
+  150 m from the recommended one, or if it's the same as one already kept
+  (`ROUTE_LIMITS` in `packages/shared`).
+- **Each route keeps its own checks.** A proposal's other routes each carry their own times,
+  tolls, must/prefer checks and solver result, recomputed on their own legs. A route that
+  misses a must the recommended one meets says so in its label ("· misses a must").
+- **Saving the choice.** Each route is pinned by **via points**: for each leg that differs,
+  the point of it furthest from the recommended route. Google passes through a via point
+  without adding a stop. Confirm takes `route` (0 to 2). The saved trip stores the via points
+  in its plan JSON, so a saved trip and trip mode ask Google for that same route. In trip mode,
+  a via point is dropped once you've passed it, or once you've left that leg's route.
+- **Idempotency** covers the choice: confirming route 1 and then route 2 with the same key is
+  a different request.
+
+**Why.** The brief asks to "explain why a route was selected". Before this, "why this route"
+appeared only when the solver ran, was folded away, and talked about stops, never roads. A
+reason only means something next to what was turned down, so the comparison is the
+explanation. Writing it in code keeps it true: the model can't invent a traffic jam.
+
+**Trade-offs.**
+
+- _More Google calls for trips with stops:_ one per leg instead of one per trip. Two-stop
+  trips still make one call, and `save_trip` reuses `compute_route`'s.
+- _One via point per leg may not give back exactly the same route._ It pins the part that
+  differed, which is enough for the alternatives Google returns, but Google can still pick
+  another way around it.
+- _"Start in Google Maps" ignores via points._ The link takes stops only, so it can show
+  another route than the one saved.
+- _"Has tolls" / "no tolls" only when you avoid tolls or have a budget._ Google bills toll
+  info at a higher rate, so it's asked for only then (decisions 34, 37); otherwise routes are
+  compared on time, traffic and distance.
+- _The thresholds are judgement calls._ 50% and 150 m are settings in one place; nothing tunes
+  them from data.
+- _The prompt and tools are unchanged_ (still planner-v13). The eval's fixture router now
+  offers two bowed-out routes for two-stop requests, and cases B18 to B20 check the labels,
+  choosing a route and a trip with a stop. Replay eval: 42 of 42. Not measured live.

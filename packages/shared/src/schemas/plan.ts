@@ -4,7 +4,14 @@ import { CHAT_LIMITS, EV_CONNECTORS, FUEL_TYPES } from "./chat";
 import type { EvConnector, FuelType, PlacePrice } from "./chat";
 import { LatLng } from "./geo";
 import type { PlanPreferenceUse } from "./preferences";
-import { ROUTE_AVOIDS, ROUTE_LIMITS, RouteAvoid, TravelMode, type RouteLeg } from "./route";
+import {
+  ROUTE_AVOIDS,
+  ROUTE_LIMITS,
+  RouteAvoid,
+  TravelMode,
+  type RouteLeg,
+  type ViaPoint,
+} from "./route";
 
 /**
  * The AI trip planner's API. The model proposes; the server validates every
@@ -262,7 +269,16 @@ export interface PlanView {
   })[];
 }
 
-export const ProposalAction = z.object({ sessionId: z.uuid() }).strict();
+export const ProposalAction = z
+  .object({
+    sessionId: z.uuid(),
+    /**
+     * Confirm only: the route picked, 0 for the recommended one, 1 or 2 for an alternative.
+     * Left out, the recommended route is saved.
+     */
+    route: z.number().int().min(0).max(ROUTE_LIMITS.alternativesMax).optional(),
+  })
+  .strict();
 export type ProposalAction = z.infer<typeof ProposalAction>;
 
 /** A place the planner may use, as the user sees it. Coordinates come only from tools. */
@@ -294,20 +310,41 @@ export interface PlanStop extends PlanPlace {
   dwellMinutes: number | null;
 }
 
+/** The route of a proposal, as Google Routes gave it. */
+export interface ProposalRoute {
+  distanceMeters: number;
+  durationSeconds: number;
+  trafficAware: boolean;
+  legs: RouteLeg[];
+  path: LatLng[];
+  warnings: string[];
+  /** "Fastest · 18 min", and why it's recommended: written by code, when there were others. */
+  label?: string;
+  why?: string[];
+  /** Pass-through points: set once an alternative was chosen, so the trip keeps to it. */
+  via?: ViaPoint[];
+}
+
+/**
+ * Another route for the same stops, with its own checks and timeline, so choosing it shows
+ * what changes. The label and details compare it with the recommended route.
+ */
+export interface ProposalAlternative {
+  label: string;
+  details: string[];
+  via: ViaPoint[];
+  route: ProposalRoute;
+  avoidChecks: ConstraintCheck[];
+  solution?: TripSolution;
+}
+
 /** A trip the planner proposes. Every number here comes from a tool, not the model. */
 export interface TripProposal {
   id: string;
   title: string;
   mode: TravelMode;
   stops: PlanStop[];
-  route: {
-    distanceMeters: number;
-    durationSeconds: number;
-    trafficAware: boolean;
-    legs: RouteLeg[];
-    path: LatLng[];
-    warnings: string[];
-  };
+  route: ProposalRoute;
   /** Sum of the stops' estimated dwell times. */
   dwellMinutes: number;
   status: "pending" | "confirmed" | "rejected" | "expired";
@@ -321,6 +358,8 @@ export interface TripProposal {
   avoidChecks: ConstraintCheck[];
   /** When the solver chose the stops and order: timings, constraint checks and why. */
   solution?: TripSolution;
+  /** Other routes for the same stops, up to two; the traveller may pick one before Confirm. */
+  alternatives?: ProposalAlternative[];
 }
 
 /** How opening hours look at the planned arrival. */

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { config } from "@/config/env";
 import { fetchRoute } from "@/features/directions/api";
 import { checkOffRoute, startOffRoute, type OffRouteState } from "./offRoute";
+import { skippedVia, viaAhead } from "./via";
 import {
   advance,
   isFinished,
@@ -35,6 +36,8 @@ interface RunState {
   offRoute: OffRouteState;
   /** Times this run has gone off the route; each one asks for a re-route. */
   detours: number;
+  /** The trip's via points left behind: passed, or on a leg left by a detour. */
+  skippedVia: ReadonlySet<number>;
 }
 
 const idle = (key: string | null, stopCount: number | null): RunState => ({
@@ -43,6 +46,7 @@ const idle = (key: string | null, stopCount: number | null): RunState => ({
   checked: null,
   offRoute: startOffRoute(),
   detours: 0,
+  skippedVia: new Set(),
 });
 
 /**
@@ -79,12 +83,22 @@ export function useTripRun(
       route?.path ?? null,
       config.trips.offRoute,
     );
+    const detoured = offRoute.offRoute && !state.offRoute.offRoute;
+    const leg = (nextStop(state.progress) ?? 1) - 1;
     setState({
       ...state,
       progress: advance(state.progress, position, trip.stops, config.trips.arriveRadiusM),
       checked: position,
       offRoute,
-      detours: state.detours + (offRoute.offRoute && !state.offRoute.offRoute ? 1 : 0),
+      detours: state.detours + (detoured ? 1 : 0),
+      skippedVia: skippedVia(
+        trip.via,
+        state.skippedVia,
+        position,
+        leg,
+        config.trips.arriveRadiusM,
+        detoured,
+      ),
     });
   }
 
@@ -103,6 +117,13 @@ export function useTripRun(
   const stops = trip?.stops;
   const mode = trip?.mode;
   const avoid = trip?.avoid;
+  const via = trip?.via;
+  // Read by the timer like the position: a via point passed changes the next re-route only.
+  const skippedRef = useRef<ReadonlySet<number>>(new Set());
+  const skipped = state.key === key ? state.skippedVia : null;
+  useEffect(() => {
+    skippedRef.current = skipped ?? new Set();
+  }, [skipped]);
   const detours = state.key === key ? state.detours : 0;
   const lastRerouteAt = useRef(0);
   const detoursHandled = useRef(detours);
@@ -113,10 +134,12 @@ export function useTripRun(
       const here = positionRef.current;
       if (!here) return;
       lastRerouteAt.current = Date.now();
+      const ahead = via ? viaAhead(via, next, skippedRef.current) : [];
       fetchRoute({
         stops: [here, ...stops.slice(next).map(({ lat, lng }) => ({ lat, lng }))],
         mode,
         ...(avoid && avoid.length > 0 && { avoid }),
+        ...(ahead.length > 0 && { via: ahead }),
       })
         .then((r) => {
           if (cancelled) return;
@@ -140,7 +163,7 @@ export function useTripRun(
       clearTimeout(first);
       clearInterval(timer);
     };
-  }, [next, hasPosition, stops, mode, avoid, detours]);
+  }, [next, hasPosition, stops, mode, avoid, via, detours]);
 
   return {
     progress,

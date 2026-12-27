@@ -11,6 +11,7 @@ const TRIP: SavedTrip = {
   status: "planned",
   mode: "drive",
   avoid: [],
+  via: [],
   stops: [
     {
       name: "Your location",

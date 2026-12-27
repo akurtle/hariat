@@ -169,7 +169,13 @@ export interface TurnOptions {
 export interface Planner {
   turn(req: PlanRequest, opts?: TurnOptions): Promise<PlanResponse>;
   /** With an Idempotency-Key, a repeat returns the recorded response instead of saving again. */
-  confirm(proposalId: string, sessionId: string, idempotencyKey?: string): Promise<ConfirmResponse>;
+  /** routeChoice: 0 or left out for the recommended route, 1 or 2 for an alternative. */
+  confirm(
+    proposalId: string,
+    sessionId: string,
+    idempotencyKey?: string,
+    routeChoice?: number,
+  ): Promise<ConfirmResponse>;
   reject(proposalId: string, sessionId: string): Promise<TripProposal>;
 }
 
@@ -718,10 +724,13 @@ export function createPlanner(deps: PlannerDeps): Planner {
     proposalId: string,
     sessionId: string,
     idempotencyKey?: string,
+    routeChoice = 0,
   ): Promise<ConfirmResponse> {
+    // The choice is part of the request: the same key can't save a different route.
+    const request = `confirm:${proposalId}:${sessionId}${routeChoice ? `:route${routeChoice}` : ""}`;
     const claim = idempotencyKey && {
       key: idempotencyKey,
-      requestHash: createHash("sha256").update(`confirm:${proposalId}:${sessionId}`).digest("hex"),
+      requestHash: createHash("sha256").update(request).digest("hex"),
     };
     // Checked before the session: a retry after a restart still gets the saved trip.
     if (claim && deps.findConfirmation) {
@@ -730,7 +739,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
     }
     const inFlight = saving.get(proposalId);
     if (inFlight) return inFlight;
-    const pending = save(proposalId, sessionId, claim || undefined);
+    const pending = save(proposalId, sessionId, claim || undefined, routeChoice);
     saving.set(proposalId, pending);
     try {
       return await pending;
@@ -767,8 +776,10 @@ export function createPlanner(deps: PlannerDeps): Planner {
     proposalId: string,
     sessionId: string,
     claim: IdempotencyClaim | undefined,
+    routeChoice: number,
   ): Promise<ConfirmResponse> {
-    const { session, proposal } = findProposal(proposalId, sessionId);
+    const { session, proposal: offered } = findProposal(proposalId, sessionId);
+    const proposal = offered.status === "pending" ? withRouteChosen(offered, routeChoice) : offered;
     // Confirming twice (a double click, a retried request) returns the same trip.
     const already = session.savedTrips.get(proposal.id);
     if (proposal.status === "confirmed" && already) return { tripId: already, proposal };
@@ -792,6 +803,8 @@ export function createPlanner(deps: PlannerDeps): Planner {
       throw new PlannerError("save_failed", "Couldn't save the trip. Try again in a moment.");
     }
     proposal.status = "confirmed";
+    // The proposal is now the trip as saved, with the route that was chosen.
+    session.proposals.set(proposal.id, proposal);
     session.savedTrips.set(proposal.id, tripId);
     // That trip is done: the next one starts from a new plan.
     session.plan = undefined;
@@ -813,6 +826,25 @@ export function createPlanner(deps: PlannerDeps): Planner {
   }
 
   return { turn, confirm, reject };
+}
+
+/**
+ * The proposal with the chosen route in place of the recommended one: its numbers, checks and
+ * timeline, and the via points that keep a saved trip on it. The others are dropped.
+ */
+export function withRouteChosen(proposal: TripProposal, routeChoice: number): TripProposal {
+  const { alternatives, ...rest } = proposal;
+  if (routeChoice === 0) return rest;
+  const alt = alternatives?.[routeChoice - 1];
+  if (!alt) throw new PlannerError("not_found", "That route isn't one of this plan's.");
+  const base: TripProposal = { ...rest };
+  delete base.solution;
+  return {
+    ...base,
+    route: { ...alt.route, label: alt.label, why: alt.details, via: alt.via },
+    avoidChecks: alt.avoidChecks,
+    ...(alt.solution && { solution: alt.solution }),
+  };
 }
 
 /**

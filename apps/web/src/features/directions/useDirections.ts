@@ -1,5 +1,7 @@
 import type { Route } from "@hariat/shared";
-import { useReducer, useState, type Dispatch } from "react";
+import { useMemo, useReducer, useState, type Dispatch } from "react";
+import type { MapRoute } from "@/features/map/routeLine";
+import { directionsOptions, mapRoutesOf, type RouteOption } from "@/features/routes/options";
 import { fetchRoute } from "./api";
 import {
   emptyForm,
@@ -17,6 +19,8 @@ interface RouteAnswer {
   error: string | null;
   /** When the route was computed, for "leave now, arrive around …". */
   computedAt: Date | null;
+  /** The route chosen: 0 is the recommended one, then its alternatives. */
+  selected: number;
 }
 
 export interface DirectionsState {
@@ -24,6 +28,12 @@ export interface DirectionsState {
   dispatch: Dispatch<FormAction>;
   /** The route for the form as it is now; null once any field or the mode changes. */
   route: Route | null;
+  /** The recommended route and its alternatives, the one chosen, and how to choose another. */
+  options: RouteOption<Route>[];
+  selected: number;
+  selectRoute: (index: number) => void;
+  /** The options as the map draws them. */
+  mapRoutes: MapRoute[];
   computedAt: Date | null;
   pending: boolean;
   error: string | null;
@@ -45,22 +55,34 @@ export function useDirections(): DirectionsState {
     const request = toRouteRequest(form);
     if (!request || current?.pending) return;
     const revision = form.revision;
-    const settle = (next: Omit<RouteAnswer, "revision">) =>
-      setAnswer((a) => (a?.revision === revision ? { revision, ...next } : a));
+    const settle = (next: Omit<RouteAnswer, "revision" | "selected">) =>
+      setAnswer((a) => (a?.revision === revision ? { revision, selected: 0, ...next } : a));
 
-    setAnswer({ revision, pending: true, route: null, error: null, computedAt: null });
+    setAnswer({ revision, pending: true, route: null, error: null, computedAt: null, selected: 0 });
     try {
-      const route = await fetchRoute(request);
+      // Up to two other routes, each compared with the recommended one by the server.
+      const route = await fetchRoute({ ...request, alternatives: true });
       settle({ pending: false, route, error: null, computedAt: new Date() });
     } catch (err) {
       settle({ pending: false, route: null, error: (err as Error).message, computedAt: null });
     }
   }
 
+  const route = current?.route ?? null;
+  const options = useMemo(() => (route ? directionsOptions(route) : []), [route]);
+  const selected = current && current.selected < options.length ? current.selected : 0;
+  const mapRoutes = useMemo(() => mapRoutesOf(options, selected), [options, selected]);
+  const selectRoute = (index: number) =>
+    setAnswer((a) => (a && index >= 0 && index < options.length ? { ...a, selected: index } : a));
+
   return {
     form,
     dispatch,
-    route: current?.route ?? null,
+    route,
+    options,
+    selected,
+    selectRoute,
+    mapRoutes,
     computedAt: current?.computedAt ?? null,
     pending: current?.pending ?? false,
     error: current?.error ?? null,

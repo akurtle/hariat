@@ -1,4 +1,4 @@
-import type { LatLng, Route, RouteRequest, TravelMode } from "@hariat/shared";
+import type { LatLng, Route, RouteRequest, TravelMode, ViaPoint } from "@hariat/shared";
 import { z } from "zod";
 import { decodePolyline } from "./polyline";
 import { RoutingError, type Router } from "./types";
@@ -66,22 +66,43 @@ const BETA_WARNING: Partial<Record<TravelMode, string>> = {
   bicycle: "Cycling directions are in beta: some routes may be missing bike lanes or paths.",
 };
 
-const waypoint = (p: LatLng) => ({
+const waypoint = (p: LatLng, via = false) => ({
+  ...(via && { via: true }),
   location: { latLng: { latitude: p.lat, longitude: p.lng } },
 });
+
+/**
+ * The stops in between, each leg's via points before the stop that ends it. A via point
+ * is passed through, not stopped at, so it adds no leg: the route keeps one leg per gap.
+ */
+export function intermediatesOf(stops: LatLng[], via: ViaPoint[] = []) {
+  return stops
+    .slice(1)
+    .flatMap((stop, leg) => [
+      ...via.filter((v) => v.leg === leg).map((v) => waypoint(v, true)),
+      ...(leg < stops.length - 2 ? [waypoint(stop)] : []),
+    ]);
+}
+
+/**
+ * Google returns other routes only for two stops and no points in between; the caller
+ * routes each leg on its own to offer them for longer trips (routing/alternatives.ts).
+ */
+export const asksAlternatives = (req: RouteRequest) =>
+  req.alternatives === true && req.stops.length === 2 && !req.via?.length;
 
 export function buildRequestBody(req: RouteRequest, opts: GoogleRoutesOptions) {
   const origin = req.stops[0]!;
   const destination = req.stops[req.stops.length - 1]!;
-  const intermediates = req.stops.slice(1, -1);
+  const intermediates = intermediatesOf(req.stops, req.via);
   const avoid = avoidsOf(req);
   return {
     origin: waypoint(origin),
     destination: waypoint(destination),
-    ...(intermediates.length > 0 && { intermediates: intermediates.map(waypoint) }),
+    ...(intermediates.length > 0 && { intermediates }),
     travelMode: TRAVEL_MODE[req.mode],
     ...(req.mode === "drive" && { routingPreference: opts.preference }),
-    computeAlternativeRoutes: false,
+    computeAlternativeRoutes: asksAlternatives(req),
     ...((avoid.tolls || avoid.highways) && {
       // A bias, not a guarantee: Google avoids them "where reasonable".
       routeModifiers: {
@@ -149,7 +170,11 @@ const GoogleRoute = z
 
 const GoogleResponse = z.object({ routes: z.array(GoogleRoute).default([]) }).loose();
 
-/** Turn a computeRoutes response body into our Route. Throws RoutingError. */
+/**
+ * Turn a computeRoutes response body into our Route: Google's first route, with the others
+ * it found as bare alternatives (no label or comparison yet) when they were asked for.
+ * Throws RoutingError.
+ */
 export function parseRoutesResponse(
   raw: unknown,
   req: RouteRequest,
@@ -157,9 +182,25 @@ export function parseRoutesResponse(
 ): Route {
   const body = GoogleResponse.safeParse(raw);
   if (!body.success) throw new RoutingError("upstream", "unexpected routes response");
-  const route = body.data.routes[0];
-  if (!route) throw new RoutingError("no_route");
+  const [first, ...others] = body.data.routes;
+  if (!first) throw new RoutingError("no_route");
+  const route = toRoute(first, req, preference);
+  if (!asksAlternatives(req)) return route;
+  const alternatives = others.flatMap((r) => {
+    try {
+      return [{ label: "", details: [], via: [], route: toRoute(r, req, preference) }];
+    } catch {
+      return []; // an alternative with a bad line is left out; the main route still stands
+    }
+  });
+  return { ...route, alternatives };
+}
 
+function toRoute(
+  route: z.infer<typeof GoogleRoute>,
+  req: RouteRequest,
+  preference: RoutingPreference,
+): Route {
   let path: LatLng[];
   try {
     path = decodePolyline(route.polyline.encodedPolyline);

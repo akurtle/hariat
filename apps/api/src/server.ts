@@ -20,6 +20,7 @@ import {
 } from "./planner/store";
 import { createDbTripStore } from "./trips/store";
 import { createGooglePlaces } from "./places/google";
+import { withAlternatives } from "./routing/alternatives";
 import { createGoogleRouter } from "./routing/google";
 import { createGoogleMatrix } from "./routing/matrix";
 
@@ -56,16 +57,19 @@ const geocode = createGeocoder({
   limit: config.RESULTS_PER_SEARCH,
 });
 
+// Asked for alternatives, the router compares them with the recommended route (DECISIONS 43).
 const route =
   config.ROUTING_PROVIDER === "google"
-    ? createGoogleRouter({
-        url: config.ROUTES_URL,
-        apiKey: config.GOOGLE_ROUTES_API_KEY!,
-        timeoutMs: config.ROUTES_TIMEOUT_MS,
-        preference: config.ROUTES_PREFERENCE,
-        languageCode: config.ROUTES_LANGUAGE,
-        units: config.ROUTES_UNITS,
-      })
+    ? withAlternatives(
+        createGoogleRouter({
+          url: config.ROUTES_URL,
+          apiKey: config.GOOGLE_ROUTES_API_KEY!,
+          timeoutMs: config.ROUTES_TIMEOUT_MS,
+          preference: config.ROUTES_PREFERENCE,
+          languageCode: config.ROUTES_LANGUAGE,
+          units: config.ROUTES_UNITS,
+        }),
+      )
     : undefined;
 
 // Matrix calls use the Routes key: same API, same Google Cloud project.

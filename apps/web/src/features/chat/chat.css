@@ -575,21 +575,6 @@
   color: var(--slate);
 }
 
-.solution__why summary {
-  cursor: pointer;
-  color: var(--ink);
-  font-weight: 600;
-}
-
-.solution__why ul {
-  margin: 6px 0 0;
-  padding-left: 18px;
-  color: var(--slate);
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
 /* No plan meets every "must": why, and what to relax */
 
 .infeasible {

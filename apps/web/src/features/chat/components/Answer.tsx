@@ -22,6 +22,9 @@ interface Props {
   locationAccess: LocationPermission | null;
   onShareLocation: () => void;
   proposalState: (id: string) => ProposalState;
+  /** The route chosen for a proposal, and choosing another. */
+  routeChoice: (proposalId: string) => number;
+  onChooseRoute: (proposalId: string, index: number) => void;
   onConfirm: (p: TripProposal) => void;
   onReject: (p: TripProposal) => void;
   /** Opens the Directions form filled in with these searches. */
@@ -93,6 +96,8 @@ export function Answer(props: Props) {
         <ProposalCard
           proposal={proposal}
           state={proposalState(proposal.id)}
+          selectedRoute={props.routeChoice(proposal.id)}
+          onSelectRoute={(i) => props.onChooseRoute(proposal.id, i)}
           onConfirm={() => props.onConfirm(proposal)}
           onReject={() => props.onReject(proposal)}
           onOpenTrips={props.onOpenTrips}

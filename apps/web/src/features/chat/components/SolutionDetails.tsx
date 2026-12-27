@@ -48,9 +48,10 @@ export function CheckList({ checks }: { checks: ConstraintCheck[] }) {
 }
 
 /**
- * What the solver decided and why. Every sentence and number comes from the
- * server's solver, never the model. extraChecks are the trip's other checks
- * (roads avoided), listed with the solver's.
+ * What the solver decided: each constraint met or not, and the stops left out. Every
+ * sentence and number comes from the server's solver, never the model. extraChecks are
+ * the trip's other checks (roads avoided), listed with the solver's. Its reasons are in
+ * the route's "Why this route" panel (RouteChoices).
  */
 export function SolutionDetails({
   solution,
@@ -65,14 +66,6 @@ export function SolutionDetails({
       {solution.skipped.length > 0 && (
         <p className="solution__skipped">Left out: {solution.skipped.join(", ")}</p>
       )}
-      <details className="solution__why">
-        <summary>Why this route</summary>
-        <ul>
-          {solution.reasons.map((r) => (
-            <li key={r}>{r}</li>
-          ))}
-        </ul>
-      </details>
     </div>
   );
 }

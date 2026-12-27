@@ -122,9 +122,12 @@ The **Ask** tab is the planner. The model proposes; the server validates and exe
    the chat shows what it's doing ("Searching nearby places…"), streamed from the server.
 6. The turn ends with a question (place options as buttons and pins), or a proposed trip:
    stops, route on the map, per-leg times, estimated stop times and totals, and, when the solver
-   chose the trip, arrival times, a met / missed / couldn't-check line per constraint and "why
-   this route". **Confirm** saves
-   it; **Reject** discards it. `save_trip` itself never writes anything.
+   chose the trip, arrival times and a met / missed / couldn't-check line per constraint.
+   Google's other routes, up to 3 in all, are drawn beside it in another colour and labelled
+   on the map ("+4 min · more traffic"); tap one to choose it. **Why this route** says why
+   the recommended one was picked, or how the one you chose compares. Code writes those words
+   from the route numbers, not the model. **Confirm** saves the route you chose; **Reject**
+   discards it. `save_trip` itself never writes anything.
 7. "How this was planned" under each answer lists every model and tool call, with retries and
    failures.
 
@@ -137,16 +140,19 @@ planner is slow or down:
 2. "Get route" sends the chosen points to `POST /api/route`, which asks Google Routes.
 3. The map draws Google's path with lettered stops; the panel shows the total and per-leg
    distance and time exactly as Google returned them, and whether live traffic is included.
+   Other routes are drawn and labelled as in the Ask tab; tap one to see its times.
    Changing any stop or the travel mode hides the old route until you ask again.
 
 The **Trips** tab lists what you've saved. Open a trip to see it on the map with the route
 recomputed for current traffic, then:
 
 - **Start in Google Maps** opens Google Maps with every stop in order, for voice turn-by-turn.
+  The link takes stops only, so if you chose another route, Google Maps may not follow it.
 - **Start here** follows your position on this map: it shows the next stop and the time left,
   ticks each stop off as you reach it (or when you press "I'm at B"), re-routes every minute,
   re-routes at once when you leave the route (3 GPS fixes in a row more than 50 m off the
-  line), and marks the trip done when you finish.
+  line), and marks the trip done when you finish. Re-routing keeps to the route you chose
+  until you've passed the part where it differs, or left it.
 - **Delete trip** removes it for good, after asking.
 
 The **Preferences** tab holds the settings the planner applies to every trip: travel mode,
@@ -269,7 +275,7 @@ and capability B phase 1: must/prefer constraints solved by code: deadline, deto
 hours via Google Places, optional stops, order, five objectives (fastest, fewest stops, lowest fuel, accessible,
 balanced), with explanations and
 relax options when nothing fits; stops searched along the route; tolls and highways avoided;
-wheelchair-accessible parking; fuel type and EV plug; a budget from price ranges and tolls; the planner on a local Ollama model as an alternative to Claude;
+wheelchair-accessible parking; fuel type and EV plug; a budget from price ranges and tolls; up to 3 routes to choose from, compared and explained by code, with the one you choose saved; the planner on a local Ollama model as an alternative to Claude;
 place registry, argument validation,
 bounded retries, fault injection, clarification, confirmation before saving with an
 Idempotency-Key, a check that the reply's numbers came from the tools, fallback to the
@@ -277,9 +283,9 @@ Directions form), saved preferences the planner applies and reports (capability 
 settings tab, applied unless the message says otherwise, delete one or all), saved trips (list, live-traffic route, Start in Google Maps, trip mode,
 delete), the manual Directions form with routes and ETAs on the map, Google Routes,
 place search, location on request, Postgres with least-privilege roles, per-step traces,
-an evaluation of 39 planner cases (replay in CI; live with Claude, the last full run passed 20
+an evaluation of 42 planner cases (replay in CI; live with Claude, the last full run passed 20
 of 20 with every turn within 10 s, before the on-the-way case was added; see
-[docs/TEST_CASES.md](docs/TEST_CASES.md)), 401 tests (387 unit, 14 against Postgres).
+[docs/TEST_CASES.md](docs/TEST_CASES.md)), 440 tests (426 unit, 14 against Postgres).
 
 Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the rest of the constraints (energy use,
 scenic), re-planning a trip in progress, Playwright tests of the web app, and the gaps listed

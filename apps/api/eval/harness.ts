@@ -14,6 +14,7 @@ import type {
 import { loadConfig } from "../src/config";
 import type { PlannerModel } from "../src/planner/model";
 import { plannerOptions } from "../src/planner/options";
+import { withAlternatives } from "../src/routing/alternatives";
 import { createPlanner, type PlannerOptions, type PlannerTrace } from "../src/planner/service";
 import { SessionStore } from "../src/planner/session";
 import { TOOLS } from "../src/planner/tools";
@@ -45,6 +46,8 @@ export interface EvalCase {
   turns: Turn[];
   /** Press Confirm on the final proposal this many times. */
   confirm?: number;
+  /** Confirm with this route chosen: 1 or 2 for an alternative (default the recommended). */
+  confirmRoute?: number;
   setup?: {
     /** The coffee search also returns a café with an injected instruction. */
     inject?: boolean;
@@ -191,7 +194,8 @@ export async function runCase(c: EvalCase, mode: Mode, opts: RunOptions = {}): P
     loadPreferences: async () => c.setup?.preferences ?? [],
     sessions: new SessionStore({ ttlMs: 60 * 60_000, maxSessions: 10 }),
     geocode: world.geocode,
-    route: world.route,
+    // As the server wires it: asked for alternatives, the router compares them.
+    route: withAlternatives(world.route),
     matrix: world.matrix,
     saveTrip: async () => {
       run.saves++;
@@ -242,7 +246,7 @@ export async function runCase(c: EvalCase, mode: Mode, opts: RunOptions = {}): P
     const p = run.final?.proposal;
     if (!p || !sessionId) break;
     try {
-      run.confirmations.push(await planner.confirm(p.id, sessionId));
+      run.confirmations.push(await planner.confirm(p.id, sessionId, undefined, c.confirmRoute));
     } catch (err) {
       run.turns.push({ message: "(confirm)", error: (err as Error).message, wallMs: 0 });
     }
@@ -588,6 +592,58 @@ export const atLeastOptions = (n: number): Check => ({
     );
     const most = Math.max(0, ...counts);
     return most >= n ? null : `${most} option(s)`;
+  },
+});
+
+/**
+ * The proposal offers other routes, each labelled with how much slower or faster it is, and
+ * that number matches the two routes' own times: labels come from code, from the numbers.
+ */
+export const routesCompared = (atLeast: number): Check => ({
+  label: `Offers at least ${atLeast} other route${atLeast === 1 ? "" : "s"}, labelled from the numbers`,
+  kind: "outcome",
+  run: (r) => {
+    const p = r.final?.proposal;
+    if (!p) return "no proposal";
+    const alts = p.alternatives ?? [];
+    if (alts.length < atLeast) return `got ${alts.length}`;
+    if (!p.route.why?.length) return "no reasons for the recommended route";
+    for (const a of alts) {
+      const m = /^\+(\d+) min/.exec(a.label);
+      const shown = (s: number) => Math.max(1, Math.round(s / 60));
+      const want = shown(a.route.durationSeconds) - shown(p.route.durationSeconds);
+      if (!m || Number(m[1]) !== want) return `label "${a.label}" doesn't say +${want} min`;
+      if (a.via.length === 0) return `"${a.label}" has no via point to keep to it`;
+    }
+    return null;
+  },
+});
+
+/** One of the alternatives explains itself with a sentence matching this. */
+export const detailSays = (re: RegExp): Check => ({
+  label: `An alternative says ${re}`,
+  kind: "outcome",
+  run: (r) => {
+    const details = (r.final?.proposal?.alternatives ?? []).flatMap((a) => a.details);
+    return details.some((d) => re.test(d)) ? null : `got: ${details.join(" | ") || "none"}`;
+  },
+});
+
+/** Confirming with an alternative saves that route: its time, and the via points to follow it. */
+export const savedChosenRoute = (choice: number): Check => ({
+  label: `Saves route ${choice + 1}, the one chosen`,
+  kind: "outcome",
+  run: (r) => {
+    const offered = r.final?.proposal?.alternatives?.[choice - 1];
+    const saved = r.confirmations[0]?.proposal;
+    if (!offered) return "that route wasn't offered";
+    if (!saved) return "nothing saved";
+    if (saved.route.durationSeconds !== offered.route.durationSeconds) {
+      return `saved ${saved.route.durationSeconds} s, the route chosen takes ${offered.route.durationSeconds} s`;
+    }
+    if (JSON.stringify(saved.route.via) !== JSON.stringify(offered.via))
+      return "via points not kept";
+    return saved.alternatives ? "the saved trip still carries the other routes" : null;
   },
 });
 

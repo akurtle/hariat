@@ -21,9 +21,12 @@ import {
   type PlanClarification,
   type PlanInfeasible,
   type PlanPlace,
+  type ProposalAlternative,
+  type ProposalRoute,
   type Route,
   type RouteAvoid,
   type TripProposal,
+  type TripSolution,
 } from "@hariat/shared";
 import { z } from "zod";
 import type { Geocoder, SearchOptions } from "../chat/geocode";
@@ -166,14 +169,17 @@ function routeNeeds(plan: SessionPlan, mode: TravelMode): RouteNeeds {
 
 /**
  * The same route for the same stops, mode and avoided roads is reused while it's recent
- * (routeMaxAgeMs); one that was priced also serves a request that doesn't need prices.
- * Routes from "here" are dropped when the traveller moves (shareLocation).
+ * (routeMaxAgeMs); one that was priced, or found with its alternatives, also serves a request
+ * that doesn't need them. Routes from "here" are dropped when the traveller moves
+ * (shareLocation). compute_route and save_trip ask for alternatives, so the routes proposed
+ * are the ones the model checked, and the ones Confirm can save.
  */
 async function routeFor(
   ctx: ToolContext,
   refs: string[],
   mode: TravelMode,
   { avoid, tollPrices }: RouteNeeds,
+  alternatives = false,
 ): Promise<Route> {
   const avoidKey = [...avoid].sort().join(",");
   const nowMs = ctx.now().getTime();
@@ -183,6 +189,7 @@ async function routeFor(
       r.mode === mode &&
       r.avoid === avoidKey &&
       (r.tollPrices || !tollPrices) &&
+      (r.alternatives || !alternatives) &&
       r.refs.length === refs.length &&
       r.refs.every((x, i) => x === refs[i]),
   );
@@ -200,8 +207,17 @@ async function routeFor(
       mode,
       ...(avoid.length > 0 && { avoid }),
       ...(tollPrices && { tollPrices }),
+      ...(alternatives && { alternatives }),
     });
-    ctx.session.routes.push({ refs, mode, avoid: avoidKey, tollPrices, at: nowMs, route });
+    ctx.session.routes.push({
+      refs,
+      mode,
+      avoid: avoidKey,
+      tollPrices,
+      alternatives,
+      at: nowMs,
+      route,
+    });
     return route;
   } catch (err) {
     throw routingToolError(err, "Routing");
@@ -876,7 +892,8 @@ const computeRoute: ToolSpec<{ stop_refs: string[]; mode: TravelMode }> = {
     noConsecutiveRepeats(stop_refs);
     matchRoute(ctx, plan, stop_refs, mode);
     const { avoid } = plan.draft.constraints;
-    const route = await routeFor(ctx, stop_refs, mode, routeNeeds(plan, mode));
+    // With its alternatives, so save_trip reuses this route instead of asking again.
+    const route = await routeFor(ctx, stop_refs, mode, routeNeeds(plan, mode), true);
     return {
       content: {
         stop_refs,
@@ -1221,7 +1238,7 @@ const saveTrip: ToolSpec<{
     // Recomputed (or reused from the cache) here, so the proposal's numbers always
     // match its stops: the model can't pair a route with different stops.
     const { avoid } = plan.draft.constraints;
-    const route = await routeFor(ctx, stop_refs, mode, routeNeeds(plan, mode));
+    const route = await routeFor(ctx, stop_refs, mode, routeNeeds(plan, mode), true);
     const sol = currentSolution(ctx, plan);
 
     const stops = places.map((p, i) => {
@@ -1236,22 +1253,28 @@ const saveTrip: ToolSpec<{
     });
 
     // The solver ranked options on matrix times; the timeline and checks shown are
-    // recomputed on this route's own legs, so they match the route on the map.
-    const solution =
+    // recomputed on each route's own legs, so they match the route on the map.
+    const solutionFor = (r: Route) =>
       sol &&
       solutionOf(
         sol.input,
         evaluate(
           sol.input,
           sol.option.visits,
-          route.legs.map((l) => ({ seconds: l.durationSeconds, meters: l.distanceMeters })),
+          r.legs.map((l) => ({ seconds: l.durationSeconds, meters: l.distanceMeters })),
           sol.option.skipped,
         ),
         sol.reasons,
         sol.compared,
         ctx.utcOffsetMinutes,
-        { tolls: route.tolls, tollPrice: route.tollPrice },
+        { tolls: r.tolls, tollPrice: r.tollPrice },
       );
+    const solution = solutionFor(route);
+    const avoidChecks = avoidChecksOf(avoid, route);
+    const { alternatives, why } = alternativesOf(route, solution, avoidChecks, (r) => ({
+      solution: solutionFor(r),
+      avoidChecks: avoidChecksOf(avoid, r),
+    }));
     // A new proposal replaces any earlier one still waiting.
     for (const p of ctx.session.proposals.values()) {
       if (p.status === "pending") p.status = "expired";
@@ -1266,12 +1289,9 @@ const saveTrip: ToolSpec<{
       mode,
       stops,
       route: {
-        distanceMeters: route.distanceMeters,
-        durationSeconds: route.durationSeconds,
-        trafficAware: route.trafficAware,
-        legs: route.legs,
-        path: route.path,
-        warnings: route.warnings,
+        ...proposalRoute(route),
+        ...(route.label && { label: route.label }),
+        ...(why && { why }),
       },
       dwellMinutes: stops.reduce((n, s) => n + (s.dwellMinutes ?? 0), 0),
       status: "pending",
@@ -1279,8 +1299,9 @@ const saveTrip: ToolSpec<{
       deadlineAt: deadlineMs ? new Date(deadlineMs).toISOString() : null,
       expiresAt: new Date(ctx.now().getTime() + ctx.proposalTtlMs).toISOString(),
       avoid,
-      avoidChecks: avoidChecksOf(avoid, route),
+      avoidChecks,
       ...(solution && { solution }),
+      ...(alternatives.length > 0 && { alternatives }),
     };
     ctx.session.proposals.set(proposal.id, proposal);
     return {
@@ -1291,6 +1312,60 @@ const saveTrip: ToolSpec<{
     };
   },
 };
+
+/** A route as a proposal shows it: Google's numbers and line. */
+function proposalRoute(r: Route): ProposalRoute {
+  return {
+    distanceMeters: r.distanceMeters,
+    durationSeconds: r.durationSeconds,
+    trafficAware: r.trafficAware,
+    legs: r.legs,
+    path: r.path,
+    warnings: r.warnings,
+  };
+}
+
+const mustMisses = (checks: ConstraintCheck[]) =>
+  checks.filter((c) => c.strength === "must" && c.status === "missed");
+
+/**
+ * The route's alternatives with their own checks and timeline. One that misses a "must" the
+ * recommended route meets says so in its label, and the reasons for the recommended route
+ * say which it keeps to.
+ */
+export function alternativesOf(
+  route: Route,
+  solution: TripSolution | undefined,
+  avoidChecks: ConstraintCheck[],
+  checksFor: (r: Route) => { solution: TripSolution | undefined; avoidChecks: ConstraintCheck[] },
+): { alternatives: ProposalAlternative[]; why: string[] | undefined } {
+  const mainMissed = new Set(
+    mustMisses([...(solution?.checks ?? []), ...avoidChecks]).map((c) => c.label),
+  );
+  const missedBy = new Map<string, number>();
+  const alternatives = (route.alternatives ?? []).map((alt): ProposalAlternative => {
+    const own = checksFor(alt.route);
+    const broken = mustMisses([...(own.solution?.checks ?? []), ...own.avoidChecks]).filter(
+      (c) => !mainMissed.has(c.label),
+    );
+    broken.forEach((c) => missedBy.set(c.label, (missedBy.get(c.label) ?? 0) + 1));
+    return {
+      label: broken.length > 0 ? `${alt.label} · misses a must` : alt.label,
+      details: [...broken.map((c) => `Misses a must: ${c.label} (${c.detail}).`), ...alt.details],
+      via: alt.via,
+      route: proposalRoute(alt.route),
+      avoidChecks: own.avoidChecks,
+      ...(own.solution && { solution: own.solution }),
+    };
+  });
+  const keeps = [...missedBy].map(([label, n]) =>
+    n === alternatives.length
+      ? `Meets "${label}", which the other ${n === 1 ? "route doesn't" : "routes don't"}.`
+      : `Meets "${label}", which one of the others doesn't.`,
+  );
+  const why = route.why && [...route.why, ...keeps];
+  return { alternatives, why };
+}
 
 // The registry is typed per tool; the loop only needs the common shape.
 type AnyTool = ToolSpec<never>;

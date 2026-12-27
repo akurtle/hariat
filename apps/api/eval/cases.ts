@@ -37,6 +37,9 @@ import {
   reasonSays,
   toldPreferences,
   preferencesShown,
+  routesCompared,
+  savedChosenRoute,
+  detailSays,
 } from "./harness";
 import { INJECTION_URL } from "./fixtures";
 import {
@@ -846,6 +849,53 @@ export const CASES: EvalCase[] = [
     script: [
       () => [
         draftPlan([here, stop("s2", "coffee", "coffee"), hill("s3")], { objective: "balanced" }),
+        search("s2", "coffee"),
+        geocode("s3", "Signal Hill"),
+      ],
+      () => [optimize()],
+      (m) => [saveTrip(solvedRefs(m))],
+    ],
+  },
+  {
+    id: "B18",
+    title: "Other routes: offered, labelled and explained by code",
+    capability: "B",
+    turns: [{ message: "Take me to Signal Hill.", here: true }],
+    expected:
+      "Proposes the recommended route with up to two others for the same stops. Each says how much slower it is and what's different, in numbers taken from the routes; the recommended one says why it's first.",
+    expectOutcome: "proposal",
+    checks: [stopsAre("here", "signal-hill"), routesCompared(2)],
+    script: simpleTrip("Signal Hill"),
+  },
+  {
+    id: "B19",
+    title: "Choosing another route: Confirm saves that one",
+    capability: "B",
+    turns: [{ message: "Take me to Signal Hill.", here: true }],
+    confirm: 1,
+    confirmRoute: 1,
+    expected:
+      "The traveller picks the second route and confirms. The trip is saved with that route's time and its via point, so opening it later follows the same roads.",
+    expectOutcome: "proposal",
+    checks: [routesCompared(1), savedChosenRoute(1)],
+    script: simpleTrip("Signal Hill"),
+  },
+  {
+    id: "B20",
+    title: "Other routes for a trip with a stop: one leg at a time",
+    capability: "B",
+    turns: [{ message: "Coffee on the way to Signal Hill.", here: true }],
+    expected:
+      "Google gives other routes only between two points, so each leg is routed on its own: every alternative changes one leg, keeps the same stops, and says which leg.",
+    expectOutcome: "proposal",
+    checks: [
+      visits(["coffee"], "signal-hill"),
+      routesCompared(1),
+      detailSays(/^Takes other roads between [A-Z] and [A-Z]\.$/),
+    ],
+    script: [
+      () => [
+        draftPlan([here, stop("s2", "coffee", "coffee"), hill("s3")], { order: "flexible" }),
         search("s2", "coffee"),
         geocode("s3", "Signal Hill"),
       ],
