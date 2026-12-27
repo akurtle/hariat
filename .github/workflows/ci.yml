@@ -62,3 +62,8 @@ jobs:
         run: pnpm db:verify
       - name: DB integration tests
         run: pnpm test:int
+      # The whole app in a browser, with local stand-ins for Claude, Google and Photon.
+      - name: Install the test browser
+        run: pnpm e2e:install --with-deps
+      - name: Browser tests
+        run: pnpm e2e

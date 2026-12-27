@@ -17,6 +17,8 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "test:int": "pnpm --filter @hariat/api test:int",
+    "e2e": "pnpm --filter @hariat/e2e e2e",
+    "e2e:install": "pnpm --filter @hariat/e2e e2e:install",
     "eval": "pnpm --filter @hariat/api eval",
     "eta:fit": "pnpm --filter @hariat/api eta:fit",
     "eval:live": "pnpm --filter @hariat/api eval:live",
