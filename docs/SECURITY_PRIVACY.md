@@ -95,7 +95,7 @@ default, only Photon and OpenFreeMap are contacted, and neither receives your ex
 | Idempotency records (`idempotency_keys`) | Until the trip they saved is deleted | Deleted with the trip, in the same transaction ([trips/store.ts](../apps/api/src/trips/store.ts)) |
 | Planner traces (`agent_traces`) | Indefinitely | None yet. They hold no personal data (above) |
 | Rate-limit counters | One minute per client IP, in memory | express-rate-limit |
-| Server log (stdout) | Wherever you send stdout; the app doesn't write log files | Log lines carry error class names and HTTP status codes, not request content. One exception: an unexpected 500 error logs the error object, which can include part of a failed database query. |
+| Server log (stdout) | Wherever you send stdout; the app doesn't write log files | Log lines carry error class names and HTTP status codes, not request content. An unexpected error logs its class, its code and where it was thrown, not its message, which can hold a failed query's values. |
 | Browser | Nothing persists past closing the tab | No browser storage is used |
 
 These tables exist in the schema but are empty in this version: `auth_sessions`,
@@ -141,14 +141,13 @@ Not covered yet: a "delete all" for saved trips, and account deletion (see
 - **No authentication.** The schema has `users` and `auth_sessions` (hashed cookie tokens),
   but sign-in isn't built. Every saved trip belongs to one demo user (`demo@hariat.local`).
 - **Consequence:** anyone who can reach the API can list, read and delete every saved trip.
-- **The API listens on all network interfaces** (Express default). On a shared network,
-  firewall port 3001 or run it only on a machine you control. Postgres is not exposed: it
-  binds to localhost.
+- **The API listens on this machine only** (`API_HOST`, default `127.0.0.1`), and so does
+  Postgres. Setting `API_HOST=0.0.0.0` opens the API to the network.
 - **Other websites can't use the API from a visitor's browser.**
   - The API sends no CORS headers.
   - A page on another site therefore can't read its responses.
-  - It can't send the JSON or `DELETE` requests the API accepts either: those need a CORS
-    preflight, which fails.
+  - Every write is checked too: one whose `Origin` (or `Sec-Fetch-Site`) says it came from
+    another site gets a 403 ([http/security.ts](../apps/api/src/http/security.ts)).
   - In development the web app reaches the API through the Vite proxy on the same origin.
 - **What authorization would look like:**
   - Sign-in sets an opaque session cookie (`HttpOnly`, `SameSite=Lax`), stored as a SHA-256
@@ -157,7 +156,7 @@ Not covered yet: a "delete all" for saved trips, and account deletion (see
     demo user.
   - Every model tool runs with that user's id taken from the server-side session, never from
     the model or the request body.
-  - An origin check on writes would back up the cookie's `SameSite`.
+  - The origin check on writes backs up the cookie's `SameSite`.
 
 ## Input validation and abuse limits
 
@@ -193,6 +192,13 @@ Not covered yet: a "delete all" for saved trips, and account deletion (see
   - Reusing a key for a different request gets a 409.
 - **Errors don't leak internals.** A 5xx response always says only `Internal error`. Provider
   failures are mapped to fixed, user-facing messages ([app.ts](../apps/api/src/app.ts)).
+- **Security headers** (DECISIONS 44).
+  - Every API response: a content policy that allows nothing, no framing, `nosniff`, and no
+    referrer.
+  - The built web app (`vite preview`): scripts and styles from itself only, connections to
+    itself and the map's host, fonts from Google Fonts, no framing. Location is the only
+    device feature its pages may use. The dev server skips the content policy, because hot
+    reload needs inline scripts.
 
 ## Prompt-injection and AI safety controls
 
@@ -284,13 +290,7 @@ In rough order of importance for anything beyond a local demo:
    - `agent_traces` (planned: 14 days) grows without limit.
    - Idempotency records of trips deleted by earlier versions, which didn't remove them with
      the trip, stay until such a job exists.
-3. **The API binds to all interfaces.** It should default to localhost, with a setting to
-   widen it.
-4. **No security headers** (`helmet`: CSP, `X-Content-Type-Options`, `frame-ancestors`), and
-   no origin check on writes. Today the missing CORS headers do that job.
-5. **No per-user daily token budget.** Spend is capped per turn and per IP per minute, not
+3. **No per-user daily token budget.** Spend is capped per turn and per IP per minute, not
    per day.
-6. **No "delete all" or account deletion endpoint.** The cascades exist in the schema.
-7. **No secret scanning in CI** (e.g. gitleaks). `.gitignore` is the only guard.
-8. **Unexpected 500 errors log the full error object**, which can include part of a failed
-   database query. Log the error class and code only.
+4. **No "delete all" or account deletion endpoint.** The cascades exist in the schema.
+5. **No secret scanning in CI** (e.g. gitleaks). `.gitignore` is the only guard.

@@ -23,6 +23,7 @@ import express, { type ErrorRequestHandler, type Express, type RequestHandler } 
 import { rateLimit } from "express-rate-limit";
 import type { Geocoder } from "./chat/geocode";
 import type { ChatHandler } from "./chat/service";
+import { apiHeaders, errorForLog, sameOriginWrites } from "./http/security";
 import { PlannerError, type Planner, type PlannerErrorKind } from "./planner/service";
 import { RoutingError, type RoutingErrorKind, type Router } from "./routing/types";
 import type { PreferenceStore } from "./preferences/store";
@@ -62,6 +63,8 @@ export interface AppDeps {
   /** Saved preferences (the settings panel), read by the planner too. */
   preferences?: PreferenceStore;
   preferencesRateLimit?: RateLimitOptions;
+  /** The web app's address: browsers may only send writes from there. */
+  webOrigin?: string;
   /** Express "trust proxy" value; set only when a known proxy sets X-Forwarded-For. */
   trustProxy?: boolean | number;
 }
@@ -120,10 +123,13 @@ export function createApp({
   tripsRateLimit,
   preferences,
   preferencesRateLimit,
+  webOrigin,
   trustProxy = false,
 }: AppDeps = {}): Express {
   const app = express();
   app.set("trust proxy", trustProxy);
+  app.use(apiHeaders());
+  if (webOrigin) app.use(sameOriginWrites(webOrigin));
 
   const parseChatBody = express.json({ limit: CHAT_LIMITS.bodyMaxBytes });
   app.post("/api/chat", limiter(chatRateLimit), parseChatBody, async (req, res) => {
@@ -434,7 +440,7 @@ export function createApp({
 
   const onError: ErrorRequestHandler = (err, _req, res, _next) => {
     const status = typeof err?.status === "number" ? err.status : 500;
-    if (status >= 500) console.error(err);
+    if (status >= 500) console.error(`request failed: ${errorForLog(err)}`);
     res.status(status).json({ error: status >= 500 ? "Internal error" : err.message });
   };
   app.use(onError);
