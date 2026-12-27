@@ -165,6 +165,8 @@ saved, nothing is learned from your trips, and **Delete all preferences** remove
 More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams, trust boundaries, data flow),
 [docs/AI_DESIGN.md](docs/AI_DESIGN.md) (the model, its settings, prompt, latency, cost and
 weaknesses) and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
+The capabilities not built (C and E to H: voice, ETA ranges, disruptions, photos, local
+knowledge), and what's left of D (preferences), have design notes in [docs/CAPABILITY_DESIGNS.md](docs/CAPABILITY_DESIGNS.md).
 
 ## Acceptance scenarios
 

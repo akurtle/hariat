@@ -260,6 +260,7 @@ would remove the second.
 ## Not built yet
 
 These are in the plan but not in the code. Nothing in the app claims them.
+Capabilities C and E to H, and the rest of D, have design notes in [CAPABILITY_DESIGNS.md](CAPABILITY_DESIGNS.md).
 
 - **Planner gaps:** no plan diff for changing a saved trip. The reply's numeric check matches
   numbers, not meaning (DECISIONS 30). Steps are streamed, but the reply text isn't streamed
