@@ -25,6 +25,7 @@
     "db:verify": "bash scripts/verify-db-roles.sh",
     "db:generate": "pnpm --filter @hariat/api db:generate",
     "db:migrate": "pnpm --filter @hariat/api db:migrate",
+    "db:purge": "pnpm --filter @hariat/api db:purge",
     "db:setup": "pnpm db:up && pnpm db:migrate"
   },
   "devDependencies": {

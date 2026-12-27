@@ -7,11 +7,11 @@ import {
   type SavedTripSummary,
   type TripStatus,
 } from "@hariat/shared";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, gt, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client";
 import { findDemoUserId } from "../db/demoUser";
-import { idempotencyKeys, tripRevisions, trips } from "../db/schema";
+import { idempotencyKeys, TRIP_RETENTION, tripRevisions, trips } from "../db/schema";
 
 /** Saved trips for the Trips tab. Postgres in the app; a fake in tests. */
 export interface TripStore {
@@ -74,6 +74,9 @@ function stopsOf(plan: StoredPlan): SavedTrip["stops"] {
 }
 
 export function createDbTripStore(db: Db, { listLimit }: TripStoreOptions): TripStore {
+  /** The owner's trips, minus any past their date that the purge hasn't reached yet. */
+  const kept = (owner: string) => and(eq(trips.userId, owner), gt(trips.purgeAfter, sql`now()`));
+
   // The latest revision of each trip holds its plan.
   const query = (owner: string) =>
     db
@@ -83,6 +86,7 @@ export function createDbTripStore(db: Db, { listLimit }: TripStoreOptions): Trip
         status: trips.status,
         createdAt: trips.createdAt,
         completedAt: trips.completedAt,
+        purgeAfter: trips.purgeAfter,
         plan: tripRevisions.plan,
       })
       .from(trips)
@@ -90,7 +94,7 @@ export function createDbTripStore(db: Db, { listLimit }: TripStoreOptions): Trip
         tripRevisions,
         and(eq(tripRevisions.tripId, trips.id), eq(tripRevisions.version, trips.currentVersion)),
       )
-      .where(eq(trips.userId, owner))
+      .where(kept(owner))
       .$dynamic();
 
   type Row = Awaited<ReturnType<ReturnType<typeof query>["execute"]>>[number];
@@ -113,13 +117,14 @@ export function createDbTripStore(db: Db, { listLimit }: TripStoreOptions): Trip
       },
       createdAt: row.createdAt.toISOString(),
       completedAt: row.completedAt?.toISOString() ?? null,
+      keptUntil: row.purgeAfter.toISOString(),
     };
   }
 
   async function get(id: string): Promise<SavedTrip | null> {
     const owner = await findDemoUserId(db);
     if (!owner) return null;
-    const [row] = await query(owner).where(and(eq(trips.userId, owner), eq(trips.id, id)));
+    const [row] = await query(owner).where(and(kept(owner), eq(trips.id, id)));
     return row ? toTrip(row) : null;
   }
 
@@ -143,8 +148,13 @@ export function createDbTripStore(db: Db, { listLimit }: TripStoreOptions): Trip
       if (!owner) return null;
       const updated = await db
         .update(trips)
-        .set({ status, completedAt: status === "completed" ? new Date() : null })
-        .where(and(eq(trips.userId, owner), eq(trips.id, id)))
+        .set({
+          status,
+          completedAt: status === "completed" ? new Date() : null,
+          // A trip in use is kept: its 90 days start again.
+          purgeAfter: TRIP_RETENTION,
+        })
+        .where(and(kept(owner), eq(trips.id, id)))
         .returning({ id: trips.id });
       return updated.length ? get(id) : null;
     },

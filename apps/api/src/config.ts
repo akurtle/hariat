@@ -51,6 +51,15 @@ const EnvSchema = z
     PREFERENCES_RATE_WINDOW_MS: positiveInt.default(60_000),
     // Newest saved trips the Trips tab lists.
     TRIPS_LIST_LIMIT: positiveInt.default(50),
+    // Retention: rows past their date are deleted at start-up and every PURGE_INTERVAL_MS (0 = off).
+    // Trips carry their own date (90 days from saving, starting or finishing one).
+    PURGE_INTERVAL_MS: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .default(6 * 60 * 60_000),
+    TRACE_RETENTION_DAYS: positiveInt.default(14),
+    IDEMPOTENCY_RETENTION_DAYS: positiveInt.default(2),
     // Express "trust proxy": hops of trusted proxies in front of the API (0 = none).
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
 

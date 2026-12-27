@@ -4,7 +4,7 @@ import { pinLetter, stopColor } from "@/features/places/pins";
 import { formatDistance, formatDuration } from "@/lib/format";
 import { googleMapsUrl } from "../googleMaps";
 import type { TripsState } from "../useTrips";
-import { formatSavedAt, STATUS_LABEL } from "./TripList";
+import { formatDay, formatSavedAt, STATUS_LABEL } from "./TripList";
 
 /** One saved trip: its stops, the route right now, and Start / Delete. */
 export function TripDetail({
@@ -120,6 +120,10 @@ export function TripDetail({
           <p className="trip-detail__hint">
             Google Maps gives voice turn-by-turn. <em>Start here</em> follows you on this map and
             ticks off each stop as you reach it.
+          </p>
+
+          <p className="trip-detail__hint">
+            Deleted by itself on {formatDay(trip.keptUntil)}, unless you use it before then.
           </p>
 
           <div className="trip-detail__danger">

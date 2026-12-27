@@ -5,6 +5,7 @@ import { createChatHandler } from "./chat/service";
 import { createDbTraceSink } from "./chat/trace";
 import { loadConfig, loadDotEnv } from "./config";
 import { createDb } from "./db/client";
+import { purgeExpired, schedulePurge } from "./jobs/purge";
 import { createAnthropicModel, warmUpModel } from "./planner/model";
 import { createDbPreferenceStore } from "./preferences/store";
 import { createOllamaModel, warmUpOllama, type OllamaModelOptions } from "./planner/ollama";
@@ -212,7 +213,17 @@ if (config.MODEL_PROVIDER === "ollama" && config.PLAN_WARMUP === "on") {
   );
 }
 
+const stopPurge = schedulePurge({
+  intervalMs: config.PURGE_INTERVAL_MS,
+  run: () =>
+    purgeExpired(database.db, {
+      traceDays: config.TRACE_RETENTION_DAYS,
+      idempotencyDays: config.IDEMPOTENCY_RETENTION_DAYS,
+    }),
+});
+
 async function shutdown() {
+  stopPurge();
   clearInterval(warmTimer);
   server.close();
   await database.close();

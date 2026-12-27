@@ -7,8 +7,8 @@
  *  - No GPS breadcrumb table: live positions are processed in memory and never persisted.
  *  - Preferences are explicit-only (source = 'explicit' is enforced by a CHECK).
  *  - Traces have no user FK and hold no text, places or coordinates. `user_hash` is reserved
- *    for a salted hash once accounts exist; nothing writes it yet. A 14-day purge is planned,
- *    not built (docs/SECURITY_PRIVACY.md, "Known gaps").
+ *    for a salted hash once accounts exist; nothing writes it yet.
+ *  - Trips, traces and idempotency keys are deleted on a schedule (src/jobs/purge.ts).
  *  - Every user-owned row cascades on user deletion.
  */
 import { sql } from "drizzle-orm";
@@ -35,6 +35,9 @@ const updatedAt = () =>
     .defaultNow()
     .$onUpdate(() => new Date());
 const tz = (name: string) => timestamp(name, { withTimezone: true });
+
+/** A saved trip is deleted this long after it was saved, started or finished. */
+export const TRIP_RETENTION = sql`now() + interval '90 days'`;
 
 const inList = (column: string, values: readonly string[]) =>
   sql.raw(`${column} IN (${values.map((v) => `'${v}'`).join(", ")})`);
@@ -149,10 +152,8 @@ export const trips = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
     completedAt: tz("completed_at"),
-    /** Retention target: 90 days. No cleanup job reads it yet (docs/SECURITY_PRIVACY.md). */
-    purgeAfter: tz("purge_after")
-      .notNull()
-      .default(sql`now() + interval '90 days'`),
+    /** Hidden from this moment, and deleted by the next purge (src/jobs/purge.ts). */
+    purgeAfter: tz("purge_after").notNull().default(TRIP_RETENTION),
   },
   (t) => [
     index("trips_user_created_idx").on(t.userId, t.createdAt.desc()),

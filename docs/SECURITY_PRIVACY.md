@@ -90,13 +90,16 @@ default, only Photon and OpenFreeMap are contacted, and neither receives your ex
 |---|---|---|
 | Planner conversation: messages, found places, your location if shared, proposals | Up to 1 hour of inactivity, then removed. At most 500 conversations; when full, the least recently used idle one is evicted. All lost on restart. | `PLAN_SESSION_TTL_MS`, `PLAN_MAX_SESSIONS`, swept on access ([session.ts](../apps/api/src/planner/session.ts)) |
 | A proposed trip awaiting **Confirm** | 15 minutes, then it can't be confirmed | `PLAN_PROPOSAL_TTL_MS`, checked when read |
-| Saved trips (`trips`, `trip_stops`, `trip_revisions`) | Until you delete them | `DELETE /api/trips/:id`. A 90-day `purge_after` column exists, but **no job uses it yet** (see [Known gaps](#known-gaps)) |
+| Saved trips (`trips`, `trip_stops`, `trip_revisions`) | Until you delete them, or 90 days after you saved, started or finished them. The trip shows its date. | `DELETE /api/trips/:id`; `purge_after`, which hides the trip at once and has the purge job delete it ([jobs/purge.ts](../apps/api/src/jobs/purge.ts)) |
 | Saved preferences (`preferences`) | Until you delete them | `DELETE /api/preferences/:key` (a setting turned off) or `DELETE /api/preferences` (**Delete all preferences**) |
-| Idempotency records (`idempotency_keys`) | Until the trip they saved is deleted | Deleted with the trip, in the same transaction ([trips/store.ts](../apps/api/src/trips/store.ts)) |
-| Planner traces (`agent_traces`) | Indefinitely | None yet. They hold no personal data (above) |
+| Idempotency records (`idempotency_keys`) | 2 days, or until the trip they saved is deleted | The purge job (`IDEMPOTENCY_RETENTION_DAYS`); deleted with the trip, in the same transaction ([trips/store.ts](../apps/api/src/trips/store.ts)) |
+| Planner traces (`agent_traces`) | 14 days | The purge job (`TRACE_RETENTION_DAYS`). They hold no personal data (above) |
 | Rate-limit counters | One minute per client IP, in memory | express-rate-limit |
 | Server log (stdout) | Wherever you send stdout; the app doesn't write log files | Log lines carry error class names and HTTP status codes, not request content. An unexpected error logs its class, its code and where it was thrown, not its message, which can hold a failed query's values. |
 | Browser | Nothing persists past closing the tab | No browser storage is used |
+
+The purge job runs when the API starts and every 6 hours (`PURGE_INTERVAL_MS`), or by hand with
+`pnpm db:purge` (DECISIONS 47). While the API is off, nothing is deleted.
 
 These tables exist in the schema but are empty in this version: `auth_sessions`,
 `agent_sessions`, `pending_actions`, `disruptions`, `eval_runs` and
@@ -289,11 +292,6 @@ In rough order of importance for anything beyond a local demo:
 1. **No sign-in or per-user authorization.** Anyone who can reach the API can read and
    delete all saved trips. The design is in
    [Access control](#access-control-and-authentication-assumptions).
-2. **No retention job.**
-   - `trips.purge_after` (90 days) exists but nothing deletes expired rows.
-   - `agent_traces` (planned: 14 days) grows without limit.
-   - Idempotency records of trips deleted by earlier versions, which didn't remove them with
-     the trip, stay until such a job exists.
-3. **No per-user daily token budget.** Spend is capped per turn and per IP per minute, not
+2. **No per-user daily token budget.** Spend is capped per turn and per IP per minute, not
    per day.
-4. **No "delete all" or account deletion endpoint.** The cascades exist in the schema.
+3. **No "delete all" or account deletion endpoint.** The cascades exist in the schema.

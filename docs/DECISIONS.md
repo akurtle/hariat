@@ -1610,3 +1610,30 @@ real hole, which eval case J6 now covers.
   reply. That's rare, and the safe direction to be wrong in.
 - _A few more tokens per place,_ and a prompt change not yet measured on a live model. Replay
   eval: 43 of 43.
+
+## 47. Old rows are deleted by a timer inside the API
+
+**Decision.**
+
+- The API runs a purge at start-up and every 6 hours. It deletes trips past `purge_after`,
+  traces older than 14 days and recorded confirmations older than 2 days. `pnpm db:purge` runs
+  the same code once.
+- A trip's 90 days start again when it is started or finished. The trip page shows the date.
+- Reads skip a trip that is past its date, so the promise holds even if the purge is late.
+
+**Why.** The schema promised 90 days and nothing kept the promise. Saved trips are a record of
+where someone goes, so keeping them forever is the wrong default. Traces hold nothing personal
+but grew without limit.
+
+**Alternatives and trade-offs.**
+
+- _`pg_cron`_ would run without the API, but needs a Postgres extension and a superuser to set
+  it up. _A separate worker or system cron_ is one more thing to run for three deletes.
+- _Nothing is purged while the API is off._ It catches up at the next start.
+- _Two API servers would both purge._ That's harmless: each only deletes rows already due.
+- _Deletes go in batches of 1,000,_ so a first run on a big table stays under the statement
+  timeout.
+- _A purged trip can't be recovered,_ and nobody is reminded beforehand beyond the date shown
+  on the trip.
+- _A confirm retried more than 2 days later_ is no longer recognised as a repeat. It can't save
+  a second trip: a proposal can only be confirmed for 15 minutes.

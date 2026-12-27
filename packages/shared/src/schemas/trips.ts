@@ -46,6 +46,8 @@ export interface SavedTrip {
   planned: { distanceMeters: number; durationSeconds: number; dwellMinutes: number };
   createdAt: string;
   completedAt: string | null;
+  /** When the trip is deleted by itself. Starting or finishing it moves the date. */
+  keptUntil: string;
 }
 
 export interface SavedTripList {

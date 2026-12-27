@@ -259,6 +259,17 @@ would remove the second.
 | Database down                    | Chat still works (trace write is fire-and-forget); `/api/health/ready` returns 503.   |
 | Location denied or unavailable   | A notice explaining what happened and how to allow it; the map stays usable.          |
 
+## Retention
+
+The API deletes what is past its date when it starts and every 6 hours
+([jobs/purge.ts](../apps/api/src/jobs/purge.ts), DECISIONS 47). `pnpm db:purge` does it by hand.
+
+| Rows | Deleted after |
+|---|---|
+| `trips`, with their stops, revisions and recorded confirmation | `purge_after`: 90 days from saving, starting or finishing the trip. Reads skip it from that moment. |
+| `agent_traces` | 14 days |
+| `idempotency_keys` | 2 days |
+
 ## Not built yet
 
 These are in the plan but not in the code. Nothing in the app claims them.
@@ -278,5 +289,5 @@ Capabilities C and E to H, and the rest of D, have design notes in [CAPABILITY_D
 - **Evaluation gaps:** the eval covers the planner only, not the web app (no Playwright yet),
   trip mode or the trips endpoints; live runs are one sample per case; reply checks are
   patterns, not a judge. See DECISIONS 28.
-- **Trace and key retention:** `agent_traces` and `idempotency_keys` have no purge job yet. Rows hold no personal data, but a
-  retention window should still be set.
+- **Retention runs only while the API does** (DECISIONS 47): the purge job is a timer inside the API process, not a
+  separate scheduler.

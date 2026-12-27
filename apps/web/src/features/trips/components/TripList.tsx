@@ -15,6 +15,9 @@ export const formatSavedAt = (iso: string) =>
     minute: "2-digit",
   }).format(new Date(iso));
 
+export const formatDay = (iso: string) =>
+  new Intl.DateTimeFormat(undefined, { month: "long", day: "numeric" }).format(new Date(iso));
+
 /** Every saved trip, newest first. */
 export function TripList({ trips }: { trips: TripsState }) {
   const { trips: list, listError, loadingList } = trips;
