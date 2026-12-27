@@ -57,7 +57,7 @@ describe("sourceLabel", () => {
     ["deadline", /took too long/],
     ["step_limit", /couldn’t finish/],
     ["refusal", /declined/],
-    ["error", /didn’t respond/],
+    ["error", /is unavailable/],
     ["not_configured", /isn’t set up/],
   ] as const)("explains a %s fallback without claiming AI output", (fallbackReason, pattern) => {
     const label = sourceLabel({ source: "fallback", fallbackReason, steps: [] });

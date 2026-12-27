@@ -42,7 +42,7 @@ three model calls:
 
 | Setting | Value | Why |
 |---|---|---|
-| Model | `claude-opus-5-5` (`AI_MODEL`) | The current Opus: strongest at multi-step tool use and following a long rule set. $4 / $20 per million tokens in / out. |
+| Model | `claude-opus-5-5` (`AI_MODEL`) | An Opus model, for multi-step tool use and following a long rule set. $4 / $20 per million tokens in / out. Opus 5.6 is newer at the same price, but the planner hasn't been evaluated on it. |
 | Effort | `low` (`AI_EFFORT`) | Thinking can't be turned off on this model; effort sets how much. The 10 s budget leaves room for about three calls. Planning here is routine, and the hard parts are in code. |
 | Max tokens | 8,000 per planner call (`PLAN_MAX_TOKENS`) | A ceiling, not a target. The last live run averaged about 660 output tokens a turn, thinking included. |
 | Tools | 8, all `strict: true` | The API enforces each tool's JSON schema, so arguments always parse. Zod checks them again on the server. |
@@ -52,7 +52,7 @@ three model calls:
 | Prompt caching | Two breakpoints | One on the system prompt (tools render before it), shared by every session. One that moves with the conversation, so each step reads the steps before it (DECISIONS 29). |
 | Warm-up | At start-up, `max_tokens: 0` | Compiles the strict tools' grammar and writes the cache before the first traveller. A cold first call measured about 8 s slower (DECISIONS 29). |
 
-**The model choice wasn't benchmarked against Sonnet 5.5 or Haiku 5.5.** `AI_MODEL` is one
+**The model choice wasn't benchmarked against Opus 5.6, Sonnet 5.5 or Haiku 5.5.** `AI_MODEL` is one
 setting, and `pnpm eval:live` would measure the swap in pass rate, latency and cost. That's
 the cheapest experiment not yet run (see [Weaknesses](#weaknesses)).
 

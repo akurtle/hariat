@@ -4,7 +4,7 @@
   "private": true,
   "description": "AI-powered navigation app: agentic trip planner with deterministic validation (Hariat assessment)",
   "type": "module",
-  "packageManager": "pnpm@12.6.0",
+  "packageManager": "pnpm@12.31.0",
   "engines": {
     "node": ">=20"
   },

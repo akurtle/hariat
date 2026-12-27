@@ -258,11 +258,11 @@ the running app.
 
 ## AI coding tools used
 
-- **Claude Code** (Anthropic), in VS Code, with the Claude Opus 5.5 model. Used for most of the
+- **Claude Code** (Anthropic), in VS Code, with the Claude Opus 5.5 and 5.6 models. Used for most of the
   code, tests, eval cases and docs, and to run the checks: typecheck, lint, format, tests,
   evals and a secret scan before each commit. Commits made with it end with a
-  `Co-Authored-By: Claude` line, which 34 of the 39 commits on `main` have (merges not counted).
-  `Co-Authored-By: Claude` line, which 32 of the 37 non-merge commits on `main` have.
+  `Co-Authored-By: Claude` line, which 38 of the 43 non-merge commits on `main` had as of pull
+  request #20.
 - **gstack's `/browse` skill**: a headless Chromium driven from Claude Code, used to click
   through the web app and take screenshots when checking UI changes.
 
