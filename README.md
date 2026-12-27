@@ -292,7 +292,7 @@ delete), accounts with sign-in, an arrival range (capability E: a prototype on s
 place search, location on request, Postgres with least-privilege roles, per-step traces,
 an evaluation of 43 planner cases (replay in CI; live with Claude, the last full run passed 20
 of 20 with every turn within 10 s, before the on-the-way case was added; see
-[docs/TEST_CASES.md](docs/TEST_CASES.md)), 494 tests (475 unit, 19 against Postgres).
+[docs/TEST_CASES.md](docs/TEST_CASES.md)), 495 tests (476 unit, 19 against Postgres).
 
 Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the rest of the constraints (energy use,
 scenic), re-planning a trip in progress, Playwright tests of the web app, and the gaps listed
