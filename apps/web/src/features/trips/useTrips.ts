@@ -2,7 +2,7 @@ import type { Route, SavedTrip, SavedTripSummary } from "@hariat/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchRoute } from "@/features/directions/api";
 import { pinLetter, stopColor, type Pin } from "@/features/places/pins";
-import { deleteTrip, getTrip, listTrips, setTripStatus } from "./api";
+import { deleteAllTrips, deleteTrip, getTrip, listTrips, setTripStatus } from "./api";
 
 export type TripsScreen = "list" | "detail" | "running";
 
@@ -23,6 +23,10 @@ export interface TripsState {
   refresh: () => void;
   open: (id: string) => void;
   back: () => void;
+  /** Forgets everything (another person is using the app now). */
+  reset: () => void;
+  /** Deletes every saved trip. */
+  removeAll: () => Promise<void>;
   remove: () => Promise<void>;
   /** Marks the trip started; `inApp` also switches to trip mode. */
   start: (inApp: boolean) => Promise<void>;
@@ -108,6 +112,26 @@ export function useTrips(active: boolean): TripsState {
     setLoadingRoute(false);
   }, []);
 
+  const reset = useCallback(() => {
+    back();
+    setTrips(null);
+    setListError(null);
+    setTripError(null);
+  }, [back]);
+
+  const removeAll = useCallback(async () => {
+    setBusy(true);
+    setListError(null);
+    try {
+      await deleteAllTrips();
+      setTrips([]);
+    } catch (err) {
+      setListError(message(err));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
   /** Runs an action on the open trip; errors show on the trip, not as a crash. */
   const act = useCallback(
     async (run: (t: SavedTrip) => Promise<void>) => {
@@ -171,6 +195,8 @@ export function useTrips(active: boolean): TripsState {
     refresh,
     open,
     back,
+    reset,
+    removeAll,
     remove,
     start,
     finish,

@@ -12,5 +12,8 @@ export const getTrip = (id: string) =>
 export const setTripStatus = (id: string, status: TripStatusUpdate["status"]) =>
   requestJson<SavedTrip>("PATCH", `/api/trips/${id}`, { status } satisfies TripStatusUpdate, opts);
 
+export const deleteAllTrips = () =>
+  requestJson<{ deleted: number }>("DELETE", "/api/trips", undefined, opts);
+
 export const deleteTrip = (id: string) =>
   requestJson<void>("DELETE", `/api/trips/${id}`, undefined, opts);

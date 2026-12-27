@@ -21,6 +21,8 @@ import {
 } from "@hariat/shared";
 import express, { type ErrorRequestHandler, type Express, type RequestHandler } from "express";
 import { rateLimit } from "express-rate-limit";
+import { authRoutes, sessionToken } from "./auth/routes";
+import type { Auth, User } from "./auth/service";
 import type { Geocoder } from "./chat/geocode";
 import type { ChatHandler } from "./chat/service";
 import { apiHeaders, errorForLog, sameOriginWrites } from "./http/security";
@@ -56,12 +58,20 @@ export interface AppDeps {
   route?: Router;
   /** Caps /api/route per client: each request is a billed Routes API call. */
   routeRateLimit?: RateLimitOptions;
-  /** Saved trips (the Trips tab). */
-  trips?: TripStore;
+  /** Accounts and sign-in. */
+  auth?: Auth;
+  /** Caps sign-in, sign-up and account deletion per client: password guesses. */
+  authRateLimit?: RateLimitOptions;
+  /** How long the session cookie lasts. */
+  sessionMs?: number;
+  /** Who a request without a sign-in acts for (DEMO_USER=on). Without it, they're a guest. */
+  demoUser?: () => Promise<User>;
+  /** One user's saved trips (the Trips tab). */
+  trips?: (userId: string) => TripStore;
   /** Caps /api/trips per client, and confirming or rejecting a proposal (counted apart). */
   tripsRateLimit?: RateLimitOptions;
-  /** Saved preferences (the settings panel), read by the planner too. */
-  preferences?: PreferenceStore;
+  /** One user's saved preferences (the settings panel), read by the planner too. */
+  preferences?: (userId: string) => PreferenceStore;
   preferencesRateLimit?: RateLimitOptions;
   /** The web app's address: browsers may only send writes from there. */
   webOrigin?: string;
@@ -117,6 +127,10 @@ export function createApp({
   placesRateLimit,
   planner,
   planRateLimit,
+  auth,
+  authRateLimit,
+  sessionMs = 7 * 24 * 60 * 60_000,
+  demoUser,
   route,
   routeRateLimit,
   trips,
@@ -130,6 +144,28 @@ export function createApp({
   app.set("trust proxy", trustProxy);
   app.use(apiHeaders());
   if (webOrigin) app.use(sameOriginWrites(webOrigin));
+
+  /** Who the request acts for. Undefined for a guest. */
+  async function userOf(req: express.Request): Promise<User | undefined> {
+    const token = sessionToken(req);
+    return (token && (await auth?.userOf(token))) || demoUser?.();
+  }
+  /** The user, or a 401 saying what signing in is for. */
+  async function signedIn(req: express.Request, res: express.Response, toDo: string) {
+    const user = await userOf(req);
+    if (!user) res.status(401).json({ error: `Sign in to ${toDo}.` });
+    return user;
+  }
+  app.use(
+    "/api/auth",
+    authRoutes({
+      auth,
+      userOf,
+      passwordLimiter: limiter(authRateLimit),
+      readLimiter: limiter(tripsRateLimit),
+      cookie: { secure: webOrigin?.startsWith("https:") ?? false, maxAgeMs: sessionMs },
+    }),
+  );
 
   const parseChatBody = express.json({ limit: CHAT_LIMITS.bodyMaxBytes });
   app.post("/api/chat", limiter(chatRateLimit), parseChatBody, async (req, res) => {
@@ -165,9 +201,17 @@ export function createApp({
       res.status(503).json({ error: "The planner is not configured." });
       return;
     }
+    // Planning works for guests, and without the database: they just have no saved preferences.
+    const userId = await userOf(req).then(
+      (u) => u?.id,
+      (err: unknown) => {
+        console.warn(`sign-in check failed (${(err as Error).name})`);
+        return undefined;
+      },
+    );
     if (!req.get("Accept")?.includes(NDJSON)) {
       try {
-        res.json(await planner.turn(input.data));
+        res.json(await planner.turn(input.data, { userId }));
       } catch (err) {
         plannerError(err, res);
       }
@@ -190,7 +234,11 @@ export function createApp({
       if (!res.writableFinished) gone.abort();
     });
     try {
-      const response = await planner.turn(input.data, { onEvent: write, signal: gone.signal });
+      const response = await planner.turn(input.data, {
+        userId,
+        onEvent: write,
+        signal: gone.signal,
+      });
       write({ type: "done", response });
     } catch (err) {
       if (!(err instanceof PlannerError)) {
@@ -231,11 +279,20 @@ export function createApp({
           res.status(503).json({ error: "The planner is not configured." });
           return;
         }
+        let user: User | undefined;
+        try {
+          user = action === "confirm" ? await signedIn(req, res, "save trips") : await userOf(req);
+        } catch (err) {
+          console.warn(`sign-in check failed (${(err as Error).name})`);
+          res.status(503).json({ error: "Couldn't save the trip. Try again in a moment." });
+          return;
+        }
+        if (res.headersSent) return;
         try {
           res.json(
             action === "confirm"
-              ? await planner.confirm(id, input.data.sessionId, key, input.data.route)
-              : { proposal: await planner.reject(id, input.data.sessionId) },
+              ? await planner.confirm(id, input.data.sessionId, user!.id, key, input.data.route)
+              : { proposal: await planner.reject(id, input.data.sessionId, user?.id) },
           );
         } catch (err) {
           plannerError(err, res);
@@ -291,7 +348,7 @@ export function createApp({
     }
   });
 
-  // Saved trips. One shared demo user until sign-in exists (DECISIONS.md 21, 24).
+  // Saved trips, each user's own (DECISIONS 24, 48).
   const tripsLimiter = limiter(tripsRateLimit);
   const parseTripBody = express.json({ limit: TRIP_LIMITS.bodyMaxBytes });
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -311,7 +368,8 @@ export function createApp({
       return;
     }
     try {
-      await run(trips, id);
+      const user = await signedIn(req, res, "see your saved trips");
+      if (user) await run(trips(user.id), id);
     } catch (err) {
       console.warn(`trip store failed (${(err as Error).name})`);
       res
@@ -324,6 +382,12 @@ export function createApp({
   app.get("/api/trips", tripsLimiter, (req, res) =>
     withTrips(req, res, async (store) => {
       res.json({ trips: await store.list() } satisfies SavedTripList);
+    }),
+  );
+
+  app.delete("/api/trips", tripsLimiter, (req, res) =>
+    withTrips(req, res, async (store) => {
+      res.json({ deleted: await store.clear() });
     }),
   );
 
@@ -355,17 +419,22 @@ export function createApp({
     }),
   );
 
-  // Saved preferences. One shared demo user, like trips (DECISIONS 40).
+  // Saved preferences, each user's own (DECISIONS 40, 48).
   const prefsLimiter = limiter(preferencesRateLimit);
   const parsePrefBody = express.json({ limit: PREFERENCE_LIMITS.bodyMaxBytes });
   /** Runs a preference-store call; the database being down becomes a readable 503. */
-  async function withPrefs(res: express.Response, run: (store: PreferenceStore) => Promise<void>) {
+  async function withPrefs(
+    req: express.Request,
+    res: express.Response,
+    run: (store: PreferenceStore) => Promise<void>,
+  ) {
     if (!preferences) {
       res.status(503).json({ error: "Saved preferences aren't available on this server." });
       return;
     }
     try {
-      await run(preferences);
+      const user = await signedIn(req, res, "save preferences");
+      if (user) await run(preferences(user.id));
     } catch (err) {
       console.warn(`preference store failed (${(err as Error).name})`);
       res
@@ -383,14 +452,14 @@ export function createApp({
     return undefined;
   }
 
-  app.get("/api/preferences", prefsLimiter, (_req, res) =>
-    withPrefs(res, async (store) => {
+  app.get("/api/preferences", prefsLimiter, (req, res) =>
+    withPrefs(req, res, async (store) => {
       res.json({ preferences: await store.list() } satisfies PreferenceList);
     }),
   );
 
   app.put("/api/preferences/:key", prefsLimiter, parsePrefBody, (req, res) =>
-    withPrefs(res, async (store) => {
+    withPrefs(req, res, async (store) => {
       const key = prefKey(req, res);
       if (!key) return;
       const body = PreferenceUpdate.safeParse(req.body);
@@ -406,7 +475,7 @@ export function createApp({
   );
 
   app.delete("/api/preferences/:key", prefsLimiter, (req, res) =>
-    withPrefs(res, async (store) => {
+    withPrefs(req, res, async (store) => {
       const key = prefKey(req, res);
       if (!key) return;
       if (await store.remove(key)) res.status(204).end();
@@ -414,8 +483,8 @@ export function createApp({
     }),
   );
 
-  app.delete("/api/preferences", prefsLimiter, (_req, res) =>
-    withPrefs(res, async (store) => {
+  app.delete("/api/preferences", prefsLimiter, (req, res) =>
+    withPrefs(req, res, async (store) => {
       res.json({ deleted: await store.clear() });
     }),
   );

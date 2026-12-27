@@ -5,13 +5,16 @@
  */
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
-import { PreferenceSetting } from "@hariat/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createAuth } from "../src/auth/service";
+import { createDbAuthStore } from "../src/auth/store";
 import { createDbTraceSink } from "../src/chat/trace";
 import { loadDotEnv } from "../src/config";
 import { createDb, type Database } from "../src/db/client";
+import { DEMO_USER_EMAIL, ensureDemoUserId } from "../src/db/demoUser";
 import {
   agentTraces,
+  authSessions,
   idempotencyKeys,
   preferences,
   tripRevisions,
@@ -24,7 +27,6 @@ import {
   createDbConfirmationLookup,
   createDbPlannerTraceSink,
   createDbTripSaver,
-  DEMO_USER_EMAIL,
 } from "../src/planner/store";
 import { createDbPreferenceStore } from "../src/preferences/store";
 import { purgeExpired } from "../src/jobs/purge";
@@ -37,8 +39,6 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
   let database: Database;
   const createdUsers: string[] = [];
   const createdTraces: string[] = [];
-  // Trips saved for the shared demo user: removed one by one, never via the user,
-  // so running the tests doesn't wipe trips saved while trying the app.
   const createdTrips: string[] = [];
   const createdKeys: string[] = [];
 
@@ -236,9 +236,10 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
   });
 
   it("saves a confirmed planner proposal: trip, ordered stops and revision", async () => {
+    const userId = await newUser();
     const save = createDbTripSaver(database.db);
     // SYNTHETIC proposal, shaped like the planner's.
-    const tripId = await save({
+    const tripId = await save(userId, {
       id: randomUUID(),
       title: "Coffee, then the mall",
       mode: "drive",
@@ -291,15 +292,11 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
       avoidChecks: [],
     });
 
-    const [demo] = await database.db
-      .select()
-      .from(users)
-      .where(eq(sql`lower(${users.email})`, DEMO_USER_EMAIL));
     createdTrips.push(tripId);
     const [trip] = await database.db.select().from(trips).where(eq(trips.id, tripId));
     // The origin is coarsened to ~100 m before it's stored.
     expect(trip).toMatchObject({
-      userId: demo!.id,
+      userId,
       title: "Coffee, then the mall",
       originLat: 47.562,
       originLng: -52.713,
@@ -327,12 +324,15 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
     expect(plan.stops[0]).toMatchObject({ lat: 47.562, lng: -52.713 });
     expect(plan.stops[2]).toMatchObject({ lat: 47.5613, lng: -52.7539 });
     // The roads avoided are kept, so the saved trip is routed the same way later.
-    expect(await createDbTripStore(database.db, { listLimit: 50 }).get(tripId)).toMatchObject({
+    expect(
+      await createDbTripStore(database.db, userId, { listLimit: 50 }).get(tripId),
+    ).toMatchObject({
       avoid: ["tolls"],
     });
   });
 
   it("claims an Idempotency-Key with the trip and replays it instead of saving twice", async () => {
+    const userId = await newUser();
     const save = createDbTripSaver(database.db);
     const lookup = createDbConfirmationLookup(database.db);
     const key = `int-${randomUUID()}`;
@@ -380,12 +380,12 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
       objective: "fastest" as const,
       deadlineAt: null,
     };
-    expect(await lookup(key)).toBeUndefined();
+    expect(await lookup(userId, key)).toBeUndefined();
 
-    const tripId = await save(proposal, { key, requestHash: "hash-a" });
+    const tripId = await save(userId, proposal, { key, requestHash: "hash-a" });
     createdTrips.push(tripId);
 
-    const recorded = await lookup(key);
+    const recorded = await lookup(userId, key);
     expect(recorded?.requestHash).toBe("hash-a");
     expect(recorded?.response.tripId).toBe(tripId);
     expect(recorded?.response.proposal.status).toBe("confirmed");
@@ -394,22 +394,27 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
     expect(recorded?.response.proposal.stops[0]).toMatchObject({ lat: 47.562, lng: -52.713 });
 
     // The same key again: nothing new is saved, the first answer comes back.
-    const again = await save(proposal, { key, requestHash: "hash-a" }).catch((e: unknown) => e);
+    const again = await save(userId, proposal, { key, requestHash: "hash-a" }).catch(
+      (e: unknown) => e,
+    );
     expect(again).toBeInstanceOf(IdempotencyReplay);
     expect((again as IdempotencyReplay).recorded.response.tripId).toBe(tripId);
     const titled = await database.db.select().from(trips).where(eq(trips.title, proposal.title));
     expect(titled).toHaveLength(1);
 
     // Deleting the trip deletes the recorded response too: it holds the stops' names.
-    expect(await createDbTripStore(database.db, { listLimit: 50 }).remove(tripId)).toBe(true);
-    expect(await lookup(key)).toBeUndefined();
+    expect(await createDbTripStore(database.db, userId, { listLimit: 50 }).remove(tripId)).toBe(
+      true,
+    );
+    expect(await lookup(userId, key)).toBeUndefined();
   });
 
   it("reads saved trips back, starts and finishes one, and deletes it with its stops", async () => {
+    const userId = await newUser();
     const save = createDbTripSaver(database.db);
-    const store = createDbTripStore(database.db, { listLimit: 50 });
+    const store = createDbTripStore(database.db, userId, { listLimit: 50 });
     // SYNTHETIC proposal: walk from a named place to another.
-    const tripId = await save({
+    const tripId = await save(userId, {
       id: randomUUID(),
       title: `Test walk ${randomUUID()}`,
       mode: "walk",
@@ -512,6 +517,10 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
       { traceId: oldTrace, step: 0, kind: "chat", outcome: "ok", createdAt: daysAgo(15) },
       { traceId: newTrace, step: 0, kind: "chat", outcome: "ok", createdAt: daysAgo(13) },
     ]);
+    await database.db.insert(authSessions).values([
+      { userId, tokenHash: `old-${randomUUID()}`, expiresAt: daysAgo(1) },
+      { userId, tokenHash: `new-${randomUUID()}`, expiresAt: daysAgo(-1) },
+    ]);
     const claim = (key: string, tripId: string, createdAt: Date) => ({
       userId,
       key,
@@ -542,6 +551,11 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
       .from(idempotencyKeys)
       .where(eq(idempotencyKeys.userId, userId));
     expect(keys.map((k) => k.key)).toEqual(["key-recent"]);
+    const signIns = await database.db
+      .select()
+      .from(authSessions)
+      .where(eq(authSessions.userId, userId));
+    expect(signIns.map((r) => r.tokenHash.slice(0, 4))).toEqual(["new-"]);
     const traceLeft = async (id: string) =>
       (await database.db.select().from(agentTraces).where(eq(agentTraces.traceId, id))).length;
     expect(await traceLeft(oldTrace)).toBe(0);
@@ -588,30 +602,122 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
     ]);
   });
 
-  it("saves, replaces and deletes the demo user's preferences, restoring any already set", async () => {
-    const store = createDbPreferenceStore(database.db);
-    // The demo user may hold preferences set while trying the app: put them back after.
-    const before = await store.list();
-    try {
-      await store.set({ key: "fuel_type", value: "lpg" });
-      await store.set({ key: "fuel_type", value: "premium" });
-      await store.set({ key: "avoid_tolls", value: true });
-      const saved = await store.list();
-      expect(saved.filter((p) => p.key === "fuel_type")).toEqual([
-        expect.objectContaining({ key: "fuel_type", value: "premium" }),
-      ]);
-      expect(saved.map((p) => p.key)).toContain("avoid_tolls");
+  it("saves, replaces and deletes a user's preferences, and only theirs", async () => {
+    const store = createDbPreferenceStore(database.db, await newUser());
+    const other = createDbPreferenceStore(database.db, await newUser());
+    await other.set({ key: "fuel_type", value: "diesel" });
+    await store.set({ key: "fuel_type", value: "lpg" });
+    await store.set({ key: "fuel_type", value: "premium" });
+    await store.set({ key: "avoid_tolls", value: true });
+    expect(await store.list()).toEqual([
+      expect.objectContaining({ key: "avoid_tolls", value: true }),
+      expect.objectContaining({ key: "fuel_type", value: "premium" }),
+    ]);
 
-      expect(await store.remove("fuel_type")).toBe(true);
-      expect(await store.remove("fuel_type")).toBe(false);
-      expect((await store.list()).some((p) => p.key === "fuel_type")).toBe(false);
+    expect(await store.remove("fuel_type")).toBe(true);
+    expect(await store.remove("fuel_type")).toBe(false);
+    expect(await store.clear()).toBe(1);
+    expect(await store.list()).toEqual([]);
+    expect(await other.list()).toHaveLength(1);
+  });
 
-      expect(await store.clear()).toBeGreaterThanOrEqual(1);
-      expect(await store.list()).toEqual([]);
-    } finally {
-      await store.clear();
-      for (const p of before)
-        await store.set(PreferenceSetting.parse({ key: p.key, value: p.value }));
-    }
+  it("keeps one user's trips out of another's reach", async () => {
+    const [owner, stranger] = [await newUser(), await newUser()];
+    const place = (ref: string, name: string) => ({
+      ref,
+      providerId: ref,
+      provider: "photon" as const,
+      name,
+      address: "",
+      lat: 47.56,
+      lng: -52.71,
+      dwellMinutes: null,
+    });
+    const key = `int-${randomUUID()}`;
+    const save = createDbTripSaver(database.db);
+    // SYNTHETIC proposal.
+    const proposal = {
+      id: randomUUID(),
+      title: "Private",
+      mode: "walk" as const,
+      stops: [place("p1", "A"), place("p2", "B")],
+      route: {
+        distanceMeters: 1,
+        durationSeconds: 1,
+        trafficAware: false,
+        legs: [],
+        path: [],
+        warnings: [],
+      },
+      dwellMinutes: 0,
+      status: "pending" as const,
+      expiresAt: new Date().toISOString(),
+      avoid: [],
+      avoidChecks: [],
+      objective: "fastest" as const,
+      deadlineAt: null,
+    };
+    const tripId = await save(owner, proposal, { key, requestHash: "h" });
+
+    const theirs = createDbTripStore(database.db, stranger, { listLimit: 50 });
+    expect(await theirs.list()).toEqual([]);
+    expect(await theirs.get(tripId)).toBeNull();
+    expect(await theirs.setStatus(tripId, "active")).toBeNull();
+    expect(await theirs.remove(tripId)).toBe(false);
+    expect(await theirs.clear()).toBe(0);
+    // Not through a guessed Idempotency-Key either.
+    const lookup = createDbConfirmationLookup(database.db);
+    expect(await lookup(stranger, key)).toBeUndefined();
+
+    const mine = createDbTripStore(database.db, owner, { listLimit: 50 });
+    expect((await mine.get(tripId))!.status).toBe("planned");
+    expect(await mine.clear()).toBe(1);
+    expect(await mine.list()).toEqual([]);
+    expect(await lookup(owner, key)).toBeUndefined();
+  });
+
+  it("signs up, signs in, expires a sign-in and deletes the account with all it owns", async () => {
+    let now = new Date();
+    const auth = createAuth(createDbAuthStore(database.db), { sessionMs: 60_000, now: () => now });
+    const email = `test+${randomUUID()}@example.com`;
+    const up = (await auth.signUp(email, "correct horse battery"))!;
+    createdUsers.push(up.user.id);
+    expect(await auth.signUp(email, "another password")).toBeUndefined();
+    expect(await auth.signIn(email, "wrong password")).toBeUndefined();
+    const again = (await auth.signIn(email, "correct horse battery"))!;
+    expect(await auth.userOf(again.token)).toEqual({ id: up.user.id, email });
+
+    // Neither the password nor a usable token is in the database.
+    const [user] = await database.db.select().from(users).where(eq(users.id, up.user.id));
+    expect(user!.passwordHash).toMatch(/^scrypt\$/);
+    const stored = await database.db
+      .select()
+      .from(authSessions)
+      .where(eq(authSessions.userId, up.user.id));
+    expect(stored).toHaveLength(2);
+    expect(stored.map((r) => r.tokenHash)).not.toContain(again.token);
+
+    await auth.signOut(up.token);
+    expect(await auth.userOf(up.token)).toBeUndefined();
+    now = new Date(now.getTime() + 61_000);
+    expect(await auth.userOf(again.token)).toBeUndefined();
+
+    await createDbPreferenceStore(database.db, up.user.id).set({ key: "avoid_tolls", value: true });
+    expect(await auth.deleteAccount(up.user.id, "wrong password")).toBe(false);
+    expect(await auth.deleteAccount(up.user.id, "correct horse battery")).toBe(true);
+    expect(await auth.signIn(email, "correct horse battery")).toBeUndefined();
+    const left = await database.db
+      .select()
+      .from(preferences)
+      .where(eq(preferences.userId, up.user.id));
+    expect(left).toEqual([]);
+  });
+
+  it("gives the demo account one id, and nobody can sign in to it", async () => {
+    const id = await ensureDemoUserId(database.db);
+    expect(await ensureDemoUserId(database.db)).toBe(id);
+    const auth = createAuth(createDbAuthStore(database.db), { sessionMs: 60_000 });
+    expect(await auth.signIn(DEMO_USER_EMAIL, "!")).toBeUndefined();
+    expect(await auth.signUp(DEMO_USER_EMAIL, "correct horse battery")).toBeUndefined();
   });
 });

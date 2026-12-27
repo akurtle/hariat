@@ -78,10 +78,17 @@ export class IdempotencyReplay extends Error {
  * Writes a confirmed trip. Postgres in the app; a fake in tests. With a claim, it records the
  * key and the response in the same transaction as the trip, so a key is never half-used.
  */
-export type TripSaver = (proposal: TripProposal, claim?: IdempotencyClaim) => Promise<string>;
+export type TripSaver = (
+  userId: string,
+  proposal: TripProposal,
+  claim?: IdempotencyClaim,
+) => Promise<string>;
 
 /** Looks up a recorded confirmation, so a retry is answered even after a restart. */
-export type ConfirmationLookup = (key: string) => Promise<RecordedConfirmation | undefined>;
+export type ConfirmationLookup = (
+  userId: string,
+  key: string,
+) => Promise<RecordedConfirmation | undefined>;
 
 /** One redacted row per step: names, outcomes, timings and token counts. No text, no places. */
 export interface PlannerTrace {
@@ -143,8 +150,8 @@ export interface PlannerDeps {
   model?: PlannerModel;
   /** Who plans, as the app names it: "Claude", "Ollama (qwen3:8b)". */
   plannedBy?: string;
-  /** The traveller's saved preferences, read at the start of each turn. */
-  loadPreferences?: () => Promise<PreferenceSetting[]>;
+  /** The traveller's saved preferences, read at the start of each turn. A guest has no id. */
+  loadPreferences?: (userId: string | undefined) => Promise<PreferenceSetting[]>;
   sessions: SessionStore;
   /** The planner's place search (Google Places when configured, which knows opening hours). */
   geocode: Geocoder;
@@ -160,6 +167,8 @@ export interface PlannerDeps {
 
 /** For a streamed turn: progress as it happens, and a way to stop it. */
 export interface TurnOptions {
+  /** Who is asking, from their session cookie. Undefined for a guest. */
+  userId?: string;
   /** Called as each model or tool call starts and finishes. Must not throw. */
   onEvent?: (event: Extract<PlanStreamEvent, { type: "start" | "step" }>) => void;
   /** Aborts the turn: the model call in flight is cancelled and nothing is kept. */
@@ -168,15 +177,19 @@ export interface TurnOptions {
 
 export interface Planner {
   turn(req: PlanRequest, opts?: TurnOptions): Promise<PlanResponse>;
-  /** With an Idempotency-Key, a repeat returns the recorded response instead of saving again. */
-  /** routeChoice: 0 or left out for the recommended route, 1 or 2 for an alternative. */
+  /**
+   * Saves a proposal as this user's trip. With an Idempotency-Key, a repeat returns the
+   * recorded response instead of saving again. routeChoice: 0 or left out for the recommended
+   * route, 1 or 2 for an alternative.
+   */
   confirm(
     proposalId: string,
     sessionId: string,
+    userId: string,
     idempotencyKey?: string,
     routeChoice?: number,
   ): Promise<ConfirmResponse>;
-  reject(proposalId: string, sessionId: string): Promise<TripProposal>;
+  reject(proposalId: string, sessionId: string, userId?: string): Promise<TripProposal>;
 }
 
 /** "14:30" on the traveller's clock. */
@@ -394,8 +407,16 @@ export function createPlanner(deps: PlannerDeps): Planner {
     };
   }
 
+  /** The conversation, unless it belongs to someone else: then it doesn't exist for them. */
+  function ownSession(id: string | undefined, userId: string | undefined) {
+    const session = id ? deps.sessions.get(id) : undefined;
+    return session && (!session.userId || session.userId === userId) ? session : undefined;
+  }
+
   async function turn(req: PlanRequest, opts: TurnOptions = {}): Promise<PlanResponse> {
-    const session = deps.sessions.getOrCreate(req.sessionId);
+    const session = deps.sessions.getOrCreate(ownSession(req.sessionId, opts.userId)?.id);
+    // A guest who signs in keeps the conversation, and from then on it's theirs alone.
+    if (opts.userId) session.userId = opts.userId;
     const traceId = randomUUID();
     const steps: PlannerTrace["steps"] = [];
     const { signal } = opts;
@@ -442,7 +463,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
       if (req.here) shareLocation(session, req.here, options.minMoveM);
       // Read each turn, so a preference changed in the settings applies to the next message.
       // Without them the turn goes on: they're a convenience, not a requirement.
-      const prefs = await (deps.loadPreferences?.() ?? Promise.resolve([])).catch(
+      const prefs = await (deps.loadPreferences?.(opts.userId) ?? Promise.resolve([])).catch(
         (err: unknown) => {
           console.warn(`saved preferences unavailable (${(err as Error).name})`);
           return [] as PreferenceSetting[];
@@ -706,8 +727,8 @@ export function createPlanner(deps: PlannerDeps): Planner {
     }
   }
 
-  function findProposal(proposalId: string, sessionId: string) {
-    const session = deps.sessions.get(sessionId);
+  function findProposal(proposalId: string, sessionId: string, userId: string | undefined) {
+    const session = ownSession(sessionId, userId);
     const proposal = session?.proposals.get(proposalId);
     if (!session || !proposal)
       throw new PlannerError("not_found", "That plan is no longer available.");
@@ -723,6 +744,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
   async function confirm(
     proposalId: string,
     sessionId: string,
+    userId: string,
     idempotencyKey?: string,
     routeChoice = 0,
   ): Promise<ConfirmResponse> {
@@ -734,17 +756,18 @@ export function createPlanner(deps: PlannerDeps): Planner {
     };
     // Checked before the session: a retry after a restart still gets the saved trip.
     if (claim && deps.findConfirmation) {
-      const recorded = await deps.findConfirmation(claim.key);
-      if (recorded) return replay(recorded, claim, proposalId, sessionId);
+      const recorded = await deps.findConfirmation(userId, claim.key);
+      if (recorded) return replay(recorded, claim, proposalId, sessionId, userId);
     }
-    const inFlight = saving.get(proposalId);
+    const saveKey = `${userId}:${proposalId}`;
+    const inFlight = saving.get(saveKey);
     if (inFlight) return inFlight;
-    const pending = save(proposalId, sessionId, claim || undefined, routeChoice);
-    saving.set(proposalId, pending);
+    const pending = save(proposalId, sessionId, userId, claim || undefined, routeChoice);
+    saving.set(saveKey, pending);
     try {
       return await pending;
     } finally {
-      saving.delete(proposalId);
+      saving.delete(saveKey);
     }
   }
 
@@ -754,6 +777,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
     claim: IdempotencyClaim,
     proposalId: string,
     sessionId: string,
+    userId: string,
   ): ConfirmResponse {
     if (recorded.requestHash !== claim.requestHash) {
       throw new PlannerError(
@@ -762,7 +786,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
       );
     }
     // The live proposal, when this process still has it: the recorded one has no path.
-    const session = deps.sessions.get(sessionId);
+    const session = ownSession(sessionId, userId);
     const live = session?.proposals.get(proposalId);
     if (session && live) {
       live.status = "confirmed";
@@ -775,10 +799,11 @@ export function createPlanner(deps: PlannerDeps): Planner {
   async function save(
     proposalId: string,
     sessionId: string,
+    userId: string,
     claim: IdempotencyClaim | undefined,
     routeChoice: number,
   ): Promise<ConfirmResponse> {
-    const { session, proposal: offered } = findProposal(proposalId, sessionId);
+    const { session, proposal: offered } = findProposal(proposalId, sessionId, userId);
     const proposal = offered.status === "pending" ? withRouteChosen(offered, routeChoice) : offered;
     // Confirming twice (a double click, a retried request) returns the same trip.
     const already = session.savedTrips.get(proposal.id);
@@ -794,14 +819,16 @@ export function createPlanner(deps: PlannerDeps): Planner {
 
     let tripId: string;
     try {
-      tripId = await deps.saveTrip(proposal, claim);
+      tripId = await deps.saveTrip(userId, proposal, claim);
     } catch (err) {
       if (err instanceof IdempotencyReplay && claim) {
-        return replay(err.recorded, claim, proposalId, sessionId);
+        return replay(err.recorded, claim, proposalId, sessionId, userId);
       }
       console.warn(`trip save failed (${(err as Error).name})`);
       throw new PlannerError("save_failed", "Couldn't save the trip. Try again in a moment.");
     }
+    // A guest who signed in to save it: the conversation is theirs alone from here on.
+    session.userId = userId;
     proposal.status = "confirmed";
     // The proposal is now the trip as saved, with the route that was chosen.
     session.proposals.set(proposal.id, proposal);
@@ -814,8 +841,12 @@ export function createPlanner(deps: PlannerDeps): Planner {
     return { tripId, proposal };
   }
 
-  async function reject(proposalId: string, sessionId: string): Promise<TripProposal> {
-    const { session, proposal } = findProposal(proposalId, sessionId);
+  async function reject(
+    proposalId: string,
+    sessionId: string,
+    userId?: string,
+  ): Promise<TripProposal> {
+    const { session, proposal } = findProposal(proposalId, sessionId, userId);
     if (proposal.status === "rejected") return proposal;
     if (proposal.status !== "pending") {
       throw new PlannerError("already_resolved", "This plan can't be rejected any more.");

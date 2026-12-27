@@ -1,10 +1,13 @@
 import { createApp } from "./app";
+import { createAuth, type User } from "./auth/service";
+import { createDbAuthStore } from "./auth/store";
 import { createGeocoder } from "./chat/geocode";
 import { basicParse, createAiParser, type Parser } from "./chat/parse";
 import { createChatHandler } from "./chat/service";
 import { createDbTraceSink } from "./chat/trace";
 import { loadConfig, loadDotEnv } from "./config";
 import { createDb } from "./db/client";
+import { DEMO_USER_EMAIL, ensureDemoUserId } from "./db/demoUser";
 import { purgeExpired, schedulePurge } from "./jobs/purge";
 import { createAnthropicModel, warmUpModel } from "./planner/model";
 import { createDbPreferenceStore } from "./preferences/store";
@@ -107,7 +110,21 @@ const ollama: OllamaModelOptions = {
   ...(config.OLLAMA_THINK && { think: config.OLLAMA_THINK === "on" }),
 };
 
-const preferences = createDbPreferenceStore(database.db);
+const preferences = (userId: string) => createDbPreferenceStore(database.db, userId);
+const sessionMs = config.AUTH_SESSION_DAYS * 24 * 60 * 60_000;
+
+/** The shared account, looked up once (DEMO_USER=on). */
+let demoId: Promise<string> | undefined;
+async function demoUser(): Promise<User> {
+  demoId ??= ensureDemoUserId(database.db).catch((err: unknown) => {
+    demoId = undefined; // try again next time
+    throw err;
+  });
+  return { id: await demoId, email: DEMO_USER_EMAIL, demo: true };
+}
+if (config.DEMO_USER === "on") {
+  console.warn("DEMO_USER is on: anyone who can reach this API shares one account");
+}
 
 const planner = createPlanner({
   model:
@@ -126,7 +143,7 @@ const planner = createPlanner({
       : config.MODEL_PROVIDER === "anthropic"
         ? "Claude"
         : undefined,
-  loadPreferences: () => preferences.list(),
+  loadPreferences: async (userId) => (userId ? preferences(userId).list() : []),
   sessions: new SessionStore({
     ttlMs: config.PLAN_SESSION_TTL_MS,
     maxSessions: config.PLAN_MAX_SESSIONS,
@@ -153,7 +170,11 @@ const app = createApp({
   placesRateLimit: { windowMs: config.PLACES_RATE_WINDOW_MS, limit: config.PLACES_RATE_LIMIT },
   route,
   routeRateLimit: { windowMs: config.ROUTE_RATE_WINDOW_MS, limit: config.ROUTE_RATE_LIMIT },
-  trips: createDbTripStore(database.db, { listLimit: config.TRIPS_LIST_LIMIT }),
+  auth: createAuth(createDbAuthStore(database.db), { sessionMs }),
+  authRateLimit: { windowMs: config.AUTH_RATE_WINDOW_MS, limit: config.AUTH_RATE_LIMIT },
+  sessionMs,
+  ...(config.DEMO_USER === "on" && { demoUser }),
+  trips: (userId) => createDbTripStore(database.db, userId, { listLimit: config.TRIPS_LIST_LIMIT }),
   tripsRateLimit: { windowMs: config.TRIPS_RATE_WINDOW_MS, limit: config.TRIPS_RATE_LIMIT },
   preferences,
   preferencesRateLimit: {
@@ -164,7 +185,12 @@ const app = createApp({
   trustProxy: config.TRUST_PROXY_HOPS,
 });
 
-const server = app.listen(config.API_PORT, config.API_HOST, () => {
+const server = app.listen(config.API_PORT, config.API_HOST, (err?: Error) => {
+  // Express 5 reports a failed listen here (the port is taken), not as a thrown error.
+  if (err) {
+    console.error(`api can't listen on ${config.API_HOST}:${config.API_PORT}: ${err.message}`);
+    process.exit(1);
+  }
   const parser = config.MODEL_PROVIDER === "anthropic" ? config.AI_MODEL : "basic";
   const plannerModel =
     config.MODEL_PROVIDER === "anthropic"

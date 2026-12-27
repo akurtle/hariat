@@ -1,4 +1,7 @@
 import { TRAVEL_MODE_LABELS, type TripProposal } from "@hariat/shared";
+import { useState } from "react";
+import { SignInForm } from "@/features/auth/components/SignInForm";
+import { useAuthState } from "@/features/auth/useAuth";
 import { stopColor, pinLetter } from "@/features/places/pins";
 import { chosenOf, clampChoice, proposalOptions } from "@/features/routes/options";
 import { RouteChoices } from "@/features/routes/RouteChoices";
@@ -25,6 +28,9 @@ interface Props {
  */
 export function ProposalCard(props: Props) {
   const { proposal, state, onConfirm, onReject, onOpenTrips } = props;
+  // Only saving needs an account, so a guest is asked when they press Confirm, not before.
+  const guest = useAuthState().user === null;
+  const [askSignIn, setAskSignIn] = useState(false);
   const options = proposalOptions(proposal);
   const selected = clampChoice(props.selectedRoute, options.length);
   // The numbers, checks and timeline of the route chosen: each route has its own.
@@ -98,13 +104,16 @@ export function ProposalCard(props: Props) {
         </p>
       ))}
 
+      {proposal.status === "pending" && guest && askSignIn && (
+        <SignInForm title="Sign in to save this trip" onDone={onConfirm} />
+      )}
       {proposal.status === "pending" ? (
         <div className="proposal__actions">
           <button
             type="button"
             className="primary-button"
             disabled={state.busy}
-            onClick={onConfirm}
+            onClick={guest ? () => setAskSignIn(true) : onConfirm}
           >
             {state.busy ? "Saving…" : "Confirm and save"}
           </button>

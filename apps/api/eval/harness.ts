@@ -249,7 +249,9 @@ export async function runCase(c: EvalCase, mode: Mode, opts: RunOptions = {}): P
     const p = run.final?.proposal;
     if (!p || !sessionId) break;
     try {
-      run.confirmations.push(await planner.confirm(p.id, sessionId, undefined, c.confirmRoute));
+      run.confirmations.push(
+        await planner.confirm(p.id, sessionId, "eval-user", undefined, c.confirmRoute),
+      );
     } catch (err) {
       run.turns.push({ message: "(confirm)", error: (err as Error).message, wallMs: 0 });
     }

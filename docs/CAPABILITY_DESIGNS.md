@@ -29,11 +29,10 @@ are shaped by them.
 
 ## Groundwork several of them need
 
-Four pieces are missing, and more than one capability depends on each.
+Four pieces were missing, and more than one capability depends on each. The first is built.
 
-1. **Sign-in and per-user authorization** (D's preferences, H, G). Saved data belongs to one demo user
-   today (DECISIONS 21). Preferences and personal notes can't be per-person until the user
-   id comes from a session. The design is in
+1. **Sign-in and per-user authorization** (D's preferences, H, G). **Built** (DECISIONS 48): the
+   user id comes from a session cookie, and trips and preferences are per person. See
    [SECURITY_PRIVACY.md](SECURITY_PRIVACY.md#access-control-and-authentication-assumptions).
 2. **Changing a trip that's under way** (C's example, F's reroute). The planner can revise a
    *proposed* trip (plan v1 → v2, eval A2) but not a saved one. The design is to open a
@@ -84,7 +83,7 @@ already exists, without a model.
 | Order | Capability | Estimate | Acceptance scenario it unlocks | Why here |
 |---|---|---|---|---|
 | 1 | E + F together | 2 days | Disruption and uncertainty | One feature covers the scenario; both run on the existing trip-mode refresh |
-| 2 | The rest of D | About 1 day, plus sign-in | Personalization control, from the chat too | Mostly built; what's left is a tool, a confirm step and a column |
+| 2 | The rest of D | About 1 day | Personalization control, from the chat too | Mostly built; what's left is a tool, a confirm step and a column |
 | 3 | H · local notes | 1–1.5 days | (Untrusted content, again) | Reinforces J: retrieved text is the brief's other injection example |
 | 4 | C · voice | 2–3 days | Mid-trip change, spoken | Needs groundwork 2 and 4; the hardest to make safe and fast |
 | 5 | G · photos | 1–1.5 days | none directly | Useful but narrow; leans on F for road notices |
@@ -208,9 +207,7 @@ what's left.
 
 ### What's left, and the design for it
 
-1. **Per-user, behind sign-in** (groundwork 1). Preferences belong to the demo user, like
-   saved trips. The store already gets the owner on the server; it would get it from the
-   session instead.
+1. **Per-user, behind sign-in** (groundwork 1): done, DECISIONS 48.
 2. **"Always avoid tolls" from the chat.**
    - A ninth tool, `propose_preference({ key, value })`. The prompt allows it only when the
      traveller states a standing rule.

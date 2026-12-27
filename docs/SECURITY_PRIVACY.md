@@ -5,8 +5,8 @@ AI is kept from acting on injected instructions, and what a user can delete. Eac
 names the code that enforces it. Gaps are listed at the end; they are not hidden in the
 sections above.
 
-**Scope.** This is a local demo, not a production service. There is no sign-in: saved trips
-belong to one shared demo user. Read the
+**Scope.** This is a local demo, not a production service. Accounts are basic: there's no
+email verification or password reset. Read the
 [access control](#access-control-and-authentication-assumptions) section before running the
 API anywhere but your own machine.
 
@@ -36,6 +36,7 @@ database.
 | Planner messages | When you type | Server memory, for the conversation only ([session.ts](../apps/api/src/planner/session.ts)) | Full text, never written to the database |
 | Saved trip | Only when you press **Confirm** on a proposed trip | Postgres: `trips`, `trip_stops`, `trip_revisions` | Start point ~100 m (3 decimals); "Your location" ~100 m wherever it appears; other stops are public places at ~1 m (5 decimals) |
 | Saved preferences | Only when you change a setting in the **Preferences** tab | Postgres: `preferences`, one row per setting. Sent to the model with each planner message. | Set values only (e.g. `fuel_type: diesel`, `avoid_tolls: true`); no text, no places |
+| Account | Only when you create one | Postgres: `users`, `auth_sessions` | Email; the password as a salted scrypt hash; a hash of each sign-in's token |
 | Planner trace | One row per planning step | Postgres: `agent_traces` | Tool name, outcome, error code, timing, token counts, prompt version. **No text, no places, no coordinates, no user id.** |
 
 How this is enforced:
@@ -59,8 +60,9 @@ How this is enforced:
 - **No location history.**
   - There is no table for GPS fixes.
   - Trip mode keeps positions in browser memory and drops them when the trip ends.
-- **Nothing is stored in the browser.**
-  - No cookies, no `localStorage`, no `sessionStorage`.
+- **Next to nothing is stored in the browser.**
+  - One cookie, for the sign-in, which scripts can't read. No `localStorage`, no
+    `sessionStorage`.
   - The browser itself remembers your location permission. The app reads it through the
     Permissions API.
 - **No inferred traits.**
@@ -96,13 +98,15 @@ default, only Photon and OpenFreeMap are contacted, and neither receives your ex
 | Planner traces (`agent_traces`) | 14 days | The purge job (`TRACE_RETENTION_DAYS`). They hold no personal data (above) |
 | Rate-limit counters | One minute per client IP, in memory | express-rate-limit |
 | Server log (stdout) | Wherever you send stdout; the app doesn't write log files | Log lines carry error class names and HTTP status codes, not request content. An unexpected error logs its class, its code and where it was thrown, not its message, which can hold a failed query's values. |
-| Browser | Nothing persists past closing the tab | No browser storage is used |
+| Sign-ins (`auth_sessions`) | 7 days, or until you sign out | `AUTH_SESSION_DAYS`, checked on every request; the purge job removes old rows |
+| Account (`users`: email, password hash) | Until you delete it | `DELETE /api/auth/account` |
+| Browser | The sign-in cookie, for as long as the sign-in | Nothing else persists past closing the tab |
 
 The purge job runs when the API starts and every 6 hours (`PURGE_INTERVAL_MS`), or by hand with
 `pnpm db:purge` (DECISIONS 47). While the API is off, nothing is deleted.
 
-These tables exist in the schema but are empty in this version: `auth_sessions`,
-`agent_sessions`, `pending_actions`, `disruptions`, `eval_runs` and
+These tables exist in the schema but are empty in this version: `agent_sessions`,
+ `pending_actions`, `disruptions`, `eval_runs` and
 `eval_events`. Conversations and proposals live in server memory instead (DECISIONS.md).
 
 ## User deletion controls
@@ -113,10 +117,8 @@ These tables exist in the schema but are empty in this version: `auth_sessions`,
 | Saved preferences | **Preferences** tab: set a setting back to its default, or **Delete all preferences** (`DELETE /api/preferences`) | The rows themselves; the next planner message is sent without them |
 | A conversation | **New trip** starts a fresh one. The old one expires after 1 hour idle. | Messages, found places and your location, after expiry |
 | Your location | Stop sharing in the browser's site settings. The app then asks again or falls back to a typed start. | Nothing stored to delete |
-| Everything for an account | Every user-owned table cascades on user deletion (schema). **There's no endpoint for this yet**: accounts don't exist. | |
-
-Not covered yet: a "delete all" for saved trips, and account deletion (see
-[Known gaps](#known-gaps)).
+| All saved trips | **Trips** tab → Delete all trips (`DELETE /api/trips`) | As for one trip, for all of them |
+| Your account | **Account** → Delete account, with your password (`DELETE /api/auth/account`) | Every trip, preference, sign-in and idempotency record (`ON DELETE CASCADE`). Traces stay for their 14 days: they don't say whose they are. |
 
 ## Secrets handling
 
@@ -135,7 +137,7 @@ Not covered yet: a "delete all" for saved trips, and account deletion (see
 - Config is validated at start-up ([config.ts](../apps/api/src/config.ts)). For example,
   selecting a Google provider without a key stops the server with a message naming the
   missing variable, instead of failing on the first request.
-- The demo user's password hash is `!`, which no password can match.
+- The demo user's password hash is `!`, which no password can match, and its email can't be registered.
 - For a real deployment:
   - restrict each Google key to its API;
   - set a Google Cloud budget alert (`.env.example` says so next to each key);
@@ -143,9 +145,22 @@ Not covered yet: a "delete all" for saved trips, and account deletion (see
 
 ## Access control and authentication assumptions
 
-- **No authentication.** The schema has `users` and `auth_sessions` (hashed cookie tokens),
-  but sign-in isn't built. Every saved trip belongs to one demo user (`demo@hariat.local`).
-- **Consequence:** anyone who can reach the API can list, read and delete every saved trip.
+- **Accounts are an email and a password** ([auth/](../apps/api/src/auth), DECISIONS 48).
+  - Passwords are hashed with scrypt and a salt of their own; the plain text is never stored or
+    logged. At least 10 characters.
+  - Signing in sets a cookie holding a random token: `HttpOnly`, `SameSite=Lax`, sent only to
+    `/api`, and `Secure` when `WEB_ORIGIN` is https. The database holds only its SHA-256 hash.
+  - A sign-in lasts 7 days (`AUTH_SESSION_DAYS`). Signing out ends it on the server too.
+  - A wrong password and an unknown email get the same answer. Sign-up does say when an email
+    is taken.
+- **Each person reaches only their own data.** The user id comes from the cookie, never from the
+  request body or the model. A trip or preference store is created for one user, and every query
+  in it filters by that user. Another person's trip id answers 404, like one that doesn't exist.
+- **A planner conversation belongs to whoever is signed in.** A guest's becomes theirs when they
+  sign in to save. After that, nobody else can read, confirm or reject it, even with its ids.
+- **Planning, Directions and the map work without an account.** Saving needs one.
+- **`DEMO_USER=on` switches this off** for whoever isn't signed in: they all share one account,
+  and anyone who can reach the API can read and delete its data. It's off by default.
 - **The API listens on this machine only** (`API_HOST`, default `127.0.0.1`), and so does
   Postgres. Setting `API_HOST=0.0.0.0` opens the API to the network.
 - **Other websites can't use the API from a visitor's browser.**
@@ -154,14 +169,7 @@ Not covered yet: a "delete all" for saved trips, and account deletion (see
   - Every write is checked too: one whose `Origin` (or `Sec-Fetch-Site`) says it came from
     another site gets a 403 ([http/security.ts](../apps/api/src/http/security.ts)).
   - In development the web app reaches the API through the Vite proxy on the same origin.
-- **What authorization would look like:**
-  - Sign-in sets an opaque session cookie (`HttpOnly`, `SameSite=Lax`), stored as a SHA-256
-    hash in `auth_sessions`.
-  - Every trip query filters by the signed-in user's id, as the queries already do for the
-    demo user.
-  - Every model tool runs with that user's id taken from the server-side session, never from
-    the model or the request body.
-  - The origin check on writes backs up the cookie's `SameSite`.
+- **The origin check backs up the cookie's `SameSite`.**
 
 ## Input validation and abuse limits
 
@@ -181,6 +189,7 @@ Not covered yet: a "delete all" for saved trips, and account deletion (see
   | `/api/places/search` | 60 |
   | `/api/route` | 30 |
   | `/api/trips` | 120 |
+  | Signing in, signing up, deleting an account | 10 |
 
   Over the limit, the API answers 429 with a plain message. `trust proxy` is off unless
   `TRUST_PROXY_HOPS` is set, so a client can't fake its IP with `X-Forwarded-For`.
@@ -289,9 +298,9 @@ Two Postgres roles, created by [db/init/01-roles.sh](../db/init/01-roles.sh):
 
 In rough order of importance for anything beyond a local demo:
 
-1. **No sign-in or per-user authorization.** Anyone who can reach the API can read and
-   delete all saved trips. The design is in
-   [Access control](#access-control-and-authentication-assumptions).
-2. **No per-user daily token budget.** Spend is capped per turn and per IP per minute, not
+1. **No email verification, password reset or second factor.** Anyone can register an address
+   that isn't theirs, and a forgotten password can't be recovered.
+2. **Password guesses are limited per IP only** (10 a minute), not per account.
+3. **No per-user daily token budget.** Spend is capped per turn and per IP per minute, not
    per day.
-3. **No "delete all" or account deletion endpoint.** The cascades exist in the schema.
+4. **No list of signed-in devices,** and changing a password isn't possible yet.

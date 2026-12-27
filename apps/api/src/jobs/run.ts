@@ -19,7 +19,7 @@ try {
     idempotencyDays: config.IDEMPOTENCY_RETENTION_DAYS,
   });
   console.log(
-    `deleted ${r.trips} trips, ${r.traces} traces, ${r.idempotencyKeys} idempotency keys`,
+    `deleted ${r.trips} trips, ${r.traces} traces, ${r.idempotencyKeys} idempotency keys, ${r.signIns} old sign-ins`,
   );
 } finally {
   await database.close();

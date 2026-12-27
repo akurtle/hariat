@@ -51,6 +51,12 @@ const EnvSchema = z
     PREFERENCES_RATE_WINDOW_MS: positiveInt.default(60_000),
     // Newest saved trips the Trips tab lists.
     TRIPS_LIST_LIMIT: positiveInt.default(50),
+    // Sign-in and sign-up attempts per client IP per window, and how long a sign-in lasts.
+    AUTH_RATE_LIMIT: positiveInt.default(10),
+    AUTH_RATE_WINDOW_MS: positiveInt.default(60_000),
+    AUTH_SESSION_DAYS: positiveInt.max(365).default(7),
+    // "on": a request without a sign-in acts as one shared demo account. Local demos only.
+    DEMO_USER: z.enum(["on", "off"]).default("off"),
     // Retention: rows past their date are deleted at start-up and every PURGE_INTERVAL_MS (0 = off).
     // Trips carry their own date (90 days from saving, starting or finishing one).
     PURGE_INTERVAL_MS: z.coerce

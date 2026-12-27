@@ -11,9 +11,15 @@ import { createMemoryPreferenceStore, type PreferenceStore } from "../src/prefer
 
 // SYNTHETIC: hand-written preferences, plans, places and routes.
 
+const appWith = (store: PreferenceStore) =>
+  createApp({
+    demoUser: async () => ({ id: "user-1", email: "demo@hariat.local", demo: true }),
+    preferences: () => store,
+  });
+
 describe("preferences API", () => {
   it("starts empty, saves a setting, and lists it", async () => {
-    const app = createApp({ preferences: createMemoryPreferenceStore() });
+    const app = appWith(createMemoryPreferenceStore());
     expect((await request(app).get("/api/preferences")).body).toEqual({ preferences: [] });
 
     const put = await request(app).put("/api/preferences/fuel_type").send({ value: "diesel" });
@@ -31,7 +37,7 @@ describe("preferences API", () => {
   });
 
   it("replaces a setting rather than adding a second one", async () => {
-    const app = createApp({ preferences: createMemoryPreferenceStore() });
+    const app = appWith(createMemoryPreferenceStore());
     await request(app).put("/api/preferences/travel_mode").send({ value: "drive" });
     await request(app).put("/api/preferences/travel_mode").send({ value: "walk" });
     const list = await request(app).get("/api/preferences");
@@ -40,7 +46,7 @@ describe("preferences API", () => {
   });
 
   it("accepts only the fixed keys and each key's own values", async () => {
-    const app = createApp({ preferences: createMemoryPreferenceStore() });
+    const app = appWith(createMemoryPreferenceStore());
     const unknown = await request(app).put("/api/preferences/home_address").send({ value: "x" });
     expect(unknown.status).toBe(400);
     expect(unknown.body.error).toMatch(/Unknown preference/);
@@ -62,21 +68,19 @@ describe("preferences API", () => {
   });
 
   it("deletes one setting, and says so when it wasn't set", async () => {
-    const app = createApp({
-      preferences: createMemoryPreferenceStore([{ key: "avoid_highways", value: true }]),
-    });
+    const app = appWith(createMemoryPreferenceStore([{ key: "avoid_highways", value: true }]));
     expect((await request(app).delete("/api/preferences/avoid_highways")).status).toBe(204);
     expect((await request(app).delete("/api/preferences/avoid_highways")).status).toBe(404);
     expect((await request(app).delete("/api/preferences/nope")).status).toBe(400);
   });
 
   it("deletes them all", async () => {
-    const app = createApp({
-      preferences: createMemoryPreferenceStore([
+    const app = appWith(
+      createMemoryPreferenceStore([
         { key: "avoid_tolls", value: true },
         { key: "objective", value: "lowest_fuel" },
       ]),
-    });
+    );
     expect((await request(app).delete("/api/preferences")).body).toEqual({ deleted: 2 });
     expect((await request(app).get("/api/preferences")).body.preferences).toEqual([]);
   });
@@ -89,7 +93,7 @@ describe("preferences API", () => {
       remove: () => Promise.reject(new Error("connection refused")),
       clear: () => Promise.reject(new Error("connection refused")),
     };
-    const res = await request(createApp({ preferences: broken })).get("/api/preferences");
+    const res = await request(appWith(broken)).get("/api/preferences");
     expect(res.status).toBe(503);
     expect(res.body.error).not.toMatch(/connection refused/);
   });

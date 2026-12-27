@@ -64,6 +64,19 @@ export function TripList({ trips }: { trips: TripsState }) {
           ))}
         </ul>
       )}
+      {list && list.length > 0 && (
+        <button
+          type="button"
+          className="text-button trips__delete-all"
+          disabled={trips.busy}
+          onClick={() => {
+            if (window.confirm("Delete all your saved trips? This can't be undone."))
+              void trips.removeAll();
+          }}
+        >
+          Delete all trips
+        </button>
+      )}
     </div>
   );
 }

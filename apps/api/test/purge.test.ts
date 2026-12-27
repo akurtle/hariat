@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { schedulePurge, type PurgeResult } from "../src/jobs/purge";
 
-const NONE: PurgeResult = { trips: 0, traces: 0, idempotencyKeys: 0 };
+const NONE: PurgeResult = { trips: 0, traces: 0, idempotencyKeys: 0, signIns: 0 };
 
 // What it deletes is tested against Postgres, in db.int.test.ts.
 describe("purge schedule", () => {

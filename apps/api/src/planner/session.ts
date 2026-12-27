@@ -124,6 +124,8 @@ export interface SessionSolution {
 
 export interface PlannerSession {
   id: string;
+  /** The signed-in user it belongs to. A guest's conversation has none until they sign in. */
+  userId?: string;
   /** The Claude conversation, append-only (thinking blocks must be passed back unchanged). */
   messages: Anthropic.Beta.BetaMessageParam[];
   registry: PlaceRegistry;
