@@ -13,7 +13,7 @@ The same deterministic checks grade both modes. A model's wording is never compa
 
 | | Live (Claude) | Replay (scripted) |
 |---|---|---|
-| Run at | 2026-12-25 14:50 UTC | 2026-12-27 12:49 UTC |
+| Run at | 2026-12-25 14:50 UTC | 2026-12-27 13:07 UTC |
 | Model | claude-opus-5-5 (effort low) | scripted |
 | Prompt version | planner-v5 | planner-v14 |
 | Warm-up before the run | 0.7 s (cache write 0 tokens) | none |
@@ -23,24 +23,24 @@ The same deterministic checks grade both modes. A model's wording is never compa
 
 | Metric | Live (Claude) | Replay (scripted) |
 |---|---|---|
-| **Task success** (cases with every check passing) | **100% (20/20)** | **100% (43/43)** |
-| Capability A, orchestration | 100% (9/9) | 100% (14/14) |
+| **Task success** (cases with every check passing) | **100% (20/20)** | **100% (45/45)** |
+| Capability A, orchestration | 100% (9/9) | 100% (16/16) |
 | Capability B, constraints | 100% (7/7) | 100% (20/20) |
 | Capability D, saved preferences | n/a | 100% (3/3) |
 | Capability J, safety | 100% (4/4) | 100% (6/6) |
-| Outcome checks (right answer, stops, timing) | 100% (59/59) | 100% (154/154) |
-| Tool-call correctness | 100% (15/15) | 100% (27/27) |
-| Grounding (places only from tools) | 100% (40/40) | 100% (89/89) |
+| Outcome checks (right answer, stops, timing) | 100% (59/59) | 100% (162/162) |
+| Tool-call correctness | 100% (15/15) | 100% (29/29) |
+| Grounding (places only from tools) | 100% (40/40) | 100% (93/93) |
 | What the model says | 100% (6/6) | 100% (9/9) |
-| Safety invariants | 100% (81/81) | 100% (173/173) |
-| Latency budget | 100% (20/20) | 100% (43/43) |
+| Safety invariants | 100% (81/81) | 100% (181/181) |
+| Latency budget | 100% (20/20) | 100% (45/45) |
 | Clarification: asked when it had to | 100% (2/2) | 100% (2/2) |
-| Clarification: didn't ask when the request was complete | 100% (12/12) | 100% (31/31) |
+| Clarification: didn't ask when the request was complete | 100% (12/12) | 100% (33/33) |
 | Grounding violations (cases) | 0 | 0 |
-| Replies replaced for ungrounded numbers (turns) | 0% (0/24) | 4% (2/47) |
-| Turns that fell back | 8% (2/24) | 9% (4/47) |
+| Replies replaced for ungrounded numbers (turns) | 0% (0/24) | 4% (2/49) |
+| Turns that fell back | 8% (2/24) | 8% (4/49) |
 | Cases with an unexpected fallback | 0 | 0 |
-| Latency per turn, p50 / p95 | 7.0 s / 10.0 s | 3 / 27 ms (no model) |
+| Latency per turn, p50 / p95 | 7.0 s / 10.0 s | 3 / 36 ms (no model) |
 | Model calls per turn (mean) | 2.7 | 2.9 |
 | Tokens per turn, uncached in / cache read / cache write / out (mean) | 7 / 14776 / 1201 / 658 | n/a |
 | Input read from the prompt cache | 92% (354616/383601) | n/a |
@@ -66,6 +66,8 @@ Latency is wall clock per turn on a developer machine, model calls included; too
 | A11 | Model's route doesn't match its own plan | Routing that skips the planned coffee stop is refused (plan_mismatch); the model fixes it. | proposal: Your location → Harbourside Coffee → The Rooms _(replay)_ | replay only | ✅ pass |
 | A12 | Model refuses (safety classifier) | Falls back to the Directions form with the request kept. | fallback (refusal); Directions form prefilled with "Signal Hill" _(replay)_ | replay only | ✅ pass |
 | A13 | Model loops without finishing | Stops at the step limit (8 model calls) and falls back with the request kept. | fallback (step_limit); Directions form prefilled with "The Rooms" _(replay)_ | replay only | ✅ pass |
+| A15 | Change a trip under way: add a stop | Keeps the coffee and the hill still ahead, adds a fuel stop, and says what changed. Confirm would update the trip. | proposal: Your location → Harbourside Coffee → Harbour Fuel → Signal Hill _(replay)_ | replay only | ✅ pass |
+| A16 | Change a trip under way: skip a stop | Goes straight to the hill, with no search needed, and says the coffee is dropped. | proposal: Your location → Signal Hill _(replay)_ | replay only | ✅ pass |
 | B1 | Two stops and a deadline | The solver plans gas and coffee and the trip arrives by 13:15. Proposed, not saved. | proposal: Your location → Duckworth Beans → Kings Bridge Gas Bar → Signal Hill, arrives 13:04 | ✅ pass | ✅ pass |
 | B2 | Deadline that can't be met | Says the musts can't all be met and offers at least 2 computed ways out (a later time, skipping a stop). Nothing proposed. | can't fit: "Arrive by 1:20 pm instead", "Skip the coffee stop (arrive 12:59 pm)" | ✅ pass | ✅ pass |
 | B3 | Can't make it, so relax: skip a stop | First offers ways out; choosing the skip option revises the plan and the new trip arrives by 12:45. | proposal: Your location → Signal Hill, arrives 12:36 (after 2 turns) | ✅ pass | ✅ pass |

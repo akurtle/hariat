@@ -41,6 +41,8 @@ export interface TripsState {
   finish: () => Promise<void>;
   /** Leaves trip mode without finishing the trip. */
   /** Takes a route offered on a disruption card. False if it couldn't be taken. */
+  /** Reads the open trip again, after the planner changed it. Trip mode carries on. */
+  reloadTrip: () => Promise<void>;
   acceptReroute: (rerouteId: string) => Promise<boolean>;
   leaveTripMode: () => void;
 }
@@ -191,6 +193,8 @@ export function useTrips(active: boolean): TripsState {
     [act],
   );
 
+  const reloadTrip = useCallback(() => act(async (t) => setTrip(await getTrip(t.id))), [act]);
+
   /** Takes a route offered on a disruption card. False if it couldn't be taken. */
   const acceptReroute = useCallback(
     async (rerouteId: string) => {
@@ -233,6 +237,7 @@ export function useTrips(active: boolean): TripsState {
     remove,
     start,
     finish,
+    reloadTrip,
     acceptReroute,
     leaveTripMode,
   };

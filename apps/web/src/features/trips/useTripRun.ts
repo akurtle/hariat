@@ -109,7 +109,14 @@ export function useTripRun(
     setAlerts([]);
     setUnchecked(false);
   } else if (state.progress && trip && state.via !== trip.via) {
-    setState({ ...state, via: trip.via, skippedVia: new Set() });
+    // The trip was read again: another route, or changed stops. Those visited stay visited.
+    const reached = Math.min(state.progress.reached, trip.stops.length - 1);
+    setState({
+      ...state,
+      via: trip.via,
+      skippedVia: new Set(),
+      progress: { reached, stopCount: trip.stops.length },
+    });
   } else if (state.progress && trip && position && position !== state.checked) {
     const offRoute = checkOffRoute(
       state.offRoute,
@@ -160,12 +167,14 @@ export function useTripRun(
     skippedRef.current = skipped ?? new Set();
   }, [skipped]);
   // Kept for the whole run: one alert per disruption, and what traffic was like before.
+  const stopsKey = trip?.stops.map((s) => `${s.lat},${s.lng}`).join(";");
   const shownRef = useRef(new Set<string>());
   const delaysRef = useRef<Delays>(new Map());
   useEffect(() => {
     shownRef.current = new Set();
     delaysRef.current = new Map();
-  }, [key]);
+    // Changed stops start it over: a closure put away before may be on the new way too.
+  }, [key, stopsKey]);
   const detours = state.key === key ? state.detours : 0;
   const lastRerouteAt = useRef(0);
   const detoursHandled = useRef(detours);

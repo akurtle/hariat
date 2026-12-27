@@ -193,10 +193,10 @@ Measured on the same run, at list price, with thinking counted as output:
 
 ## How it's evaluated
 
-The eval runs the real planner on 43 cases in two modes (DECISIONS 28,
+The eval runs the real planner on 45 cases in two modes (DECISIONS 28,
 [TEST_CASES.md](TEST_CASES.md)):
 
-- **Replay:** scripted model responses. Every case runs in CI, and 43 of 43 pass. It
+- **Replay:** scripted model responses. Every case runs in CI, and 45 of 45 pass. It
   checks that the server stops a model that gets it wrong: a bad ref, a broken schema, a
   route that doesn't match the plan, made-up numbers, a refusal, a loop.
 - **Live:** Claude itself, against fixtures. It checks that the model plans, asks and

@@ -78,6 +78,12 @@ const StoredPlan = z.object({
 });
 type StoredPlan = z.infer<typeof StoredPlan>;
 
+/** A revision's plan, or null if it can't be read. */
+export function parseStoredPlan(plan: unknown): StoredPlan | null {
+  const parsed = StoredPlan.safeParse(plan);
+  return parsed.success ? parsed.data : null;
+}
+
 function stopsOf(plan: StoredPlan): SavedTrip["stops"] {
   return plan.stops.map((s) => {
     const isDeviceLocation = s.providerId === "device";

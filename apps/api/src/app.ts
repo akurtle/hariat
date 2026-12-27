@@ -105,6 +105,7 @@ const PLANNER_ERRORS: Record<PlannerErrorKind, number> = {
   expired: 410,
   already_resolved: 409,
   save_failed: 503,
+  trip_changed: 409,
   idempotency_conflict: 409,
   // Never seen: the client closed the connection. 499 is nginx's "client closed request".
   cancelled: 499,

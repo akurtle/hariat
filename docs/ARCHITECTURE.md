@@ -305,6 +305,14 @@ sequenceDiagram
 - For a demo: `SIM_DISRUPTIONS=on` and `VITE_DEMO_TOOLS=on` add buttons to trip mode that pretend
   to drive the route, leave it, and close a road on it.
 
+## Changing a trip under way
+
+**Change trip** sends `change: {tripId, next}` with each planner message (DECISIONS 52).
+[change.ts](../apps/api/src/planner/change.ts) turns the stops ahead into the session's plan, and
+again if the trip gets a new revision or a stop is reached. The proposal carries what it changes.
+Confirm goes through the usual endpoint and writes the next revision, checked against the one the
+proposal was made for, in the same transaction as the `Idempotency-Key`.
+
 ## Accounts
 
 [auth/](../apps/api/src/auth) and [features/auth](../apps/web/src/features/auth) (DECISIONS 48).
@@ -332,9 +340,9 @@ The API deletes what is past its date when it starts and every 6 hours
 ## Not built yet
 
 These are in the plan but not in the code. Nothing in the app claims them.
-Capabilities C and F to H, and the rest of D, have design notes in [CAPABILITY_DESIGNS.md](CAPABILITY_DESIGNS.md).
+Capabilities C, G and H, the feeds for F, and the rest of D, have design notes in [CAPABILITY_DESIGNS.md](CAPABILITY_DESIGNS.md).
 
-- **Planner gaps:** no plan diff for changing a saved trip. The reply's numeric check matches
+- **Planner gaps:** a saved trip can be changed only while it's under way. The reply's numeric check matches
   numbers, not meaning (DECISIONS 30). Steps are streamed, but the reply text isn't streamed
   token by token (DECISIONS 31).
 - **The rest of capability B:** energy use (charging time is a fixed 30 min) and
@@ -343,7 +351,7 @@ Capabilities C and F to H, and the rest of D, have design notes in [CAPABILITY_D
   restrooms and seating; fuel litres from Google's eco-friendly routes; the destination's own opening hours; a "leave at" time instead of now.
 - **The rest of accounts** (DECISIONS 48): email verification, password reset, a second factor. Preferences can't yet be saved from the chat
   ("always avoid tolls"), only in the Preferences tab. Trip-mode progress isn't saved (a reload loses
-  which stops were reached), and there's no re-planning of a trip in progress yet.
+  which stops were reached).
 - **Evaluation gaps:** the eval covers the planner only, not the web app (no Playwright yet),
   trip mode or the trips endpoints; live runs are one sample per case; reply checks are
   patterns, not a judge. See DECISIONS 28.

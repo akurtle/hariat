@@ -18,10 +18,20 @@ interface Props {
   /** Stops following the position (trip finished or trip mode left). */
   onStopFollowing: () => void;
   drive: SimulatedDrive;
+  /** Opens the planner on the trip in progress. */
+  onChangeTrip: () => void;
 }
 
 /** Saved trips: the list, one trip, or a trip in progress. */
-export function TripsView({ trips, run, position, onStartInApp, onStopFollowing, drive }: Props) {
+export function TripsView({
+  trips,
+  run,
+  position,
+  onStartInApp,
+  onStopFollowing,
+  drive,
+  onChangeTrip,
+}: Props) {
   if (trips.screen === "running" && trips.trip) {
     return (
       <TripMode
@@ -38,6 +48,7 @@ export function TripsView({ trips, run, position, onStartInApp, onStopFollowing,
           onStopFollowing();
           trips.leaveTripMode();
         }}
+        onChange={onChangeTrip}
         onUseReroute={({ alert }) => {
           void trips.acceptReroute(alert.reroute!.id).then((taken) => {
             // Taken: the new route comes with the next refresh. Not: it went stale, look again.

@@ -4,15 +4,18 @@ import {
   type PlanStop,
   type TripProposal,
 } from "@hariat/shared";
-import { and, eq } from "drizzle-orm";
+import { and, eq, gt, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { agentTraces, idempotencyKeys, trips, tripRevisions, tripStops } from "../db/schema";
+import { parseStoredPlan } from "../trips/store";
 import {
   IdempotencyReplay,
   type ConfirmationLookup,
   type PlannerTraceSink,
   type TripSaver,
+  TripMovedOn,
 } from "./service";
+import type { RunningTrip } from "./change";
 
 /** "Your location" is never stored exactly: ~100 m, wherever it appears in the trip. */
 const coarseIfDevice = (s: PlanStop): PlanStop =>
@@ -35,6 +38,120 @@ function recordedResponse(tripId: string, proposal: TripProposal): ConfirmRespon
       route: { ...proposal.route, path: [] },
     },
   };
+}
+
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
+/** Stop 0 is the origin (stored on the trip); the rest are waypoints and the destination. */
+const stopRows = (tripId: string, stops: PlanStop[]) =>
+  stops.slice(1).map((s, i, rest) => ({
+    tripId,
+    seq: i,
+    role: i === rest.length - 1 ? "destination" : "waypoint",
+    provider: s.provider,
+    providerPlaceId: s.providerId,
+    name: s.name,
+    address: s.address || null,
+    lat: s.lat,
+    lng: s.lng,
+    dwellMin: s.dwellMinutes,
+  }));
+
+/** The trip as it is now, with its plan, locked if a change is about to be written. */
+async function latest(db: Db | Tx, owner: string, tripId: string, lock = false) {
+  const query = db
+    .select({
+      title: trips.title,
+      status: trips.status,
+      version: trips.currentVersion,
+      plan: tripRevisions.plan,
+    })
+    .from(trips)
+    .innerJoin(
+      tripRevisions,
+      and(eq(tripRevisions.tripId, trips.id), eq(tripRevisions.version, trips.currentVersion)),
+    )
+    .where(and(eq(trips.userId, owner), eq(trips.id, tripId), gt(trips.purgeAfter, sql`now()`)))
+    .$dynamic();
+  const [row] = await (lock ? query.for("update", { of: trips }) : query);
+  if (!row || row.status !== "active") return null;
+  const plan = parseStoredPlan(row.plan);
+  return plan && { ...row, plan, stored: row.plan as StoredTrip };
+}
+/** What a saved plan is, beyond what's checked when it's read. */
+type StoredTrip = Omit<TripProposal, "alternatives">;
+
+/** For the planner: this user's trip, if it's under way. */
+export function createDbRunningTrips(db: Db) {
+  return async (owner: string, tripId: string): Promise<RunningTrip | null> => {
+    const trip = await latest(db, owner, tripId);
+    if (!trip) return null;
+    const { mode, avoid, deadlineAt } = trip.plan;
+    return {
+      id: tripId,
+      title: trip.title ?? "Trip",
+      version: trip.version,
+      mode,
+      avoid,
+      deadlineAt,
+      stops: trip.plan.stops.map((s, i) => ({
+        ...s,
+        provider: trip.stored.stops[i]!.provider,
+      })),
+    };
+  };
+}
+
+/**
+ * Writes a change to a trip under way as its next revision: the stops already visited, then
+ * the ones proposed. Where the traveller was when they asked isn't a stop, so it isn't kept.
+ */
+async function revise(
+  tx: Tx,
+  owner: string,
+  proposal: TripProposal,
+  change: NonNullable<TripProposal["change"]>,
+): Promise<string> {
+  const { tripId, next } = change;
+  const trip = await latest(tx, owner, tripId, true);
+  if (!trip || trip.version !== change.version) throw new TripMovedOn();
+  const { stored } = trip;
+  const stops = [...stored.stops.slice(0, next), ...proposal.stops.slice(1).map(coarseIfDevice)];
+  // Driven already: the legs up to the last stop reached, as they were planned.
+  const driven = (stored.route.legs ?? []).slice(0, next - 1);
+  const add = (f: (l: { distanceMeters: number; durationSeconds: number }) => number) =>
+    driven.reduce((n, l) => n + f(l), 0);
+  const version = trip.version + 1;
+  const plan: StoredTrip = {
+    ...proposal,
+    title: stored.title,
+    stops,
+    dwellMinutes: stops.reduce((n, s) => n + (s.dwellMinutes ?? 0), 0),
+    route: {
+      ...proposal.route,
+      path: [],
+      legs: [...driven, ...proposal.route.legs],
+      distanceMeters: add((l) => l.distanceMeters) + proposal.route.distanceMeters,
+      durationSeconds: add((l) => l.durationSeconds) + proposal.route.durationSeconds,
+      via: [
+        ...trip.plan.route.via.filter((v) => v.leg < next - 1),
+        ...(proposal.route.via ?? []).map((v) => ({ ...v, leg: v.leg + next - 1 })),
+      ],
+    },
+  };
+  await tx
+    .insert(tripRevisions)
+    .values({ tripId, version, reason: "changed on the way by the traveller", plan });
+  await tx.delete(tripStops).where(eq(tripStops.tripId, tripId));
+  await tx.insert(tripStops).values(stopRows(tripId, stops));
+  await tx
+    .update(trips)
+    .set({
+      currentVersion: version,
+      deadlineAt: proposal.deadlineAt ? new Date(proposal.deadlineAt) : null,
+    })
+    .where(eq(trips.id, tripId));
+  return tripId;
 }
 
 /**
@@ -76,6 +193,17 @@ export function createDbTripSaver(db: Db): TripSaver {
         }
       }
 
+      const record = async (tripId: string) => {
+        if (claim) {
+          await tx
+            .update(idempotencyKeys)
+            .set({ response: recordedResponse(tripId, proposal), statusCode: 200 })
+            .where(and(eq(idempotencyKeys.userId, owner), eq(idempotencyKeys.key, claim.key)));
+        }
+        return tripId;
+      };
+      if (proposal.change) return record(await revise(tx, owner, proposal, proposal.change));
+
       const [trip] = await tx
         .insert(trips)
         .values({
@@ -90,21 +218,7 @@ export function createDbTripSaver(db: Db): TripSaver {
         .returning({ id: trips.id });
       const tripId = trip!.id;
 
-      await tx.insert(tripStops).values(
-        // Stop 0 is the origin (stored on the trip); the rest are waypoints and the destination.
-        stops.slice(1).map((s, i, rest) => ({
-          tripId,
-          seq: i,
-          role: i === rest.length - 1 ? "destination" : "waypoint",
-          provider: s.provider,
-          providerPlaceId: s.providerId,
-          name: s.name,
-          address: s.address || null,
-          lat: s.lat,
-          lng: s.lng,
-          dwellMin: s.dwellMinutes,
-        })),
-      );
+      await tx.insert(tripStops).values(stopRows(tripId, stops));
 
       await tx.insert(tripRevisions).values({
         tripId,
@@ -113,13 +227,7 @@ export function createDbTripSaver(db: Db): TripSaver {
         // The plan as confirmed, minus the drawn path (large, and derivable again).
         plan: { ...proposal, stops, route: { ...proposal.route, path: undefined } },
       });
-      if (claim) {
-        await tx
-          .update(idempotencyKeys)
-          .set({ response: recordedResponse(tripId, proposal), statusCode: 200 })
-          .where(and(eq(idempotencyKeys.userId, owner), eq(idempotencyKeys.key, claim.key)));
-      }
-      return tripId;
+      return record(tripId);
     });
   };
 }

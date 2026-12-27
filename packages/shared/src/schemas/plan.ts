@@ -46,8 +46,23 @@ export const PlanRequest = z
     here: LatLng.optional(),
     /** The browser's offset from UTC, to read "by 5 pm" in local time. */
     utcOffsetMinutes: z.number().int().min(-720).max(840).optional(),
+    /** Change a trip that's under way: which one, and the stop being headed for. */
+    change: z
+      .object({
+        tripId: z.uuid(),
+        next: z
+          .number()
+          .int()
+          .min(1)
+          .max(ROUTE_LIMITS.stopsMax - 1),
+      })
+      .strict()
+      .optional(),
   })
-  .strict();
+  .strict()
+  .refine((r) => !r.change || r.here, {
+    message: "Changing a trip under way needs the traveller's position.",
+  });
 export type PlanRequest = z.infer<typeof PlanRequest>;
 
 /** Kinds of stop the planner knows; each has a fixed dwell estimate on the server. */
@@ -364,6 +379,18 @@ export interface TripProposal {
   eta?: EtaForecast;
   /** Other routes for the same stops, up to two; the traveller may pick one before Confirm. */
   alternatives?: ProposalAlternative[];
+  /**
+   * Set when this changes a trip under way instead of making a new one: the trip and revision
+   * it's for, the stop being headed for, and what's different about the stops ahead.
+   */
+  change?: {
+    tripId: string;
+    version: number;
+    next: number;
+    added: string[];
+    removed: string[];
+    reordered: boolean;
+  };
 }
 
 /** How opening hours look at the planned arrival. */

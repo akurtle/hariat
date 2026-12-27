@@ -17,6 +17,7 @@ import type { Geocoder } from "../chat/geocode";
 import { basicParse } from "../chat/parse";
 import type { Matrix } from "../routing/matrix";
 import type { Router } from "../routing/types";
+import { isStale, openTrip, type RunningTrip } from "./change";
 import { addData, addText, checkGrounding, emptyEvidence, type Evidence } from "./grounding";
 import { isModelTimeout, type PlannerModel } from "./model";
 import { preferencesContext, preferenceUses } from "./preferences";
@@ -39,6 +40,8 @@ export type PlannerErrorKind =
   | "save_failed"
   /** An Idempotency-Key already used for a different request. */
   | "idempotency_conflict"
+  /** The trip being changed has finished, moved on, or been changed by something else. */
+  | "trip_changed"
   /** The traveller went away (closed the stream) before the turn finished. */
   | "cancelled";
 
@@ -75,8 +78,16 @@ export class IdempotencyReplay extends Error {
   }
 }
 
+/** Thrown by a TripSaver when the trip a proposal changes isn't as it was. Nothing was saved. */
+export class TripMovedOn extends Error {
+  constructor() {
+    super("the trip changed since this was proposed");
+    this.name = "TripMovedOn";
+  }
+}
+
 /**
- * Writes a confirmed trip. Postgres in the app; a fake in tests. With a claim, it records the
+ * Writes a confirmed trip, or the next revision of the one it changes. Postgres in the app; a fake in tests. With a claim, it records the
  * key and the response in the same transaction as the trip, so a key is never half-used.
  */
 export type TripSaver = (
@@ -160,6 +171,8 @@ export interface PlannerDeps {
   /** For optimize_trip; without it the planner can still plan fixed trips. */
   matrix?: Matrix;
   saveTrip?: TripSaver;
+  /** A trip of this user's that is under way, to change it. Null if there is none. */
+  loadRunningTrip?: (userId: string, tripId: string) => Promise<RunningTrip | null>;
   findConfirmation?: ConfirmationLookup;
   trace?: PlannerTraceSink;
   /** Model tokens per person per day. Absent: no limit. */
@@ -254,6 +267,8 @@ const UNGROUNDED_REPLY = {
  */
 function evidenceFor(session: PlannerSession, utcOffsetMinutes: number): Evidence {
   const ev = emptyEvidence();
+  // Named in the note about a trip under way, which is otherwise read as the traveller's text.
+  for (const { name, address } of session.changedPlaces) addData(ev, { name, address }, 0);
   for (const m of session.messages) {
     if (m.role !== "user") continue;
     if (typeof m.content === "string") {
@@ -420,6 +435,39 @@ export function createPlanner(deps: PlannerDeps): Planner {
     return session && (!session.userId || session.userId === userId) ? session : undefined;
   }
 
+  /**
+   * Puts the trip the traveller is on into the conversation, or again if it has moved on. A
+   * message about something else closes it, so the next plan is a new trip.
+   */
+  async function followTrip(session: PlannerSession, req: PlanRequest, userId?: string) {
+    if (!req.change) {
+      if (!session.change) return;
+      session.change = undefined;
+      session.plan = undefined;
+      session.solution = undefined;
+      session.notes.push("The traveller is no longer changing that trip. Draft a new plan.");
+      return;
+    }
+    const { tripId, next } = req.change;
+    if (!userId || !deps.loadRunningTrip) {
+      throw new PlannerError("not_found", "Sign in to change a saved trip.");
+    }
+    let trip: RunningTrip | null;
+    try {
+      trip = await deps.loadRunningTrip(userId, tripId);
+    } catch (err) {
+      console.warn(`running trip unavailable (${(err as Error).name})`);
+      throw new PlannerError("save_failed", "Couldn't open that trip. Try again in a moment.");
+    }
+    if (!trip || next >= trip.stops.length) {
+      throw new PlannerError("trip_changed", "That trip isn't under way any more.");
+    }
+    if (!isStale(session, trip, next)) return;
+    // Offers for how the trip was before can't be taken any more.
+    for (const p of session.proposals.values()) if (p.status === "pending") p.status = "expired";
+    session.notes.push(openTrip(session, trip, next, now().getTime(), req.utcOffsetMinutes ?? 0));
+  }
+
   async function turn(req: PlanRequest, opts: TurnOptions = {}): Promise<PlanResponse> {
     const session = deps.sessions.getOrCreate(ownSession(req.sessionId, opts.userId)?.id);
     // A guest who signs in keeps the conversation, and from then on it's theirs alone.
@@ -479,6 +527,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
 
     try {
       if (req.here) shareLocation(session, req.here, options.minMoveM);
+      await followTrip(session, req, opts.userId);
       // Read each turn, so a preference changed in the settings applies to the next message.
       // Without them the turn goes on: they're a convenience, not a requirement.
       const prefs = await (deps.loadPreferences?.(opts.userId) ?? Promise.resolve([])).catch(
@@ -851,6 +900,13 @@ export function createPlanner(deps: PlannerDeps): Planner {
       if (err instanceof IdempotencyReplay && claim) {
         return replay(err.recorded, claim, proposalId, sessionId, userId);
       }
+      if (err instanceof TripMovedOn) {
+        offered.status = "expired";
+        throw new PlannerError(
+          "trip_changed",
+          "Your trip has changed since this was planned. Ask again and I'll plan from where you are.",
+        );
+      }
       console.warn(`trip save failed (${(err as Error).name})`);
       throw new PlannerError("save_failed", "Couldn't save the trip. Try again in a moment.");
     }
@@ -863,7 +919,10 @@ export function createPlanner(deps: PlannerDeps): Planner {
     // That trip is done: the next one starts from a new plan.
     session.plan = undefined;
     session.notes.push(
-      `The traveller confirmed and saved the trip "${proposal.title}". Its plan is closed; draft a new plan for the next trip.`,
+      proposal.change
+        ? // The next message reads the trip again, at its new revision.
+          "The traveller confirmed the change to their trip."
+        : `The traveller confirmed and saved the trip "${proposal.title}". Its plan is closed; draft a new plan for the next trip.`,
     );
     return { tripId, proposal };
   }

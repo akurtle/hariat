@@ -10,6 +10,7 @@ import {
   type TripDraft,
   type TripProposal,
 } from "@hariat/shared";
+import type { TripChange } from "./change";
 import type { Compared, Option, SolveInput } from "../solver/solve";
 
 /**
@@ -136,6 +137,10 @@ export interface PlannerSession {
   plan?: SessionPlan;
   solution?: SessionSolution;
   proposals: Map<string, TripProposal>;
+  /** Set while the conversation is about changing a trip under way. */
+  change?: TripChange;
+  /** Places named in notes about that trip: text from listings, not evidence. */
+  changedPlaces: PlanPlace[];
   /** Proposal id → the trip its confirmation saved. */
   savedTrips: Map<string, string>;
   /** Fault injection: failed attempts so far, per tool. */
@@ -200,6 +205,7 @@ export class SessionStore {
       dwell: new Map(),
       routes: [],
       proposals: new Map(),
+      changedPlaces: [],
       savedTrips: new Map(),
       faults: new Map(),
       notes: [],

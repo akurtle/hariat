@@ -1,4 +1,4 @@
-import type { LatLng, PlanResponse, TripProposal } from "@hariat/shared";
+import type { LatLng, PlanRequest, PlanResponse, TripProposal } from "@hariat/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { locationPermission, type LocationPermission } from "@/features/location/geolocate";
 import type { MapRoute } from "@/features/map/routeLine";
@@ -75,6 +75,10 @@ export function useChat(
   getHere: () => LatLng | null,
   /** Asks the browser for the position (its permission prompt, the first time). */
   locate: () => Promise<LatLng | null>,
+  /** The trip under way that this conversation changes, if it's about one. */
+  changing: PlanRequest["change"] | null = null,
+  /** That trip has a new revision. */
+  onTripChanged: () => void = () => {},
 ): ChatState {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
@@ -140,6 +144,7 @@ export function useChat(
           here: here ?? undefined,
           // So "by 5 pm" means 5 pm here, and times come back on this clock.
           utcOffsetMinutes: -new Date().getTimezoneOffset(),
+          ...(changing && { change: changing }),
         },
         (event) => setEvents((all) => [...all, event]),
         controller.signal,
@@ -205,6 +210,13 @@ export function useChat(
   async function resolve(proposal: TripProposal, action: "confirm" | "reject") {
     const session = sessionId.current;
     if (!session) return;
+    if (action === "confirm" && proposal.change && proposal.change.next !== changing?.next) {
+      // The plan starts before the stop just reached: it would send them back to it.
+      const error =
+        "You've reached a stop since this was planned. Ask again and I'll plan from where you are.";
+      setProposals((p) => ({ ...p, [proposal.id]: { ...IDLE, error } }));
+      return;
+    }
     setProposals((p) => ({ ...p, [proposal.id]: { ...IDLE, busy: true } }));
     try {
       if (action === "confirm") {
@@ -222,6 +234,7 @@ export function useChat(
           key,
         );
         updateProposal(res.proposal, choice);
+        if (res.proposal.change) onTripChanged();
         // The saved proposal has just the route chosen.
         setChoices((c) => ({ ...c, [proposal.id]: 0 }));
         setProposals((p) => ({ ...p, [proposal.id]: { ...IDLE, tripId: res.tripId } }));
