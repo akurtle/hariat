@@ -76,7 +76,7 @@ Every setting is listed in [.env.example](.env.example) with its default.
 | `pnpm db:reset`     | Delete the database volume and start fresh                      |
 
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs all of these on every push
-and pull request, including the database checks, except the live eval. The replay eval runs
+and pull request, including the database checks, except the live eval. It also scans the git history for secrets. The replay eval runs
 inside `pnpm test`.
 
 ## Layout

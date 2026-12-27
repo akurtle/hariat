@@ -125,6 +125,8 @@ Not covered yet: a "delete all" for saved trips, and account deletion (see
 
 - `.env` and `.env.*` are gitignored. Only `.env.example` is committed, with placeholders
   (`CHANGE_ME_…`).
+- CI scans every commit in the history for secrets with `gitleaks` and fails on a match
+  ([ci.yml](../.github/workflows/ci.yml), DECISIONS 45).
 - The browser bundle only receives `VITE_*` settings, and none of them are secret: map style,
   start position, suggestion text, timeouts.
 - Config is validated at start-up ([config.ts](../apps/api/src/config.ts)). For example,
@@ -293,4 +295,3 @@ In rough order of importance for anything beyond a local demo:
 3. **No per-user daily token budget.** Spend is capped per turn and per IP per minute, not
    per day.
 4. **No "delete all" or account deletion endpoint.** The cascades exist in the schema.
-5. **No secret scanning in CI** (e.g. gitleaks). `.gitignore` is the only guard.

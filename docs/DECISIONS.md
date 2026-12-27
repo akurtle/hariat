@@ -1564,3 +1564,22 @@ necessary. A failed query's message holds its values, which here are place names
 - _`WEB_ORIGIN` must match the address in the browser exactly._ Opening the app as
   `127.0.0.1:5173` instead of `localhost:5173` makes saving fail with the 403 message.
 - _A deployment has to send the page headers itself_ from whatever serves the build.
+
+## 45. CI scans every commit for secrets
+
+**Decision.** A separate CI job runs `gitleaks` over the whole git history on every push and
+pull request. It fails the build if anything looks like a key or password, and prints the
+finding redacted.
+
+**Why.** `.gitignore` was the only guard, and it does nothing once someone pastes a key into a
+tracked file. The Google and Anthropic keys here cost money if leaked. Scanning the history
+matters because deleting a key in a later commit doesn't unleak it.
+
+**Alternatives and trade-offs.**
+
+- _The gitleaks GitHub Action_ needs a licence for organisations and runs with the job's token.
+  The plain image needs neither.
+- _A pre-commit hook_ would catch a key before it's pushed, which is better, but each person has
+  to install it. CI can't be skipped. By the time CI fails, the key must be replaced.
+- _Pinned by digest,_ so updates are manual.
+- _It matches patterns._ A password that looks like an ordinary word gets through.
