@@ -5,9 +5,10 @@ import { useAuthState } from "@/features/auth/useAuth";
 import { stopColor, pinLetter } from "@/features/places/pins";
 import { chosenOf, clampChoice, proposalOptions } from "@/features/routes/options";
 import { RouteChoices } from "@/features/routes/RouteChoices";
-import { formatDistance, formatDuration } from "@/lib/format";
+import { EtaRange } from "@/features/eta/EtaRange";
+import { clockTime, formatDistance, formatDuration } from "@/lib/format";
 import type { ProposalState } from "../useChat";
-import { CheckList, clockTime, OPENING_LABEL, SolutionDetails } from "./SolutionDetails";
+import { CheckList, OPENING_LABEL, SolutionDetails } from "./SolutionDetails";
 
 interface Props {
   proposal: TripProposal;
@@ -34,7 +35,7 @@ export function ProposalCard(props: Props) {
   const options = proposalOptions(proposal);
   const selected = clampChoice(props.selectedRoute, options.length);
   // The numbers, checks and timeline of the route chosen: each route has its own.
-  const { route, avoidChecks, solution } = chosenOf(proposal, selected);
+  const { route, avoidChecks, solution, eta } = chosenOf(proposal, selected);
   const { stops } = proposal;
   const travelSeconds = route.durationSeconds;
   const totalSeconds = travelSeconds + proposal.dwellMinutes * 60;
@@ -81,6 +82,7 @@ export function ProposalCard(props: Props) {
         {formatDistance(route.distanceMeters)}
         {traffic && ` · ${traffic}`}
       </p>
+      <EtaRange eta={eta} legEnds={stops.slice(1).map((s) => s.name)} />
       {solution ? (
         <SolutionDetails solution={solution} extraChecks={avoidChecks} />
       ) : (

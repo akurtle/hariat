@@ -897,11 +897,13 @@ export function withRouteChosen(proposal: TripProposal, routeChoice: number): Tr
   if (!alt) throw new PlannerError("not_found", "That route isn't one of this plan's.");
   const base: TripProposal = { ...rest };
   delete base.solution;
+  delete base.eta;
   return {
     ...base,
     route: { ...alt.route, label: alt.label, why: alt.details, via: alt.via },
     avoidChecks: alt.avoidChecks,
     ...(alt.solution && { solution: alt.solution }),
+    ...(alt.eta && { eta: alt.eta }),
   };
 }
 

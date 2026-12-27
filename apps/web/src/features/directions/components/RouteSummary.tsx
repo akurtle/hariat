@@ -1,4 +1,5 @@
-import type { Route } from "@hariat/shared";
+import { forecastEta, type Route } from "@hariat/shared";
+import { EtaRange } from "@/features/eta/EtaRange";
 import type { RouteOption } from "@/features/routes/options";
 import { RouteChoices } from "@/features/routes/RouteChoices";
 import { formatArrival, formatDistance, formatDuration } from "@/lib/format";
@@ -27,6 +28,15 @@ export function RouteSummary({ options, selected, onSelect, stops, computedAt }:
         ? "Includes current traffic."
         : "Doesn't include live traffic.";
 
+  const eta = forecastEta({
+    legs: route.legs,
+    dwellMinutes: [],
+    mode: route.mode,
+    departAt: computedAt.getTime(),
+    utcOffsetMinutes: -computedAt.getTimezoneOffset(),
+    seed: `directions:${selected}`,
+  });
+
   return (
     <section className="route" aria-label="Route" aria-live="polite">
       <p className="route__headline">
@@ -37,6 +47,7 @@ export function RouteSummary({ options, selected, onSelect, stops, computedAt }:
         Leaving at {formatArrival(0, computedAt)}, arrive around{" "}
         {formatArrival(route.durationSeconds, computedAt)}. {traffic}
       </p>
+      <EtaRange eta={eta} legEnds={stops.slice(1).map((s) => s.place?.name ?? "the next stop")} />
 
       <RouteChoices options={options} selected={selected} onSelect={onSelect} />
 

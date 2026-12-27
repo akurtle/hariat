@@ -3,10 +3,11 @@
 The brief asks for capability A plus at least one more, and "sound architecture for the
 remaining capabilities". Built and tested: A (the planner), B (constraints), I (evaluation),
 most of J (security) and the core of D (saved preferences, DECISIONS 40). This note covers
-the five that aren't built, C (voice), E (predictive ETA), F (disruptions), G (photos) and
-H (local knowledge), and what's left of D.
+the others: C (voice), E (predictive ETA), F (disruptions), G (photos), H (local knowledge),
+and what's left of D.
 
-**Apart from D's first part, none of this is in the app, and nothing in the app claims it.** Each section says what the
+**Built since this was written:** D's first part, and E (DECISIONS 50). Their sections say so at
+the top. Nothing in the app claims the rest. Each section says what the
 brief asks, what already exists to build on, the design, how it stays safe and private, how
 it would be tested, and what it costs. Effort figures are estimates. The system as built is
 in [ARCHITECTURE.md](ARCHITECTURE.md) and [AI_DESIGN.md](AI_DESIGN.md). DECISIONS numbers
@@ -231,12 +232,17 @@ what's left.
 
 ## E. Predictive ETA with uncertainty and confidence
 
+> **Built** (DECISIONS 50), close to this design. Differences: it's in the shared package
+> ([eta/](../packages/shared/src/eta)), so the browser runs it too and the route response is
+> unchanged; visits have one spread, not one per kind; a source's share is worked out from its
+> variance instead of by rerunning; and the planner isn't given the range.
+
 **The brief asks for** more than one ETA. It should combine provider estimates, live
 traffic, time-of-day patterns and observed progress, show a range or confidence, name the
 main sources of uncertainty, and update as conditions change. Without real history, the
 model must be labelled a prototype and run on a reproducible simulated dataset.
 
-**Today:** one ETA. Google Routes returns a traffic-aware `duration` and a no-traffic
+**Before it was built:** one ETA. Google Routes returns a traffic-aware `duration` and a no-traffic
 `staticDuration` for the route and for each leg, and the adapter already asks for both
 (`routing/google.ts`). Trip mode re-routes every 60 s, at each stop and when off route.
 Visit durations come from a fixed table of estimates.

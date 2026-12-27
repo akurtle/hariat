@@ -259,6 +259,19 @@ would remove the second.
 | Database down                    | Chat still works (trace write is fire-and-forget); `/api/health/ready` returns 503.   |
 | Location denied or unavailable   | A notice explaining what happened and how to allow it; the map stays usable.          |
 
+## Arrival range
+
+[packages/shared/src/eta](../packages/shared/src/eta) (DECISIONS 50): `forecastEta` takes a route's
+legs, the time at each stop and a seed, and returns p10, p50 and p90 for every stop, a confidence
+word, the main sources of doubt and whether a deadline holds. **The spread is a prototype fitted on
+simulated trips** by [eval/eta](../apps/api/eval/eta) (`pnpm eta:fit` rewrites `params.ts`; a test
+checks that the committed file is what the generator and seed produce).
+
+- `save_trip` attaches one to the proposal and to each alternative route.
+- The browser works one out for Directions, a saved trip and trip mode, where each route refresh
+  also compares the drive so far with what was predicted
+  ([pace.ts](../apps/web/src/features/trips/pace.ts)).
+
 ## Accounts
 
 [auth/](../apps/api/src/auth) and [features/auth](../apps/web/src/features/auth) (DECISIONS 48).
@@ -286,7 +299,7 @@ The API deletes what is past its date when it starts and every 6 hours
 ## Not built yet
 
 These are in the plan but not in the code. Nothing in the app claims them.
-Capabilities C and E to H, and the rest of D, have design notes in [CAPABILITY_DESIGNS.md](CAPABILITY_DESIGNS.md).
+Capabilities C and F to H, and the rest of D, have design notes in [CAPABILITY_DESIGNS.md](CAPABILITY_DESIGNS.md).
 
 - **Planner gaps:** no plan diff for changing a saved trip. The reply's numeric check matches
   numbers, not meaning (DECISIONS 30). Steps are streamed, but the reply text isn't streamed

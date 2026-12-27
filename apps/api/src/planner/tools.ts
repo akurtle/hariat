@@ -27,6 +27,8 @@ import {
   type RouteAvoid,
   type TripProposal,
   type TripSolution,
+  forecastEta,
+  type EtaForecast,
 } from "@hariat/shared";
 import { z } from "zod";
 import type { Geocoder, SearchOptions } from "../chat/geocode";
@@ -1278,10 +1280,6 @@ const saveTrip: ToolSpec<{
       );
     const solution = solutionFor(route);
     const avoidChecks = avoidChecksOf(avoid, route);
-    const { alternatives, why } = alternativesOf(route, solution, avoidChecks, (r) => ({
-      solution: solutionFor(r),
-      avoidChecks: avoidChecksOf(avoid, r),
-    }));
     // A new proposal replaces any earlier one still waiting.
     for (const p of ctx.session.proposals.values()) {
       if (p.status === "pending") p.status = "expired";
@@ -1290,8 +1288,25 @@ const saveTrip: ToolSpec<{
     const deadlineMs = sol
       ? sol.input.arriveBy?.atMs
       : arrive_by && nextClock(arrive_by.time, ctx.now().getTime(), ctx.utcOffsetMinutes);
+    const id = randomUUID();
+    const etaFor = (r: Route, s: TripSolution | undefined) =>
+      forecastEta({
+        legs: r.legs,
+        dwellMinutes: stops.slice(1).map((p) => p.dwellMinutes),
+        ...(s && { waitMinutes: s.timeline.slice(1).map((t) => t.waitMinutes) }),
+        mode,
+        departAt: ctx.now().getTime(),
+        utcOffsetMinutes: ctx.utcOffsetMinutes,
+        seed: id,
+        deadlineAt: deadlineMs || null,
+      }) ?? undefined;
+    const eta = etaFor(route, solution);
+    const { alternatives, why } = alternativesOf(route, solution, avoidChecks, (r) => {
+      const own = solutionFor(r);
+      return { solution: own, avoidChecks: avoidChecksOf(avoid, r), eta: etaFor(r, own) };
+    });
     const proposal: TripProposal = {
-      id: randomUUID(),
+      id,
       title,
       mode,
       stops,
@@ -1308,6 +1323,7 @@ const saveTrip: ToolSpec<{
       avoid,
       avoidChecks,
       ...(solution && { solution }),
+      ...(eta && { eta }),
       ...(alternatives.length > 0 && { alternatives }),
     };
     ctx.session.proposals.set(proposal.id, proposal);
@@ -1344,7 +1360,11 @@ export function alternativesOf(
   route: Route,
   solution: TripSolution | undefined,
   avoidChecks: ConstraintCheck[],
-  checksFor: (r: Route) => { solution: TripSolution | undefined; avoidChecks: ConstraintCheck[] },
+  checksFor: (r: Route) => {
+    solution: TripSolution | undefined;
+    avoidChecks: ConstraintCheck[];
+    eta?: EtaForecast | undefined;
+  },
 ): { alternatives: ProposalAlternative[]; why: string[] | undefined } {
   const mainMissed = new Set(
     mustMisses([...(solution?.checks ?? []), ...avoidChecks]).map((c) => c.label),
@@ -1363,6 +1383,7 @@ export function alternativesOf(
       route: proposalRoute(alt.route),
       avoidChecks: own.avoidChecks,
       ...(own.solution && { solution: own.solution }),
+      ...(own.eta && { eta: own.eta }),
     };
   });
   const keeps = [...missedBy].map(([label, n]) =>

@@ -18,6 +18,10 @@ export function formatDuration(seconds: number): string {
   return m ? `${h} h ${m} min` : `${h} h`;
 }
 
+/** "4:52 pm" on this device's clock. */
+export const clockTime = (iso: string) =>
+  new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).toLowerCase();
+
 /** Local arrival time if leaving now, e.g. "4:05 PM". */
 export function formatArrival(seconds: number, now: Date, locale?: string): string {
   const at = new Date(now.getTime() + seconds * 1000);

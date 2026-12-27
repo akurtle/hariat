@@ -56,6 +56,7 @@ const StoredPlan = z.object({
     via: z.array(ViaPoint).default([]),
   }),
   dwellMinutes: z.number(),
+  deadlineAt: z.string().nullable().default(null),
 });
 type StoredPlan = z.infer<typeof StoredPlan>;
 
@@ -124,6 +125,7 @@ export function createDbTripStore(
         durationSeconds: plan.data.route.durationSeconds,
         dwellMinutes: plan.data.dwellMinutes,
       },
+      deadlineAt: plan.data.deadlineAt,
       createdAt: row.createdAt.toISOString(),
       completedAt: row.completedAt?.toISOString() ?? null,
       keptUntil: row.purgeAfter.toISOString(),
