@@ -22,6 +22,8 @@ export interface SavedTripSummary {
 }
 
 export interface SavedTripStop {
+  /** The provider's id, to keep a note about the place. Null for the device location. */
+  placeId: string | null;
   name: string;
   address: string;
   lat: number;

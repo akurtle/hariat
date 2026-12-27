@@ -4,6 +4,8 @@ import type Anthropic from "@anthropic-ai/sdk";
 import type {
   ConfirmResponse,
   FallbackReason,
+  NoteCitation,
+  PlaceNote,
   PlanRequest,
   PlanResponse,
   PlanStep,
@@ -21,6 +23,7 @@ import type { Router } from "../routing/types";
 import { isStale, openTrip, type RunningTrip } from "./change";
 import { addData, addText, checkGrounding, emptyEvidence, type Evidence } from "./grounding";
 import { isModelTimeout, type PlannerModel } from "./model";
+import { citationsOf, readCitations, withoutMarkers, type SeenNote } from "./notes";
 import { preferencesContext, preferenceUses } from "./preferences";
 import { PLANNER_PROMPT_VERSION, PLANNER_SYSTEM } from "./prompt";
 import { shareLocation, type PlannerSession, type SessionStore } from "./session";
@@ -129,7 +132,7 @@ export interface ReplyCheck {
   numbers: number;
   /** Of those, how many matched nothing the traveller or the tools supplied. */
   ungrounded: number;
-  /** The reply was swapped for a safe one because of them. */
+  /** The reply was swapped for a safe one: because of them, or for citing a note there isn't. */
   replaced: boolean;
 }
 
@@ -167,6 +170,8 @@ export interface PlannerDeps {
   loadPreferences?: (userId: string | undefined) => Promise<PreferenceSetting[]>;
   /** Notes that a proposed trip used these saved preferences. */
   preferencesUsed?: (userId: string, keys: PreferenceKey[]) => Promise<void>;
+  /** The notes a user wrote about any of these places. A guest has no id, and no notes. */
+  notesAbout?: (userId: string | undefined, placeIds: string[]) => Promise<PlaceNote[]>;
   sessions: SessionStore;
   /** The planner's place search (Google Places when configured, which knows opening hours). */
   geocode: Geocoder;
@@ -268,8 +273,14 @@ const UNGROUNDED_REPLY = {
  * app's context note), every tool result, and the proposals the app built.
  * Not the model's own earlier replies or tool arguments.
  */
-function evidenceFor(session: PlannerSession, utcOffsetMinutes: number): Evidence {
+function evidenceFor(
+  session: PlannerSession,
+  utcOffsetMinutes: number,
+  cited: SeenNote[] = [],
+): Evidence {
   const ev = emptyEvidence();
+  // Shown under the reply with their dates, so the traveller sees where a number is from.
+  for (const n of cited) addText(ev, n.text);
   // Named in the note about a trip under way, which is otherwise read as the traveller's text.
   for (const { name, address } of session.changedPlaces) addData(ev, { name, address }, 0);
   for (const m of session.messages) {
@@ -413,21 +424,32 @@ export function createPlanner(deps: PlannerDeps): Planner {
     };
   }
 
-  /** Runs the numeric grounding check, and swaps the reply for a safe one if it fails. */
+  /**
+   * Runs the numeric grounding check and the citation check, and swaps the reply for a safe
+   * one if either fails.
+   */
   function grounded(
     session: PlannerSession,
     reply: string,
     safeReply: string,
     utcOffsetMinutes: number,
-  ): { reply: string; replyCheck: ReplyCheck } {
+    proposal?: TripProposal,
+  ): { reply: string; replyCheck: ReplyCheck; citations?: NoteCitation[] } {
+    const { reply: numbered, cited, unknown } = readCitations(session, reply);
     const { quantities, ungrounded } = checkGrounding(
-      reply,
-      evidenceFor(session, utcOffsetMinutes),
+      numbered,
+      evidenceFor(session, utcOffsetMinutes, cited),
     );
-    const replaced = ungrounded.length > 0;
-    if (replaced) console.warn(`planner reply replaced: ${ungrounded.length} ungrounded number(s)`);
+    const replaced = ungrounded.length > 0 || unknown;
+    if (replaced) {
+      console.warn(
+        `planner reply replaced: ${ungrounded.length} ungrounded number(s)${unknown ? ", a note that isn't there" : ""}`,
+      );
+    }
+    const citations = citationsOf(session, replaced ? [] : cited, proposal?.stops);
     return {
-      reply: replaced ? safeReply : reply,
+      reply: replaced ? safeReply : numbered,
+      ...(citations.length > 0 && { citations }),
       replyCheck: { numbers: quantities.length, ungrounded: ungrounded.length, replaced },
     };
   }
@@ -569,6 +591,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
         // Without the browser's offset, times are read and shown in UTC.
         utcOffsetMinutes: req.utcOffsetMinutes ?? 0,
         preferences: prefs,
+        ...(deps.notesAbout && { notesAbout: (ids) => deps.notesAbout!(opts.userId, ids) }),
         maxWaitMinutes: options.maxWaitMinutes,
         maxCandidates: options.maxCandidates,
         proposalTtlMs: options.proposalTtlMs,
@@ -655,7 +678,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
         if (toolUses.length === 0) {
           session.notes = [];
           const plan = planView(session);
-          const { reply, replyCheck } = grounded(
+          const { reply, replyCheck, citations } = grounded(
             session,
             text || "Tell me where you'd like to go.",
             UNGROUNDED_REPLY.ok,
@@ -678,6 +701,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
             ...(plan && { plan }),
             ...prefUses(plan),
             ...offers(),
+            ...(citations && { citations }),
             ...(askLocation() && { askLocation: true }),
           };
         }
@@ -757,13 +781,15 @@ export function createPlanner(deps: PlannerDeps): Planner {
                 ? UNGROUNDED_REPLY.clarification
                 : UNGROUNDED_REPLY.clarificationOpen
               : UNGROUNDED_REPLY[outcome];
-          const { reply, replyCheck } = grounded(
+          const { reply, replyCheck, citations } = grounded(
             session,
             // save_trip ends the turn, so its note is usually the model's only reply.
             text || outcomes.find((o) => o.success?.note)?.success?.note || fallbackReply,
             safeReply,
             offset,
+            proposal,
           );
+          if (clarification) clarification.question = withoutMarkers(clarification.question);
           // The question is the model's text too; it goes out with the same check.
           if (
             clarification &&
@@ -795,6 +821,7 @@ export function createPlanner(deps: PlannerDeps): Planner {
             ...(plan && { plan }),
             ...uses,
             ...offers(),
+            ...(citations && { citations }),
             ...(clarification &&
               askLocation(outcomes.some((o) => o.success?.askLocation)) && { askLocation: true }),
             ...(clarification

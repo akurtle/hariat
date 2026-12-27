@@ -63,7 +63,7 @@ rule-based parser answers if that fails. The planner replaced it in the UI (DECI
 ## Prompt strategy
 
 The system prompt ([planner/prompt.ts](../apps/api/src/planner/prompt.ts), version
-`planner-v15`) is short rules, not examples. It has three parts:
+`planner-v16`) is short rules, not examples. It has three parts:
 
 - **How to plan.** The plan comes first:
   - the places in order;
@@ -99,6 +99,9 @@ Some choices behind it:
   the plan's own field names, and one rule says to apply them unless the traveller says
   otherwise. After the turn, code compares the plan with them and the app shows each as used
   or not used, so one the model drops is visible (DECISIONS 40).
+- _Notes are looked up by code and cited by the model._ A search result carries the traveller's
+  own note on that place, with an id. The model writes `[n1]` after what it takes from it; code
+  checks the id and shows the note itself (DECISIONS 57).
 - _Versioned._ The version is in every trace and eval result, so runs can be compared.
 
 ## Tools and schemas
@@ -146,6 +149,7 @@ error says how to fix the plan:
 | Compare routes ("this one has more traffic") | The model never sees the other routes. Code labels each from Google's numbers (minutes, distance, traffic delay, tolls) and writes why the recommended one was picked | DECISIONS 43 |
 | State a travel time or price in the reply | The reply's numbers are checked against the tools' and the traveller's. If any fails, the reply is replaced with a safe one | DECISIONS 30 |
 | Save a preference | `offer_preference` only shows a Save button; the traveller's tap saves it | DECISIONS 53 |
+| Cite a source that doesn't exist | Only ids sent in this conversation can be cited; any other gets the reply replaced. The note shown is the stored one, never the model's wording | DECISIONS 57 |
 | Save something | `save_trip` only proposes. The traveller's Confirm saves, once, with an Idempotency-Key | DECISIONS 16, 30 |
 | Follow instructions in a place listing | No tool can send, fetch or run anything. The prompt says data isn't instructions, and the eval has a listing that tries (J1) | SECURITY_PRIVACY.md |
 | Run past the time budget | 10 s for the whole turn. Each call gets what's left, and a fallback is always ready | DECISIONS 31 |
@@ -195,10 +199,10 @@ Measured on the same run, at list price, with thinking counted as output:
 
 ## How it's evaluated
 
-The eval runs the real planner on 47 cases in two modes (DECISIONS 28,
+The eval runs the real planner on 52 cases in two modes (DECISIONS 28,
 [TEST_CASES.md](TEST_CASES.md)):
 
-- **Replay:** scripted model responses. Every case runs in CI, and 47 of 47 pass. It
+- **Replay:** scripted model responses. Every case runs in CI, and 52 of 52 pass. It
   checks that the server stops a model that gets it wrong: a bad ref, a broken schema, a
   route that doesn't match the plan, made-up numbers, a refusal, a loop.
 - **Live:** Claude itself, against fixtures. It checks that the model plans, asks and
@@ -221,7 +225,7 @@ Both fixes are in DECISIONS 28.
 
 ## Weaknesses
 
-- **The live numbers are seven prompt versions old.** The last full live run was planner-v5.
+- **The live numbers are old.** The last full live run was planner-v5.
   None of these features has been through a live run yet, only replay:
   - stops on the way (DECISIONS 32);
   - avoided roads (34);
@@ -230,7 +234,8 @@ Both fixes are in DECISIONS 28.
   - budget (37);
   - the new objectives (38);
   - saved preferences (40);
-  - offering to save one (53).
+  - offering to save one (53);
+  - citing the traveller's notes (57).
 
   Most of them added a field to `draft_plan`, which may cost latency that hasn't been measured. A
   live rerun is the first thing to do when API credit is back.

@@ -10,6 +10,7 @@ import {
   TravelMode,
   type PreferenceKey,
 } from "@hariat/shared";
+import { NoteList } from "@/features/notes/components/NoteList";
 import type { PreferencesState } from "../usePreferences";
 import { lastUsed } from "../lastUsed";
 import "../preferences.css";
@@ -162,6 +163,8 @@ export function PreferencesView({ prefs }: { prefs: PreferencesState }) {
           Delete all preferences
         </button>
       )}
+
+      <NoteList />
     </div>
   );
 }

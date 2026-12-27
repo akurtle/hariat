@@ -1,0 +1,99 @@
+/* The traveller's own notes about places */
+
+.citations {
+  padding: 10px 14px;
+  border-left: 3px solid var(--line);
+  font-size: 14px;
+}
+
+.citations__title {
+  margin: 0 0 4px;
+  color: var(--slate);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.citations__list {
+  margin: 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+
+.citations__date {
+  display: block;
+  color: var(--slate);
+  font-size: 12.5px;
+}
+
+.stop-note {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
+.stop-note__button {
+  margin-left: -10px;
+}
+
+.stop-note__input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  resize: vertical;
+}
+
+.stop-note__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.stop-note__actions .text-button {
+  margin-right: 0;
+}
+
+.stop-note__delete {
+  color: var(--raspberry);
+}
+
+.note-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.note-list__items {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+}
+
+.note-list__item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.note-list__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

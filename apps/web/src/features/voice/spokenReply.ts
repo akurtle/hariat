@@ -34,7 +34,8 @@ export function spokenReply(response: PlanResponse): string {
   if (response.source === "fallback") {
     return "I couldn't plan that. Try again in a moment.";
   }
-  const reply = firstSentences(response.reply);
+  // "[1]" points at a note on the screen.
+  const reply = firstSentences(response.reply.replace(/\s*\[\d+\]/g, ""));
   if (proposal?.status === "pending") {
     const total = proposal.route.durationSeconds + proposal.dwellMinutes * 60;
     const changes = proposal.change ? changeLines(proposal.change).map((l) => `${l}.`) : [];

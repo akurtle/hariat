@@ -1,5 +1,6 @@
 import type { PlanResponse, PlanStep, PreferenceSetting, TripProposal } from "@hariat/shared";
 import type { LocationPermission } from "@/features/location/geolocate";
+import { Citations } from "@/features/notes/components/Citations";
 import { placesToPins } from "@/features/places/pins";
 import { modelName, sourceLabel } from "../sourceLabel";
 import type { OfferState, ProposalState } from "../useChat";
@@ -46,6 +47,7 @@ export function Answer(props: Props) {
   return (
     <div className={`answer${isActive ? "" : " answer--past"}`}>
       <p className="answer__reply">{response.reply}</p>
+      {response.citations && <Citations notes={response.citations} />}
 
       {plan && <PlanSummary plan={plan} collapsed={!!proposal} />}
       {response.preferences && <PreferenceUses uses={response.preferences} />}

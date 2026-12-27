@@ -32,6 +32,7 @@ import {
   createDbRunningTrips,
   createDbTripSaver,
 } from "../src/planner/store";
+import { createDbPlaceNoteStore } from "../src/notes/store";
 import { createDbPreferenceStore } from "../src/preferences/store";
 import { createDbInspectStore } from "../src/inspect/store";
 import type { CaseResult } from "../eval/harness";
@@ -100,7 +101,7 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
     expect(r.rows[0]).toEqual({ u: "hariat_app" });
   });
 
-  it("has all 14 tables", async () => {
+  it("has all 15 tables", async () => {
     const r = await database.db.execute(
       sql`select table_name from information_schema.tables where table_schema = 'public' order by 1`,
     );
@@ -114,6 +115,7 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
       "eval_runs",
       "idempotency_keys",
       "pending_actions",
+      "place_notes",
       "preferences",
       "trip_revisions",
       "trip_stops",
@@ -966,6 +968,40 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
     expect(await store.clear()).toBe(1);
     expect(await store.list()).toEqual([]);
     expect(await other.list()).toHaveLength(1);
+  });
+
+  it("keeps a user's notes about places, one per place, and only theirs", async () => {
+    const [ada, grace] = [await newUser(), await newUser()];
+    const mine = createDbPlaceNoteStore(database.db, ada);
+    const theirs = createDbPlaceNoteStore(database.db, grace);
+
+    await mine.set("cafe-1", { placeName: "Test Café", text: "Quiet" });
+    await mine.set("cafe-1", { placeName: "Test Café", text: "Loud now" });
+    await theirs.set("cafe-1", { placeName: "Test Café", text: "Grace's" });
+    expect(await mine.list()).toMatchObject([
+      { placeId: "cafe-1", text: "Loud now", stale: false },
+    ]);
+    expect(await mine.about(["cafe-1", "cafe-2"])).toHaveLength(1);
+    expect(await mine.about(["cafe-2"])).toEqual([]);
+    expect(await mine.about([])).toEqual([]);
+
+    await database.db.execute(
+      sql`update place_notes set updated_at = now() - interval '400 days' where user_id = ${ada}`,
+    );
+    expect((await mine.list())[0]!.stale).toBe(true);
+
+    expect(await mine.remove("cafe-1")).toBe(true);
+    expect(await mine.remove("cafe-1")).toBe(false);
+    expect(await theirs.list()).toHaveLength(1);
+
+    await database.db.execute(
+      sql`insert into place_notes (user_id, place_id, place_name, text)
+          select ${ada}, 'p' || n, 'Place', 'x' from generate_series(1, 200) n`,
+    );
+    expect(await mine.set("one-more", { placeName: "Place", text: "x" })).toBe("full");
+    expect(await mine.set("p1", { placeName: "Place", text: "y" })).toMatchObject({ text: "y" });
+    expect(await mine.clear()).toBe(200);
+    expect(await theirs.clear()).toBe(1);
   });
 
   it("keeps one user's trips out of another's reach", async () => {

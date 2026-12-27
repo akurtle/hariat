@@ -40,6 +40,34 @@ test.describe("location allowed", () => {
     await expect(app.getByText("Done").first()).toBeVisible();
   });
 
+  test("a note on a saved trip's stop → cited in a later answer → deleted", async ({
+    app,
+    email,
+  }) => {
+    app.on("dialog", (d) => void d.accept());
+    await app.getByRole("button", { name: "Show my location" }).click();
+    await expect(app.getByRole("button", { name: "Show my location again" })).toBeVisible();
+    await say(app, "Avalon Mall");
+    await app.getByRole("button", { name: "Confirm and save" }).click();
+    await createAccount(app, email);
+    await app.getByRole("button", { name: "Open in Trips to start it" }).click();
+    await app.getByRole("button", { name: /To Avalon Mall/ }).click();
+    await app.getByRole("button", { name: "Add a note on Avalon Mall" }).click();
+    await app.getByRole("textbox", { name: "Your note on Avalon Mall" }).fill("Quiet before noon");
+    await app.getByRole("button", { name: "Save note" }).click();
+    await expect(app.getByText("Your note: “Quiet before noon”")).toBeVisible();
+
+    await app.getByRole("tab", { name: "Ask" }).click();
+    await say(app, "Is Avalon Mall quiet?");
+    await expect(app.getByText("Your note says it's quiet before noon [1].")).toBeVisible();
+    const cited = app.getByRole("region", { name: "From your notes" });
+    await expect(cited).toContainText("Avalon Mall: “Quiet before noon”");
+
+    await app.getByRole("tab", { name: "Preferences" }).click();
+    await app.getByRole("button", { name: "Delete the note on Avalon Mall" }).click();
+    await expect(app.getByText("You haven't written any yet.")).toBeVisible();
+  });
+
   test("typing is locked at driving speed, until they say they're a passenger", async ({
     app,
     email,

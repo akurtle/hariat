@@ -65,11 +65,11 @@ flowchart LR
 | Web app     | [apps/web](../apps/web/README.md)                                   | Full-bleed map with a floating chat panel (bottom sheet on phones). Shows answers as lettered pins linked to result rows.                                                 |
 | API         | [apps/api/src](../apps/api/src)                                     | `app.ts` (routes, limits, errors), `server.ts` (wiring from config), `chat/` (parsers, geocoder, handler, traces), `db/` (pool, schema).                                  |
 | Shared      | [packages/shared](../packages/shared/src)                           | Zod schemas and types used by both sides: `ChatRequest`, `ChatResponse`, `LatLng`, `roundLatLng`.                                                                         |
-| Database    | [apps/api/drizzle](../apps/api/drizzle), [db/init](../db/init)      | 14 tables: 13 from the plan, and `ai_usage` (daily token budget, DECISIONS 49). Two roles: `hariat_migrator` runs migrations; the API runs as `hariat_app` and cannot change the schema (proved by `pnpm db:verify` and DB tests). |
+| Database    | [apps/api/drizzle](../apps/api/drizzle), [db/init](../db/init)      | 15 tables: 13 from the plan, `ai_usage` (daily token budget, DECISIONS 49) and `place_notes` (57). Two roles: `hariat_migrator` runs migrations; the API runs as `hariat_app` and cannot change the schema (proved by `pnpm db:verify` and DB tests). |
 | Trips       | [trips/](../apps/api/src/trips), [features/trips](../apps/web/src/features/trips) | `GET/PATCH/DELETE /api/trips…`: saved trips read back from their confirmed plan. The Trips tab lists them, shows one with a live-traffic route, starts it in Google Maps or in trip mode (follows the position, ticks off stops, re-routes every minute and as soon as it detects you've left the route), and deletes it. See DECISIONS 24, 25. |
 | Planner     | [planner/](../apps/api/src/planner)                                 | `POST /api/plan`: Claude writes a typed plan (`draft_plan`, with must/prefer constraints), then fills it with eight more allow-listed tools in a server-side loop; the server validates every call, retries transient failures once, and returns a question, a proposal, or a fallback. `save_trip` only proposes: `POST /api/plan/proposals/:id/confirm` saves. The model is warmed at start-up and the shared prompt is cached (DECISIONS 29). See [One planning turn](#one-planning-turn). |
 | Solver      | [solver/](../apps/api/src/solver), [routing/matrix.ts](../apps/api/src/routing/matrix.ts), [places/google.ts](../apps/api/src/places/google.ts) | `optimize_trip`: a deterministic solver picks the places, optional stops and order that meet the plan's musts at the least cost, on Google Route Matrix times and Google Places opening hours. It explains its choice, or says why nothing fits and what to relax. See DECISIONS 26. |
-| Evaluation  | [apps/api/eval](../apps/api/eval), [docs/TEST_CASES.md](TEST_CASES.md) | 47 planner cases run through the real planner on synthetic fixtures (St. John's places, made-up hours, formula travel times, a fixed clock). Replay uses a scripted model and runs in CI; live (`pnpm eval:live`) uses Claude. Deterministic checks grade both and the results become `docs/TEST_CASES.md`. `pnpm eval:save` copies runs into `eval_runs` and `eval_events`. See DECISIONS 28. |
+| Evaluation  | [apps/api/eval](../apps/api/eval), [docs/TEST_CASES.md](TEST_CASES.md) | 52 planner cases run through the real planner on synthetic fixtures (St. John's places, made-up hours, formula travel times, a fixed clock). Replay uses a scripted model and runs in CI; live (`pnpm eval:live`) uses Claude. Deterministic checks grade both and the results become `docs/TEST_CASES.md`. `pnpm eval:save` copies runs into `eval_runs` and `eval_events`. See DECISIONS 28. |
 | Browser tests | [apps/e2e](../apps/e2e) | Playwright on the built app, the real API and database, and local stand-ins for Claude, Google Routes and Photon (DECISIONS 56). |
 | Trace viewer | [inspect/](../apps/api/src/inspect), [features/inspect](../apps/web/src/features/inspect) | `/traces`: recent planner turns and saved eval runs, read from `GET /api/inspect/…`. Only with `TRACE_VIEWER=on`, never in production (DECISIONS 55). |
 | AI parser   | [chat/parse.ts](../apps/api/src/chat/parse.ts)                      | Claude turns a message into at most 3 search strings and one sentence. Structured output (Zod) and server-side refusal fallback.                                          |
@@ -166,6 +166,9 @@ sequenceDiagram
   the traveller or a tool supplied gets the reply swapped for a safe one (DECISIONS 30).
 - **A standing rule is only offered.** `offer_preference` puts a Save button in the answer; the
   tap sends the same `PUT /api/preferences/:key` as the Preferences tab (DECISIONS 53).
+- **What no tool can check comes from the traveller's own notes.** Code attaches a note to the
+  search result it belongs to; the model cites its id, code checks the id was sent, and the app
+  shows the note under the answer (`/api/place-notes`, DECISIONS 57).
 - **Nothing is saved by the model.** `save_trip` creates a pending proposal (15 minutes). Only
   the user's Confirm writes to the database. Confirm needs an `Idempotency-Key`: a repeat
   with the same key returns the recorded trip, even after a restart, and never saves twice
@@ -238,6 +241,7 @@ the places come from OpenStreetMap.
 | Planner conversation    | Thread in memory           | Session in memory (≤ 1 h idle, ≤ 500 sessions) | Anthropic, or Ollama with `MODEL_PROVIDER=ollama` (messages, tool results with place names and addresses) | Never                                  |
 | Confirmed trip          | Trips tab, while open      | Read from the latest revision's plan | Google Routes (to refresh the route when opened); Google Maps (stop coordinates, only on "Start in Google Maps") | `trips`, `trip_stops`, `trip_revisions`, owned by the signed-in user; deleted for good on Delete |
 | Saved preferences       | Preferences tab, while open | Postgres `preferences`, read at the start of each planner turn | The model (Anthropic or Ollama), as one line of set values with each message | Until deleted in the Preferences tab |
+| Notes on places | Saved trip and Preferences tab, while open | Postgres `place_notes`; a copy in the planner conversation that used it, in memory | The model, only when a search returns that place | Until deleted; the copy goes with the conversation |
 | Map centre              | Rounded to 3 dp (≈110 m)   | Used for the search box      | Photon (as a bounding box)                | Never                                  |
 | Message + last 6        | In memory (page lifetime)  | Passed through               | Anthropic (only when AI is on); Photon gets the search strings | Never                                  |
 | Per-request trace       | —                          | Built from counts and enums  | —                                         | `agent_traces`: outcome, latency, parser source, fallback reason, counts, model, tokens |
@@ -338,7 +342,7 @@ proposal was made for, in the same transaction as the `Idempotency-Key`.
 
 - The cookie holds a random token; `auth_sessions` holds its hash. Each request that needs a user
   looks it up once, and the user id goes from there into the stores and the planner.
-- `createDbTripStore` and `createDbPreferenceStore` are made for one user, so a query can't be
+- `createDbTripStore`, `createDbPreferenceStore` and `createDbPlaceNoteStore` are made for one user, so a query can't be
   written without an owner.
 - Guests can plan, search and route. Saved trips, preferences and Confirm answer 401, and the web
   app shows the sign-in form in that place. A guest's planner session becomes the user's on Confirm.
@@ -358,7 +362,7 @@ The API deletes what is past its date when it starts and every 6 hours
 ## Not built yet
 
 These are in the plan but not in the code. Nothing in the app claims them.
-Capabilities G and H, the rest of C (a real-time voice), and the feeds for F, have design notes in [CAPABILITY_DESIGNS.md](CAPABILITY_DESIGNS.md).
+Capability G, the rest of C (a real-time voice), curated notes for H, and the feeds for F, have design notes in [CAPABILITY_DESIGNS.md](CAPABILITY_DESIGNS.md).
 
 - **Planner gaps:** a saved trip can be changed only while it's under way. The reply's numeric check matches
   numbers, not meaning (DECISIONS 30). Steps are streamed, but the reply text isn't streamed
@@ -371,7 +375,7 @@ Capabilities G and H, the rest of C (a real-time voice), and the feeds for F, ha
   progress isn't saved (a reload loses
   which stops were reached).
 - **Evaluation gaps:** the eval covers the planner only. Browser tests
-  (`pnpm e2e`, DECISIONS 56) cover six journeys with stand-ins for the outside services, not the map itself; live runs are one sample per case; reply checks are
+  (`pnpm e2e`, DECISIONS 56) cover seven journeys with stand-ins for the outside services, not the map itself; live runs are one sample per case; reply checks are
   patterns, not a judge. See DECISIONS 28.
 - **Retention runs only while the API does** (DECISIONS 47): the purge job is a timer inside the API process, not a
   separate scheduler.

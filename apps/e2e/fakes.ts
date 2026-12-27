@@ -127,6 +127,20 @@ const SCRIPTS: [RegExp, ((m: Msg[]) => Block[])[]][] = [
       (m) => [trip("To Avalon Mall", ["here", refOf(m, "Avalon Mall")])],
     ],
   ],
+  [
+    /^is avalon mall quiet/i,
+    [
+      () => [draftPlan([here, to("Avalon Mall")]), geocode("s2", "Avalon Mall")],
+      // Cites the note only if the app sent it with the search result.
+      (m) => [
+        text(
+          JSON.stringify(m).includes("Quiet before noon")
+            ? "Your note says it's quiet before noon [n1]."
+            : "You have no note on it.",
+        ),
+      ],
+    ],
+  ],
   [/^take me to signal hill/i, [() => [ask("Where are you starting from?", [], true)]]],
   [
     /^from the rooms/i,

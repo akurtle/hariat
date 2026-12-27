@@ -19,6 +19,7 @@ import {
   type ConstraintCheck,
   type DraftSlot,
   type LatLng,
+  type PlaceNote,
   type PlanClarification,
   type PlanInfeasible,
   type PlanPlace,
@@ -40,6 +41,7 @@ import { infeasibleOf, nextClock, reasonsFor, solutionOf } from "../solver/expla
 import { requirementsOf } from "../solver/requirements";
 import { evaluate, solve, type SolveInput, type SolverStop } from "../solver/solve";
 import { changeOf } from "./change";
+import { noteForModel, noteSeen } from "./notes";
 import type { PlannerSession, SessionPlan } from "./session";
 
 // ---------------------------------------------------------------------------
@@ -103,6 +105,8 @@ export interface ToolContext {
   utcOffsetMinutes: number;
   /** What the traveller has saved already, so it isn't offered again. */
   preferences?: PreferenceSetting[];
+  /** The traveller's own notes about these places. Absent for a guest. */
+  notesAbout?: (placeIds: string[]) => Promise<PlaceNote[]>;
   /** Longest wait for a stop to open that still counts as a plan. */
   maxWaitMinutes: number;
   /** Places compared per category stop. */
@@ -153,6 +157,24 @@ const forModel = (p: PlanPlace) => ({
   ref: p.ref,
   untrusted_text: { name: p.name, address: p.address },
 });
+
+/** Search results for the model, each with the traveller's own note about it, if any. */
+async function placesForModel(ctx: ToolContext, places: PlanPlace[]) {
+  // Without the notes the search still counts: they're a convenience.
+  const notes = await (
+    ctx.notesAbout?.(places.map((p) => p.providerId)) ?? Promise.resolve([])
+  ).catch((err: unknown) => {
+    console.warn(`place notes unavailable (${(err as Error).name})`);
+    return [] as PlaceNote[];
+  });
+  return places.map((p) => {
+    const note = notes.find((n) => n.placeId === p.providerId);
+    return {
+      ...forModel(p),
+      ...(note && { traveller_note: noteForModel(noteSeen(ctx.session, note)) }),
+    };
+  });
+}
 
 async function geocodeOrFail(
   ctx: ToolContext,
@@ -760,7 +782,7 @@ const geocodePlace: ToolSpec<{ slot: string; query: string }> = {
     const places = found.map((p) => ctx.session.registry.add(p));
     addCandidates(plan, slot, places);
     return {
-      content: { slot, matches: places.map(forModel) },
+      content: { slot, matches: await placesForModel(ctx, places) },
       detail: `${places.length} match${places.length === 1 ? "" : "es"}`,
     };
   },
@@ -835,7 +857,7 @@ const searchNearby: ToolSpec<{
       const places = found.map((p) => ctx.session.registry.add(p));
       addCandidates(plan, slot, places);
       return {
-        content: { slot, near: near_ref ?? "map view", places: places.map(forModel) },
+        content: { slot, near: near_ref ?? "map view", places: await placesForModel(ctx, places) },
         detail: `${places.length} place${places.length === 1 ? "" : "s"}`,
       };
     }
@@ -881,7 +903,7 @@ const searchNearby: ToolSpec<{
       content: {
         slot,
         near: { on_the_way: { from: ends[0], to: ends[1] }, along },
-        places: places.map(forModel),
+        places: await placesForModel(ctx, places),
       },
       detail: `${places.length} place${places.length === 1 ? "" : "s"} on the way`,
     };

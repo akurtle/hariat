@@ -14,6 +14,7 @@ import { createRouteWatch } from "./disruptions/watch";
 import { createDbInspectStore } from "./inspect/store";
 import { purgeExpired, schedulePurge } from "./jobs/purge";
 import { createAnthropicModel, warmUpModel } from "./planner/model";
+import { createDbPlaceNoteStore } from "./notes/store";
 import { createDbPreferenceStore } from "./preferences/store";
 import { createOllamaModel, warmUpOllama, type OllamaModelOptions } from "./planner/ollama";
 import { plannerOptions } from "./planner/options";
@@ -124,6 +125,7 @@ const ollama: OllamaModelOptions = {
 };
 
 const preferences = (userId: string) => createDbPreferenceStore(database.db, userId);
+const placeNotes = (userId: string) => createDbPlaceNoteStore(database.db, userId);
 const sessionMs = config.AUTH_SESSION_DAYS * 24 * 60 * 60_000;
 
 /** The shared account, looked up once (DEMO_USER=on). */
@@ -165,6 +167,7 @@ const planner = createPlanner({
         : undefined,
   loadPreferences: async (userId) => (userId ? preferences(userId).list() : []),
   preferencesUsed: (userId, keys) => preferences(userId).used(keys),
+  notesAbout: async (userId, ids) => (userId ? placeNotes(userId).about(ids) : []),
   sessions: new SessionStore({
     ttlMs: config.PLAN_SESSION_TTL_MS,
     maxSessions: config.PLAN_MAX_SESSIONS,
@@ -207,6 +210,7 @@ const app = createApp({
   trips: (userId) => createDbTripStore(database.db, userId, { listLimit: config.TRIPS_LIST_LIMIT }),
   tripsRateLimit: { windowMs: config.TRIPS_RATE_WINDOW_MS, limit: config.TRIPS_RATE_LIMIT },
   preferences,
+  placeNotes,
   preferencesRateLimit: {
     windowMs: config.PREFERENCES_RATE_WINDOW_MS,
     limit: config.PREFERENCES_RATE_LIMIT,

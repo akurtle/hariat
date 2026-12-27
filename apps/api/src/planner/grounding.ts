@@ -297,6 +297,8 @@ export function addData(ev: Evidence, data: unknown, utcOffsetMinutes: number, k
     const place = key === "untrusted_text" || ("name" in data && "address" in data);
     if (place) addPlaceText(ev, data as Record<string, unknown>);
     for (const [k, v] of Object.entries(data)) {
+      // A note proves a number only when the reply cites it (see the caller).
+      if (k === "traveller_note") continue;
       if (place && (k === "name" || k === "address")) continue;
       if (priced && typeof v === "number" && /^(?:low|high|amount)$/.test(k)) ev.money.push(v);
       else addData(ev, v, utcOffsetMinutes, k);

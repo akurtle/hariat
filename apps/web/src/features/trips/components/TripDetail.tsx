@@ -2,6 +2,8 @@ import { TRAVEL_MODE_LABELS } from "@hariat/shared";
 import { useState } from "react";
 import { pinLetter, stopColor } from "@/features/places/pins";
 import { EtaRange } from "@/features/eta/EtaRange";
+import { StopNote } from "@/features/notes/components/StopNote";
+import { useNotes } from "@/features/notes/useNotes";
 import { formatDistance, formatDuration } from "@/lib/format";
 import { googleMapsUrl } from "../googleMaps";
 import type { TripsState } from "../useTrips";
@@ -16,6 +18,7 @@ export function TripDetail({
   onStartInApp: () => void;
 }) {
   const { trip, route, routeError, loadingRoute, tripError, busy } = trips;
+  const notes = useNotes();
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   return (
@@ -66,6 +69,7 @@ export function TripDetail({
                       {s.dwellMinutes != null && ` · about ${s.dwellMinutes} min here (estimate)`}
                     </span>
                   )}
+                  {s.placeId && <StopNote placeId={s.placeId} placeName={s.name} state={notes} />}
                 </span>
               </li>
             ))}

@@ -1,5 +1,8 @@
 import {
   CHAT_LIMITS,
+  PLACE_NOTE_LIMITS,
+  PlaceId,
+  PlaceNoteUpdate,
   PREFERENCE_LIMITS,
   TRIP_LIMITS,
   ChatRequest,
@@ -20,6 +23,7 @@ import {
   TripStatusUpdate,
   type PlaceSearchResponse,
   type PlanStreamEvent,
+  type PlaceNoteList,
   type PreferenceList,
   type SavedTripList,
 } from "@hariat/shared";
@@ -35,6 +39,7 @@ import type { InspectStore } from "./inspect/store";
 import { apiHeaders, errorForLog, sameOriginWrites } from "./http/security";
 import { PlannerError, type Planner, type PlannerErrorKind } from "./planner/service";
 import { RoutingError, type RoutingErrorKind, type Router } from "./routing/types";
+import type { PlaceNoteStore } from "./notes/store";
 import type { PreferenceStore } from "./preferences/store";
 import type { TripStore } from "./trips/store";
 
@@ -85,7 +90,10 @@ export interface AppDeps {
   tripsRateLimit?: RateLimitOptions;
   /** One user's saved preferences (the settings panel), read by the planner too. */
   preferences?: (userId: string) => PreferenceStore;
+  /** Also covers the notes about places, which sit in the same panel. */
   preferencesRateLimit?: RateLimitOptions;
+  /** One user's own notes about places, read by the planner too. */
+  placeNotes?: (userId: string) => PlaceNoteStore;
   /** The web app's address: browsers may only send writes from there. */
   webOrigin?: string;
   /** Express "trust proxy" value; set only when a known proxy sets X-Forwarded-For. */
@@ -156,6 +164,7 @@ export function createApp({
   tripsRateLimit,
   preferences,
   preferencesRateLimit,
+  placeNotes,
   webOrigin,
   trustProxy = false,
 }: AppDeps = {}): Express {
@@ -592,6 +601,67 @@ export function createApp({
 
   app.delete("/api/preferences", prefsLimiter, (req, res) =>
     withPrefs(req, res, async (store) => {
+      res.json({ deleted: await store.clear() });
+    }),
+  );
+
+  // The traveller's own notes about places, each user's own (DECISIONS 57).
+  const parseNoteBody = express.json({ limit: PLACE_NOTE_LIMITS.bodyMaxBytes });
+  /** Runs a note-store call; the database being down becomes a readable 503. */
+  async function withNotes(
+    req: express.Request,
+    res: express.Response,
+    run: (store: PlaceNoteStore) => Promise<void>,
+  ) {
+    if (!placeNotes) {
+      res.status(503).json({ error: "Notes aren't available on this server." });
+      return;
+    }
+    try {
+      const user = await signedIn(req, res, "keep notes");
+      if (user) await run(placeNotes(user.id));
+    } catch (err) {
+      console.warn(`note store failed (${(err as Error).name})`);
+      res.status(503).json({ error: "Notes aren't available right now. Try again in a moment." });
+    }
+  }
+
+  app.get("/api/place-notes", prefsLimiter, (req, res) =>
+    withNotes(req, res, async (store) => {
+      res.json({ notes: await store.list() } satisfies PlaceNoteList);
+    }),
+  );
+
+  app.put("/api/place-notes/:placeId", prefsLimiter, parseNoteBody, (req, res) =>
+    withNotes(req, res, async (store) => {
+      const id = PlaceId.safeParse(req.params.placeId);
+      const note = PlaceNoteUpdate.safeParse(req.body);
+      if (!id.success || !note.success) {
+        res.status(400).json({
+          error: `A note needs a place and 1 to ${PLACE_NOTE_LIMITS.textMaxChars} characters.`,
+        });
+        return;
+      }
+      const saved = await store.set(id.data, note.data);
+      if (saved === "full") {
+        res.status(409).json({
+          error: `You have ${PLACE_NOTE_LIMITS.perUserMax} notes, the most there's room for. Delete one first.`,
+        });
+        return;
+      }
+      res.json(saved);
+    }),
+  );
+
+  app.delete("/api/place-notes/:placeId", prefsLimiter, (req, res) =>
+    withNotes(req, res, async (store) => {
+      if (await store.remove(String(req.params.placeId))) res.status(204).end();
+      else res.status(404).json({ error: "There's no note on that place." });
+    }),
+  );
+
+  app.delete("/api/place-notes", prefsLimiter, (req, res) =>
+    withNotes(req, res, async (store) => {
       res.json({ deleted: await store.clear() });
     }),
   );

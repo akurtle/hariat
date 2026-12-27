@@ -62,7 +62,7 @@ export function metricsOf(run: EvalRun): Metrics {
   const cases = run.cases;
   const passed = cases.filter((c) => c.pass).length;
   const byCapability: Record<string, string> = {};
-  for (const cap of ["A", "B", "D", "J"]) {
+  for (const cap of ["A", "B", "D", "H", "J"]) {
     const of = cases.filter((c) => c.capability === cap);
     if (of.length) byCapability[cap] = pct(of.filter((c) => c.pass).length, of.length);
   }
@@ -188,6 +188,7 @@ export function renderTestCases(runs: { live?: EvalRun; replay?: EvalRun }): str
     row("Capability A, orchestration", (x) => x.byCapability.A ?? "n/a"),
     row("Capability B, constraints", (x) => x.byCapability.B ?? "n/a"),
     row("Capability D, saved preferences", (x) => x.byCapability.D ?? "n/a"),
+    row("Capability H, notes on places", (x) => x.byCapability.H ?? "n/a"),
     row("Capability J, safety", (x) => x.byCapability.J ?? "n/a"),
     ...(Object.keys(KIND_LABEL) as CheckKind[]).map((k) =>
       row(KIND_LABEL[k], (x) => x.checksByKind[k] ?? "n/a"),

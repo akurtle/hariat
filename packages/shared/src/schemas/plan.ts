@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { NoteCitation } from "./placeNotes";
 import type { EtaForecast } from "../eta/forecast";
 import type { FallbackReason, PlaceHours } from "./chat";
 import { CHAT_LIMITS, EV_CONNECTORS, FUEL_TYPES } from "./chat";
@@ -506,6 +507,8 @@ export interface PlanResponse {
    * `PUT /api/preferences/:key`.
    */
   offeredPreferences?: PreferenceSetting[];
+  /** The traveller's own notes behind this answer. "[1]" in the reply is the first. */
+  citations?: NoteCitation[];
 }
 
 export interface ConfirmResponse {
