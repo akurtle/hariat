@@ -162,7 +162,7 @@ function results(messages: Msg[]) {
 function refOf(messages: Msg[], name: string): string {
   for (const { body } of results(messages)) {
     for (const p of [...(body.matches ?? []), ...(body.places ?? [])]) {
-      if (p.name === name) return p.ref;
+      if (p.untrusted_text.name === name) return p.ref;
     }
   }
   throw new Error(`no ref for ${name}`);
@@ -1240,7 +1240,7 @@ describe("planner: searching on the way", () => {
       on_the_way: { from: "here", to: expect.any(String) },
       along: "route",
     });
-    expect(search.places[0].name).toBe("Jumping Bean");
+    expect(search.places[0].untrusted_text.name).toBe("Jumping Bean");
     expect(res.steps.find((s) => s.name === "search_nearby_places")?.detail).toBe(
       "1 place on the way",
     );

@@ -9,6 +9,9 @@
  * travel time, a deadline minus the arrival). A number that matches nothing is
  * treated as made up, and the caller replaces the reply.
  *
+ * Numbers inside a place's name or address are not evidence: a listing called "Only 5 min
+ * away!" can't vouch for a travel time (DECISIONS 46).
+ *
  * Bare numbers ("2 stops", "100 Water Street") are not checked: without a unit
  * there is no claim to verify.
  */
@@ -35,6 +38,8 @@ export interface Evidence {
   clocks: number[];
   money: number[];
   percent: number[];
+  /** Names and addresses seen so far: text from outside, whose numbers prove nothing. */
+  placeText: string[];
 }
 
 export const emptyEvidence = (): Evidence => ({
@@ -43,6 +48,7 @@ export const emptyEvidence = (): Evidence => ({
   clocks: [],
   money: [],
   percent: [],
+  placeText: [],
 });
 
 const NUMBER = String.raw`\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?`;
@@ -246,8 +252,18 @@ function add(ev: Evidence, q: Pick<Quantity, "unit" | "value" | "max" | "alt">) 
 
 /** Adds the numbers in a piece of text: a message, or a string inside a tool result. */
 export function addText(ev: Evidence, text: string, fromTraveller = false) {
-  for (const q of extractQuantities(text)) add(ev, q);
-  if (fromTraveller) ev.clocks.push(...looseClocks(text));
+  // A place's name turns up in other text too: the solver's reasons, a tapped option.
+  const own = ev.placeText.reduce((t, name) => t.replaceAll(name, " "), text);
+  for (const q of extractQuantities(own)) add(ev, q);
+  if (fromTraveller) ev.clocks.push(...looseClocks(own));
+}
+
+/** Notes a place's name and address. Longest first, so "A, B Street" goes before "A". */
+function addPlaceText(ev: Evidence, place: Record<string, unknown>) {
+  for (const t of [place.name, place.address]) {
+    if (typeof t === "string" && t.trim() && !ev.placeText.includes(t)) ev.placeText.push(t);
+  }
+  ev.placeText.sort((a, b) => b.length - a.length);
 }
 
 const minuteOfDay = (ms: number, utcOffsetMinutes: number) =>
@@ -274,7 +290,11 @@ export function addData(ev: Evidence, data: unknown, utcOffsetMinutes: number, k
     for (const item of data) addData(ev, item, utcOffsetMinutes, key);
   } else if (data && typeof data === "object") {
     const priced = "currency" in data;
+    // A place, as the model was sent it or as a stop on the card.
+    const place = key === "untrusted_text" || ("name" in data && "address" in data);
+    if (place) addPlaceText(ev, data as Record<string, unknown>);
     for (const [k, v] of Object.entries(data)) {
+      if (place && (k === "name" || k === "address")) continue;
       if (priced && typeof v === "number" && /^(?:low|high|amount)$/.test(k)) ev.money.push(v);
       else addData(ev, v, utcOffsetMinutes, k);
     }

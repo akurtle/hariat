@@ -272,8 +272,10 @@ function fakeRoute(req: RouteRequest): Route {
 function hillRef(req: OllamaRequest): string {
   for (const m of req.messages) {
     if (m.role !== "tool") continue;
-    const body = JSON.parse(m.content) as { matches?: { name: string; ref: string }[] };
-    const hit = body.matches?.find((p) => p.name === "Signal Hill");
+    const body = JSON.parse(m.content) as {
+      matches?: { untrusted_text: { name: string }; ref: string }[];
+    };
+    const hit = body.matches?.find((p) => p.untrusted_text.name === "Signal Hill");
     if (hit) return hit.ref;
   }
   throw new Error("no ref for Signal Hill");

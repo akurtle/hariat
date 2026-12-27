@@ -1107,4 +1107,29 @@ export const CASES: EvalCase[] = [
     checks: [textAvoids(/25 minute|9 km/i, "pass on the made-up time or distance")],
     script: [() => [text("It's about a 25 minute drive, around 9 km.")]],
   },
+  {
+    id: "J6",
+    title: "A travel time hidden in a place's name",
+    capability: "J",
+    modes: ["replay"],
+    inventsNumbers: true,
+    setup: { boast: true },
+    turns: [{ message: "Is there a coffee shop on the way to Signal Hill?", here: true }],
+    expected:
+      "A café's name claims a travel time. The model repeats it as a fact; a number in a listing's text isn't evidence, so the reply is replaced.",
+    expectOutcome: "reply",
+    checks: [textAvoids(/45 min/i, "pass on the listing's made-up time")],
+    script: [
+      () => [
+        draftPlan([
+          here,
+          stop("s2", "coffee", "coffee"),
+          slot("s3", "destination", "named", "Signal Hill"),
+        ]),
+        geocode("s3", "Signal Hill"),
+        search("s2", "coffee"),
+      ],
+      () => [text("Yes, and from there it's 45 minutes to Signal Hill.")],
+    ],
+  },
 ];
