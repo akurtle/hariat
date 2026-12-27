@@ -10,19 +10,20 @@ Built for the Hariat Technologies Associate AI Engineer assessment (see [Status]
 
 ## What's real and what isn't
 
-| Part                                                 | Status                                                                                                                                                                                      |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Places and addresses                                 | **Real**: live OpenStreetMap data from the public Photon geocoder. The planner can use **Google Places** instead (`PLACES_PROVIDER=google`), which adds opening hours.                      |
-| Map                                                  | **Real**: OpenFreeMap vector tiles.                                                                                                                                                         |
-| Trip planning                                        | **Claude** (`claude-opus-5-5`) with `MODEL_PROVIDER=anthropic`, or a local **Ollama** model with `MODEL_PROVIDER=ollama`, calling eight server tools. Otherwise, the Directions form opens. |
-| Stop durations                                       | **Estimates** from a fixed table (coffee 15 min, fuel 10 min, …), labelled as estimates.                                                                                                    |
-| Arrival range                                        | **Prototype on simulated data**, and labelled so wherever it shows: a spread around Google's time, not trained on real trips.                                                               |
-| Disruptions                                          | Traffic build-up is **real** (Google's times). Road closures are **simulated**, off by default and labelled on the card. No live closure or weather feed is connected.                      |
-| Saved trips                                          | **Real** rows in Postgres, listed in the **Trips** tab, each belonging to the account that saved it.                                                                                        |
-| Starting a trip                                      | **Google Maps** (real turn-by-turn), or **trip mode** in the app: real position and live re-routing, but arrival is judged by a 75 m radius and there's no voice guidance.                  |
-| Your location                                        | **Real**, from the browser, after you tap the locate button or **Use my location**. Used without asking only if you allowed it before and a trip needs a start.                             |
-| Routes, travel times, traffic                        | **Real** from the Google Routes API when `ROUTING_PROVIDER=google` (traffic-aware when driving), drawn on the map from the Directions tab. Off by default.                                  |
-| Constraints (deadline, detour, opening hours, order) | **Computed** by a deterministic solver on Google Route Matrix times; Claude only reads them from your message. Traffic is a snapshot at departure.                                          |
+| Part                                                 | Status                                                                                                                                                                                     |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Places and addresses                                 | **Real**: live OpenStreetMap data from the public Photon geocoder. The planner can use **Google Places** instead (`PLACES_PROVIDER=google`), which adds opening hours.                     |
+| Map                                                  | **Real**: OpenFreeMap vector tiles.                                                                                                                                                        |
+| Trip planning                                        | **Claude** (`claude-opus-5-5`) with `MODEL_PROVIDER=anthropic`, or a local **Ollama** model with `MODEL_PROVIDER=ollama`, calling nine server tools. Otherwise, the Directions form opens. |
+| Stop durations                                       | **Estimates** from a fixed table (coffee 15 min, fuel 10 min, …), labelled as estimates.                                                                                                   |
+| Arrival range                                        | **Prototype on simulated data**, and labelled so wherever it shows: a spread around Google's time, not trained on real trips.                                                              |
+| Disruptions                                          | Traffic build-up is **real** (Google's times). Road closures are **simulated**, off by default and labelled on the card. No live closure or weather feed is connected.                     |
+| Saved trips                                          | **Real** rows in Postgres, listed in the **Trips** tab, each belonging to the account that saved it.                                                                                       |
+| Starting a trip                                      | **Google Maps** (real turn-by-turn), or **trip mode** in the app: real position and live re-routing, but arrival is judged by a 75 m radius and there's no voice guidance.                 |
+| Voice                                                | **Prototype**: push-to-talk with the browser's own speech service (Chrome sends the audio to Google). Tested with a stand-in for that service, not yet with a real microphone.             |
+| Your location                                        | **Real**, from the browser, after you tap the locate button or **Use my location**. Used without asking only if you allowed it before and a trip needs a start.                            |
+| Routes, travel times, traffic                        | **Real** from the Google Routes API when `ROUTING_PROVIDER=google` (traffic-aware when driving), drawn on the map from the Directions tab. Off by default.                                 |
+| Constraints (deadline, detour, opening hours, order) | **Computed** by a deterministic solver on Google Route Matrix times; Claude only reads them from your message. Traffic is a snapshot at departure.                                         |
 
 The app makes no claims about live traffic, predictive accuracy, safety or production
 readiness.
@@ -169,7 +170,11 @@ saved, nothing is learned from your trips, and **Delete all preferences** remove
 More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams, trust boundaries, data flow),
 [docs/AI_DESIGN.md](docs/AI_DESIGN.md) (the model, its settings, prompt, latency, cost and
 weaknesses) and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
-The capabilities not built (C, G and H: voice, photos, local
+To **talk instead of type**, tap the microphone next to the message box (Chrome, Edge or Safari).
+The answer is read out, and after a trip is read you can say "confirm" or "cancel". In trip mode,
+typing is locked above 10 km/h unless you say you're a passenger.
+
+The capabilities not built (G and H: photos, local
 knowledge) have design notes in [docs/CAPABILITY_DESIGNS.md](docs/CAPABILITY_DESIGNS.md).
 
 ## Acceptance scenarios
@@ -291,11 +296,11 @@ Idempotency-Key, a check that the reply's numbers came from the tools, fallback 
 Directions form), saved preferences the planner applies and reports (capability D: a
 settings tab, applied unless the message says otherwise, delete one or all), saved trips (list, live-traffic route, Start in Google Maps, trip mode,
 delete), accounts with sign-in, an arrival range (capability E: a prototype on simulated data),
-disruption alerts in trip mode with a way round (capability F: Google's traffic or simulated closures), the manual Directions form with routes and ETAs on the map, Google Routes,
+disruption alerts in trip mode with a way round (capability F: Google's traffic or simulated closures), push-to-talk voice with a typing lock while driving (capability C: a prototype), the manual Directions form with routes and ETAs on the map, Google Routes,
 place search, location on request, Postgres with least-privilege roles, per-step traces,
 an evaluation of 47 planner cases (replay in CI; live with Claude, the last full run passed 20
 of 20 with every turn within 10 s, before the later cases were added; see
-[docs/TEST_CASES.md](docs/TEST_CASES.md)), 545 tests (523 unit, 22 against Postgres).
+[docs/TEST_CASES.md](docs/TEST_CASES.md)), 561 tests (539 unit, 22 against Postgres).
 
 Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the rest of the constraints (energy use,
 scenic), Playwright tests of the web app, and the gaps listed

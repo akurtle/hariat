@@ -53,6 +53,8 @@ export interface ChatState {
   /** The active proposal's routes, for the map: the chosen one bold. */
   routes: MapRoute[];
   proposalState: (id: string) => ProposalState;
+  /** The proposal on the map, while it waits for Confirm or Reject. */
+  waiting: TripProposal | null;
   /** The route chosen for a proposal: 0 is the recommended one. */
   routeChoice: (proposalId: string) => number;
   /** Chooses a route for a proposal, and puts that answer on the map. */
@@ -60,12 +62,14 @@ export interface ChatState {
   /** Chooses a route of the proposal on the map (one tapped there). */
   chooseMapRoute: (index: number) => void;
   setInput: (value: string) => void;
-  send: (text: string) => Promise<void>;
+  /** Resolves with the answer; null if there was none (an error, or cancelled). */
+  send: (text: string) => Promise<PlanResponse | null>;
   /** Asks for the location (the browser's prompt, if needed) and carries on from it. */
-  shareLocation: () => Promise<void>;
+  shareLocation: () => Promise<PlanResponse | null>;
   select: (turnId: string, pinKey: string) => void;
-  confirm: (proposal: TripProposal) => Promise<void>;
-  reject: (proposal: TripProposal) => Promise<void>;
+  /** Both resolve with whether it worked. */
+  confirm: (proposal: TripProposal) => Promise<boolean>;
+  reject: (proposal: TripProposal) => Promise<boolean>;
   offerState: (turnId: string, key: PreferenceKey) => OfferState;
   /** Saves a preference the planner offered, exactly as the Preferences tab does. */
   savePreference: (turnId: string, setting: PreferenceSetting) => Promise<void>;
@@ -149,16 +153,16 @@ export function useChat(
    * Sends a message. `here` is passed in when the location was just found, because
    * getHere only sees it after the next render.
    */
-  async function post(text: string, here: LatLng | null) {
+  async function post(text: string, here: LatLng | null): Promise<PlanResponse | null> {
     setTurns((t) => [...t, { id: newId(), role: "user", text }]);
     setInput("");
     setPending(true);
     setEvents([]);
     const controller = new AbortController();
     inFlight.current = controller;
-    let askLocation = false;
+    let response: PlanResponse;
     try {
-      const response = await sendPlan(
+      response = await sendPlan(
         {
           message: text,
           sessionId: sessionId.current,
@@ -176,11 +180,11 @@ export function useChat(
       setTurns((t) => [...t, { id, role: "assistant", response }]);
       setActiveId(id);
       setSelectedKey(null);
-      askLocation = response.askLocation === true;
     } catch (err) {
-      if (isAbort(err)) return; // cancelled on purpose: the thread was cleared
+      if (isAbort(err)) return null; // cancelled on purpose: the thread was cleared
       setTurns((t) => [...t, { id: newId(), role: "error", text: (err as Error).message }]);
       setInput(text); // keep what they typed so they can retry
+      return null;
     } finally {
       if (inFlight.current === controller) {
         inFlight.current = null;
@@ -188,29 +192,29 @@ export function useChat(
         setEvents([]);
       }
     }
-    if (!askLocation) return;
+    if (!response.askLocation) return response;
     // The planner needs a starting point. Use the location without asking only if the
     // traveller already allowed it; otherwise wait for them to press "Use my location"
     // (the browser prompts then), and if they blocked it, don't ask at all.
     const access = await locationPermission();
     setLocationAccess(access);
-    if (access === "granted") await shareLocation();
+    return access === "granted" ? ((await shareLocation()) ?? response) : response;
   }
 
   const send = (text: string) => post(text, getHere());
 
-  async function shareLocation() {
+  async function shareLocation(): Promise<PlanResponse | null> {
     setLocating(true);
     const here = await locate();
     setLocating(false);
     if (here) {
       setLocationAccess("granted");
-      await post(START_HERE, here);
-      return;
+      return post(START_HERE, here);
     }
     // Refused at the prompt, or not found: useLocation shows why. Check again, so a
     // refusal hides the button and they're told to type a start.
     setLocationAccess(await locationPermission());
+    return null;
   }
 
   /** Replaces a proposal everywhere it appears in the thread (its status changed). */
@@ -231,13 +235,13 @@ export function useChat(
 
   async function resolve(proposal: TripProposal, action: "confirm" | "reject") {
     const session = sessionId.current;
-    if (!session) return;
+    if (!session) return false;
     if (action === "confirm" && proposal.change && proposal.change.next !== changing?.next) {
       // The plan starts before the stop just reached: it would send them back to it.
       const error =
         "You've reached a stop since this was planned. Ask again and I'll plan from where you are.";
       setProposals((p) => ({ ...p, [proposal.id]: { ...IDLE, error } }));
-      return;
+      return false;
     }
     setProposals((p) => ({ ...p, [proposal.id]: { ...IDLE, busy: true } }));
     try {
@@ -264,8 +268,10 @@ export function useChat(
         updateProposal(await rejectProposal(proposal.id, { sessionId: session }));
         setProposals((p) => ({ ...p, [proposal.id]: IDLE }));
       }
+      return true;
     } catch (err) {
       setProposals((p) => ({ ...p, [proposal.id]: { ...IDLE, error: (err as Error).message } }));
+      return false;
     }
   }
 
@@ -314,6 +320,7 @@ export function useChat(
     pins,
     routes,
     proposalState: (id) => proposals[id] ?? IDLE,
+    waiting: activeProposal?.status === "pending" ? activeProposal : null,
     routeChoice,
     chooseRoute,
     chooseMapRoute: (index) => {

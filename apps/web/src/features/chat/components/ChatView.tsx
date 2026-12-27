@@ -1,4 +1,8 @@
 import { useEffect, useRef } from "react";
+import { DrivingLock } from "@/features/voice/components/DrivingLock";
+import { VoiceNotice } from "@/features/voice/components/VoiceNotice";
+import type { Driving } from "@/features/voice/useDriving";
+import type { Voice } from "@/features/voice/useVoice";
 import type { ChatState } from "../useChat";
 import { Answer } from "./Answer";
 import { Composer } from "./Composer";
@@ -14,10 +18,12 @@ interface Props {
   onOpenTrips: () => void;
   /** Set while the conversation changes a trip under way: its title and the next stop. */
   changing?: { title: string; nextStop: string } | null;
+  voice: Voice;
+  driving: Driving;
 }
 
 /** The planner conversation: thread of messages and answers, then the message box. */
-export function ChatView({ chat, onPrefill, onOpenTrips, changing }: Props) {
+export function ChatView({ chat, onPrefill, onOpenTrips, changing, voice, driving }: Props) {
   const { turns, pending } = chat;
   const threadRef = useRef<HTMLDivElement>(null);
 
@@ -55,7 +61,7 @@ export function ChatView({ chat, onPrefill, onOpenTrips, changing }: Props) {
               as it is until you confirm.
             </p>
           ) : (
-            <Welcome onPick={chat.send} />
+            <Welcome onPick={(text) => void chat.send(text)} />
           )
         ) : (
           turns.map((turn) => {
@@ -102,13 +108,19 @@ export function ChatView({ chat, onPrefill, onOpenTrips, changing }: Props) {
         {pending && <TypingIndicator progress={chat.progress} />}
       </div>
 
-      <Composer
-        placeholder={changing ? "Change this trip…" : "Plan a trip…"}
-        value={chat.input}
-        disabled={pending}
-        onChange={chat.setInput}
-        onSubmit={chat.send}
-      />
+      <VoiceNotice voice={voice} />
+      {driving.locked ? (
+        <DrivingLock voice={voice} pending={pending} onPassenger={driving.imPassenger} />
+      ) : (
+        <Composer
+          placeholder={changing ? "Change this trip…" : "Plan a trip…"}
+          value={chat.input}
+          disabled={pending}
+          onChange={chat.setInput}
+          onSubmit={(text) => void chat.send(text)}
+          voice={voice}
+        />
+      )}
     </div>
   );
 }

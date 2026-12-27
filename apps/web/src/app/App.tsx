@@ -13,6 +13,9 @@ import { useDirections } from "@/features/directions/useDirections";
 import { LocateButton } from "@/features/location/components/LocateButton";
 import { LocationNotice } from "@/features/location/components/LocationNotice";
 import { useLocation } from "@/features/location/useLocation";
+import { DrivingLock } from "@/features/voice/components/DrivingLock";
+import { useDriving } from "@/features/voice/useDriving";
+import { useVoice } from "@/features/voice/useVoice";
 import { MapView } from "@/features/map/components/MapView";
 import { PreferencesView } from "@/features/preferences/components/PreferencesView";
 import { usePreferences } from "@/features/preferences/usePreferences";
@@ -78,6 +81,17 @@ export function App() {
     changing,
     () => void trips.reloadTrip(),
   );
+  const voice = useVoice({
+    send: (text) => {
+      setView("ask"); // the answer shows there
+      return chat.send(text);
+    },
+    confirm: chat.confirm,
+    reject: chat.reject,
+    waiting: () => chat.waiting,
+    signedIn,
+  });
+  const driving = useDriving(running ? position : null, drive.position ? null : location.accuracyM);
   const { stopWatching } = location;
   const { clear: clearChat } = chat;
   const { reset: resetTrips } = trips;
@@ -196,6 +210,8 @@ export function App() {
                 drive.stop();
               }}
             />
+          ) : onDirections && driving.locked ? (
+            <DrivingLock voice={voice} pending={chat.pending} onPassenger={driving.imPassenger} />
           ) : onDirections ? (
             <DirectionsView
               directions={directions}
@@ -209,6 +225,8 @@ export function App() {
               onPrefill={openInDirections}
               onOpenTrips={openTrips}
               changing={changing && { title: trip!.title, nextStop: nextStop!.name }}
+              voice={voice}
+              driving={driving}
             />
           )}
         </Panel>

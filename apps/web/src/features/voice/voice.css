@@ -1,0 +1,77 @@
+/* Push-to-talk and the driving lock */
+
+.mic {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 38px;
+  height: 38px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--wash);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mic:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.mic svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mic--listening {
+  background: var(--raspberry);
+  color: var(--paper);
+}
+
+/* Big enough to hit without looking for it. */
+.mic--large {
+  flex: 1;
+  width: auto;
+  height: 56px;
+}
+
+.voice-ask,
+.driving-lock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 12px 12px;
+  padding: 12px 14px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.voice-ask p,
+.driving-lock__text {
+  margin: 0;
+}
+
+.voice-ask__actions,
+.driving-lock__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.voice-error {
+  margin: 0 16px 10px;
+  color: var(--slate);
+  font-size: 13px;
+}

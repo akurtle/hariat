@@ -69,7 +69,7 @@ flowchart LR
 | Trips       | [trips/](../apps/api/src/trips), [features/trips](../apps/web/src/features/trips) | `GET/PATCH/DELETE /api/trips…`: saved trips read back from their confirmed plan. The Trips tab lists them, shows one with a live-traffic route, starts it in Google Maps or in trip mode (follows the position, ticks off stops, re-routes every minute and as soon as it detects you've left the route), and deletes it. See DECISIONS 24, 25. |
 | Planner     | [planner/](../apps/api/src/planner)                                 | `POST /api/plan`: Claude writes a typed plan (`draft_plan`, with must/prefer constraints), then fills it with eight more allow-listed tools in a server-side loop; the server validates every call, retries transient failures once, and returns a question, a proposal, or a fallback. `save_trip` only proposes: `POST /api/plan/proposals/:id/confirm` saves. The model is warmed at start-up and the shared prompt is cached (DECISIONS 29). See [One planning turn](#one-planning-turn). |
 | Solver      | [solver/](../apps/api/src/solver), [routing/matrix.ts](../apps/api/src/routing/matrix.ts), [places/google.ts](../apps/api/src/places/google.ts) | `optimize_trip`: a deterministic solver picks the places, optional stops and order that meet the plan's musts at the least cost, on Google Route Matrix times and Google Places opening hours. It explains its choice, or says why nothing fits and what to relax. See DECISIONS 26. |
-| Evaluation  | [apps/api/eval](../apps/api/eval), [docs/TEST_CASES.md](TEST_CASES.md) | 43 planner cases run through the real planner on synthetic fixtures (St. John's places, made-up hours, formula travel times, a fixed clock). Replay uses a scripted model and runs in CI; live (`pnpm eval:live`) uses Claude. Deterministic checks grade both and the results become `docs/TEST_CASES.md`. See DECISIONS 28. |
+| Evaluation  | [apps/api/eval](../apps/api/eval), [docs/TEST_CASES.md](TEST_CASES.md) | 47 planner cases run through the real planner on synthetic fixtures (St. John's places, made-up hours, formula travel times, a fixed clock). Replay uses a scripted model and runs in CI; live (`pnpm eval:live`) uses Claude. Deterministic checks grade both and the results become `docs/TEST_CASES.md`. See DECISIONS 28. |
 | AI parser   | [chat/parse.ts](../apps/api/src/chat/parse.ts)                      | Claude turns a message into at most 3 search strings and one sentence. Structured output (Zod) and server-side refusal fallback.                                          |
 | Geocoder    | [chat/geocode.ts](../apps/api/src/chat/geocode.ts)                  | Searches a box around the map centre first, then everywhere; merges same-named places within 200 m.                                                                       |
 | Router      | [routing/google.ts](../apps/api/src/routing/google.ts)              | `POST /api/route`: 2–10 stops and a mode (drive, walk, bicycle) to Google `computeRoutes`. Returns distance, duration (with traffic when driving), per-leg figures, the path and any warnings. Off unless `ROUTING_PROVIDER=google`. |
@@ -232,6 +232,7 @@ the places come from OpenStreetMap.
 | Data                    | Browser                    | API                          | Sent to                                   | Stored                                 |
 | ----------------------- | -------------------------- | ---------------------------- | ----------------------------------------- | -------------------------------------- |
 | Device location         | In memory, after a tap (or, if already allowed, a trip request with no start); watched continuously only during trip mode | Sent with planner messages once shared; kept in the session's place registry (memory, gone after 1 h idle) and used to start routes. In trip mode, sent with a re-route request once a minute, at each stop and on leaving the route | Google Routes, when a route starts there, and Google Places, as the start of the route polyline in a search on the way; never to Anthropic (the model sees only the ref `here`) | Only on Confirm, rounded to 3 dp, wherever it appears in the trip (row, stops, plan) |
+| Speech                  | Turned into text by the browser; only the text is kept, in the thread | The text only, as a message | The browser's own speech service (Google, in Chrome) gets the audio | Never |
 | Planner conversation    | Thread in memory           | Session in memory (≤ 1 h idle, ≤ 500 sessions) | Anthropic, or Ollama with `MODEL_PROVIDER=ollama` (messages, tool results with place names and addresses) | Never                                  |
 | Confirmed trip          | Trips tab, while open      | Read from the latest revision's plan | Google Routes (to refresh the route when opened); Google Maps (stop coordinates, only on "Start in Google Maps") | `trips`, `trip_stops`, `trip_revisions`, owned by the signed-in user; deleted for good on Delete |
 | Saved preferences       | Preferences tab, while open | Postgres `preferences`, read at the start of each planner turn | The model (Anthropic or Ollama), as one line of set values with each message | Until deleted in the Preferences tab |
@@ -315,6 +316,19 @@ again if the trip gets a new revision or a stop is reached. The proposal carries
 Confirm goes through the usual endpoint and writes the next revision, checked against the one the
 proposal was made for, in the same transaction as the `Idempotency-Key`.
 
+## Voice
+
+[features/voice](../apps/web/src/features/voice) is all in the browser (DECISIONS 54).
+
+- [recognizer.ts](../apps/web/src/features/voice/recognizer.ts) wraps the browser's speech
+  recognition; `useVoice` sends the text through the same `send` as typing.
+- [spokenReply.ts](../apps/web/src/features/voice/spokenReply.ts) writes what's read out, from the
+  checked reply and the card's numbers.
+- [confirm.ts](../apps/web/src/features/voice/confirm.ts) decides whether the traveller said yes.
+  It then calls the same confirm as the button, with its `Idempotency-Key`.
+- [driving.ts](../apps/web/src/features/voice/driving.ts) works out the speed from trip mode's
+  positions and locks typing.
+
 ## Accounts
 
 [auth/](../apps/api/src/auth) and [features/auth](../apps/web/src/features/auth) (DECISIONS 48).
@@ -342,7 +356,7 @@ The API deletes what is past its date when it starts and every 6 hours
 ## Not built yet
 
 These are in the plan but not in the code. Nothing in the app claims them.
-Capabilities C, G and H, the feeds for F, and the rest of D, have design notes in [CAPABILITY_DESIGNS.md](CAPABILITY_DESIGNS.md).
+Capabilities G and H, the rest of C (a real-time voice), and the feeds for F, have design notes in [CAPABILITY_DESIGNS.md](CAPABILITY_DESIGNS.md).
 
 - **Planner gaps:** a saved trip can be changed only while it's under way. The reply's numeric check matches
   numbers, not meaning (DECISIONS 30). Steps are streamed, but the reply text isn't streamed
