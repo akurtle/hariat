@@ -2,7 +2,8 @@ import { roundLatLng, type LatLng } from "@hariat/shared";
 import type { MapLibreMap } from "maplibre-gl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Panel, type PanelTab } from "@/components/Panel";
-import { AccountView } from "@/features/auth/components/AccountView";
+import { TopBar } from "@/components/TopBar";
+import { AccountMenu } from "@/features/auth/components/AccountMenu";
 import { SignInForm } from "@/features/auth/components/SignInForm";
 import { AuthContext, useAuth } from "@/features/auth/useAuth";
 import { ChatView } from "@/features/chat/components/ChatView";
@@ -48,7 +49,6 @@ export function App() {
   // Signing out, or someone else signing in, clears what the last person had on screen.
   const clearAll = useRef(() => {});
   const auth = useAuth(useCallback(() => clearAll.current(), []));
-  const [accountOpen, setAccountOpen] = useState(false);
   const signedIn = !!auth.user;
   const trips = useTrips(view === "trips" && signedIn);
   const prefs = usePreferences(view === "preferences" && signedIn);
@@ -157,30 +157,8 @@ export function App() {
         {location.message && (
           <LocationNotice message={location.message} onDismiss={location.dismiss} />
         )}
-        <Panel
-          tabs={TABS}
-          current={accountOpen ? null : view}
-          onChange={(v) => {
-            setAccountOpen(false);
-            setView(v);
-          }}
-          panelRef={panelRef}
-          actions={
-            auth.user !== undefined && (
-              <button
-                type="button"
-                className="panel__account"
-                aria-pressed={accountOpen}
-                onClick={() => setAccountOpen(!accountOpen)}
-              >
-                {auth.user ? (auth.user.demo ? "Demo account" : "Account") : "Sign in"}
-              </button>
-            )
-          }
-        >
-          {accountOpen ? (
-            <AccountView onClose={() => setAccountOpen(false)} />
-          ) : needsSignIn ? (
+        <Panel tabs={TABS} current={view} onChange={setView} panelRef={panelRef}>
+          {needsSignIn ? (
             <div className="account">
               <SignInForm
                 title={
@@ -230,6 +208,9 @@ export function App() {
             />
           )}
         </Panel>
+        <TopBar>
+          <AccountMenu />
+        </TopBar>
       </div>
     </AuthContext>
   );

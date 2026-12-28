@@ -5,7 +5,7 @@ This describes the code as it is now. The full target design is in
 at the end under [Not built yet](#not-built-yet). How the model is used (settings, prompt,
 latency, cost, weaknesses) is in [AI_DESIGN.md](AI_DESIGN.md).
 
-The same system is drawn in the app at `/architecture` (the "How it works" link in the panel):
+The same system is drawn in the app at `/architecture` (the "How it works" link over the map):
 a system map where each flow plays step by step, with a lane per process or company beside it,
 and the background work (housekeeping, trip-mode timers). Its content lives in
 [features/architecture/data.ts](../apps/web/src/features/architecture/data.ts); change the two

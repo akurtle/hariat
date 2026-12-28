@@ -2,6 +2,8 @@ import type { PaddingOptions } from "maplibre-gl";
 
 /** Breathing room between pins and the edges of the visible map. */
 export const EDGE_GAP_PX = 48;
+/** More at the top: a pin stands above its point, and must clear the top bar too. */
+export const TOP_GAP_PX = 100;
 
 interface Box {
   top: number;
@@ -20,7 +22,7 @@ export function isBottomSheet(panel: Box | null, viewport: Viewport): boolean {
 
 /** Map padding that keeps pins clear of the chat panel, wherever the stylesheet puts it. */
 export function viewPadding(panel: Box | null, viewport: Viewport): PaddingOptions {
-  const pad = { top: EDGE_GAP_PX, right: EDGE_GAP_PX, bottom: EDGE_GAP_PX, left: EDGE_GAP_PX };
+  const pad = { top: TOP_GAP_PX, right: EDGE_GAP_PX, bottom: EDGE_GAP_PX, left: EDGE_GAP_PX };
   if (!panel) return pad;
   return isBottomSheet(panel, viewport)
     ? { ...pad, bottom: viewport.height - panel.top + EDGE_GAP_PX }

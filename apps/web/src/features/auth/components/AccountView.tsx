@@ -3,7 +3,7 @@ import { useAuthState } from "../useAuth";
 import { SignInForm } from "./SignInForm";
 
 /** The account: sign in, or sign out and delete it. */
-export function AccountView({ onClose }: { onClose: () => void }) {
+export function AccountView({ onDone }: { onDone: () => void }) {
   const auth = useAuthState();
   const { user } = auth;
   const [deleting, setDeleting] = useState(false);
@@ -27,9 +27,6 @@ export function AccountView({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="account">
-      <button type="button" className="link-button account__back" onClick={onClose}>
-        ← Back
-      </button>
       {user?.demo && (
         <p className="notice">
           You're using the shared demo account: anyone using this server sees the same trips and
@@ -37,7 +34,7 @@ export function AccountView({ onClose }: { onClose: () => void }) {
         </p>
       )}
       {!user || user.demo ? (
-        <SignInForm title="Sign in" onDone={onClose} />
+        <SignInForm title="Sign in" onDone={onDone} />
       ) : (
         <>
           <h2 className="sign-in__title">Your account</h2>
