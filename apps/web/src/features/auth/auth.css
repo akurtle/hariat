@@ -32,6 +32,10 @@
   font-size: 13px;
 }
 
+.sign-in__hint--guest {
+  margin: 0 0 10px;
+}
+
 .sign-in__actions {
   display: flex;
   align-items: center;

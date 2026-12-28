@@ -8,7 +8,7 @@ import {
 import type { PlannerSession } from "./session";
 
 /**
- * Changing a trip that's under way (DECISIONS 52). The stops still ahead become the
+ * Changing a trip that's under way (DECISIONS 13). The stops still ahead become the
  * conversation's current plan, so the planner revises it like any plan it wrote itself, and
  * Confirm writes the trip's next revision.
  */

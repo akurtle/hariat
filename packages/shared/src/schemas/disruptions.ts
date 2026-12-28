@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ROUTE_LIMITS, RouteRequest, type Route } from "./route";
 
-/** Disruptions on the way, checked on each trip-mode refresh (capability F, DECISIONS 51). */
+/** Disruptions on the way, checked on each trip-mode refresh (capability F, DECISIONS 13). */
 
 export const DISRUPTION_LIMITS = {
   bodyMaxBytes: 16 * 1024,

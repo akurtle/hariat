@@ -33,7 +33,23 @@ export function AccountView({ onDone }: { onDone: () => void }) {
           preferences. Sign in to have your own.
         </p>
       )}
-      {!user || user.demo ? (
+      {user?.guest && (
+        <>
+          <p className="notice">
+            You're a guest. Your trips and preferences are deleted within about a day. Create an
+            account to keep them; signing in to one you already have leaves them behind.
+          </p>
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={busy}
+            onClick={() => void run(auth.signOut)}
+          >
+            Leave and delete everything
+          </button>
+        </>
+      )}
+      {!user || user.demo || user.guest ? (
         <SignInForm title="Sign in" onDone={onDone} />
       ) : (
         <>

@@ -2,9 +2,11 @@ import { sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { aiUsage } from "../db/schema";
 
-/** Who spends: the signed-in user, or a guest known only by their address. */
+/** Who spends: the signed-in user, or a guest counted by their address. */
 export interface Spender {
   userId?: string;
+  /** A temporary account. Counted by address, or each new one would get a new budget. */
+  guest?: boolean;
   ip?: string;
 }
 
@@ -55,15 +57,15 @@ export function createTokenBudget(opts: BudgetOptions): TokenBudget {
   };
 
   return {
-    async allows({ userId, ip }) {
+    async allows({ userId, guest, ip }) {
       const day = today();
-      if (userId) return perUser === 0 || (await store.used(userId, day)) < perUser;
+      if (userId && !guest) return perUser === 0 || (await store.used(userId, day)) < perUser;
       return perGuest === 0 || (guests.used.get(ip ?? "") ?? 0) < perGuest;
     },
-    async spend({ userId, ip }, tokens) {
+    async spend({ userId, guest, ip }, tokens) {
       const day = today();
       if (tokens <= 0) return;
-      if (userId) await store.add(userId, day, tokens);
+      if (userId && !guest) await store.add(userId, day, tokens);
       else guests.used.set(ip ?? "", (guests.used.get(ip ?? "") ?? 0) + tokens);
     },
   };

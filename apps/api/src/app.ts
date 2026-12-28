@@ -181,10 +181,10 @@ export function createApp({
   /** For the AI routes, which work for guests and without the database. */
   const plannerUser = (req: express.Request) =>
     userOf(req).then(
-      (u) => u?.id,
+      (u) => ({ userId: u?.id, ...(u?.guest && { guest: true }), ip: req.ip }),
       (err: unknown) => {
         console.warn(`sign-in check failed (${(err as Error).name})`);
-        return undefined;
+        return { userId: undefined, ip: req.ip };
       },
     );
   /** The user, or a 401 saying what signing in is for. */
@@ -217,7 +217,7 @@ export function createApp({
       res.status(503).json({ error: "Chat is not configured." });
       return;
     }
-    res.json(await chat(input.data, { userId: await plannerUser(req), ip: req.ip }));
+    res.json(await chat(input.data, await plannerUser(req)));
   });
 
   const parsePlanBody = express.json({ limit: PLAN_LIMITS.bodyMaxBytes });
@@ -238,7 +238,7 @@ export function createApp({
       res.status(503).json({ error: "The planner is not configured." });
       return;
     }
-    const who = { userId: await plannerUser(req), ip: req.ip };
+    const who = await plannerUser(req);
     if (!req.get("Accept")?.includes(NDJSON)) {
       try {
         res.json(await planner.turn(input.data, who));
@@ -419,7 +419,7 @@ export function createApp({
     });
   }
 
-  // Development only: what the planner did, and the eval runs (DECISIONS 55).
+  // Development only: what the planner did, and the eval runs (DECISIONS 20).
   if (inspect) {
     const inspectLimiter = limiter(tripsRateLimit);
     const read = (path: string, run: (store: InspectStore, id: string) => Promise<unknown>) =>
@@ -444,7 +444,7 @@ export function createApp({
     read("/api/inspect/evals/:id", (s, id) => s.evalRun(id));
   }
 
-  // Saved trips, each user's own (DECISIONS 24, 48).
+  // Saved trips, each user's own (DECISIONS 12, 16).
   const tripsLimiter = limiter(tripsRateLimit);
   const parseTripBody = express.json({ limit: TRIP_LIMITS.bodyMaxBytes });
   /** Runs a trip-store call; the database being down becomes a readable 503. */
@@ -535,7 +535,7 @@ export function createApp({
     }),
   );
 
-  // Saved preferences, each user's own (DECISIONS 40, 48).
+  // Saved preferences, each user's own (DECISIONS 16, 17).
   const prefsLimiter = limiter(preferencesRateLimit);
   const parsePrefBody = express.json({ limit: PREFERENCE_LIMITS.bodyMaxBytes });
   /** Runs a preference-store call; the database being down becomes a readable 503. */
@@ -605,7 +605,7 @@ export function createApp({
     }),
   );
 
-  // The traveller's own notes about places, each user's own (DECISIONS 57).
+  // The traveller's own notes about places, each user's own (DECISIONS 17).
   const parseNoteBody = express.json({ limit: PLACE_NOTE_LIMITS.bodyMaxBytes });
   /** Runs a note-store call; the database being down becomes a readable 503. */
   async function withNotes(

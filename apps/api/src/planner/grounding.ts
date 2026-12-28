@@ -10,7 +10,7 @@
  * treated as made up, and the caller replaces the reply.
  *
  * Numbers inside a place's name or address are not evidence: a listing called "Only 5 min
- * away!" can't vouch for a travel time (DECISIONS 46).
+ * away!" can't vouch for a travel time (DECISIONS 5).
  *
  * Bare numbers ("2 stops", "100 Water Street") are not checked: without a unit
  * there is no claim to verify.

@@ -35,7 +35,7 @@ const EXTRA: Record<string, string[]> = {
     "idempotency_keys",
     "agent_traces",
     "users · preferences",
-    "+ 6 tables for later features",
+    "+ 8 more tables",
   ],
 };
 

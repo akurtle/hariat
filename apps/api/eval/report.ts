@@ -267,7 +267,7 @@ export function renderTestCases(runs: {
         : "n/a",
     ),
     "",
-    "Latency is wall clock per turn on a developer machine, model calls included; tools are instant fixtures, so real place and route lookups would add to it. Cost is every token at list price (uncached input, cache reads and writes, output with thinking). A live run warms the model first, as the API does at start-up (DECISIONS 29).",
+    "Latency is wall clock per turn on a developer machine, model calls included; tools are instant fixtures, so real place and route lookups would add to it. Cost is every token at list price (uncached input, cache reads and writes, output with thinking). A live run warms the model first, as the API does at start-up (DECISIONS 7).",
     "",
     "## Cases",
     "",

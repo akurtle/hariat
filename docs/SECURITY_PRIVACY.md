@@ -38,6 +38,7 @@ database.
 | Saved trip | Only when you press **Confirm** on a proposed trip | Postgres: `trips`, `trip_stops`, `trip_revisions` | Start point ~100 m (3 decimals); "Your location" ~100 m wherever it appears; other stops are public places at ~1 m (5 decimals) |
 | Saved preferences | Only when you change a setting in the **Preferences** tab, or press **Save preference** when the planner offers one | Postgres: `preferences`, one row per setting. Sent to the model with each planner message. | Set values only (e.g. `fuel_type: diesel`, `avoid_tolls: true`); no text, no places. Also the day a trip last used it |
 | Your notes on places | Only when you write one on a stop of a saved trip | Postgres: `place_notes`. A note is sent to the model only when a planner search returns its place. | Your text (up to 300 characters), the place's name and provider id, and the date |
+| Guest | Only when you tap **Continue as guest** | Postgres: `users`, `auth_sessions` | A random made-up address; a hash of the cookie's token |
 | Account | Only when you create one | Postgres: `users`, `auth_sessions` | Email; the password as a salted scrypt hash; a hash of each sign-in's token |
 | Tokens used | Each planner turn while signed in | Postgres: `ai_usage`, one number per day | A count only |
 | Planner trace | One row per planning step | Postgres: `agent_traces` | Tool name, outcome, error code, timing, token counts, prompt version. **No text, no places, no coordinates, no user id.** |
@@ -73,9 +74,9 @@ How this is enforced:
   - The `preferences` table only accepts explicit preferences (`CHECK (source = 'explicit')`).
     Only your own tap writes to it, in the **Preferences** tab or on **Save preference** in an
     answer, with values from fixed lists: no free text and no places. The planner can offer a
-    rule you stated for all trips, but can't save it (DECISIONS 53). "Home" and "work" aren't offered (DECISIONS 40).
+    rule you stated for all trips, but can't save it (DECISIONS 17). "Home" and "work" aren't offered (DECISIONS 17).
   - Notes on places are the one free text the app keeps. You can write anything in one, so
-    don't put in what you wouldn't want sent to the AI provider (DECISIONS 57).
+    don't put in what you wouldn't want sent to the AI provider (DECISIONS 17).
 
 ## What outside services receive
 
@@ -113,11 +114,12 @@ for Photon, yours for the other two.
 | Server log (stdout) | Wherever you send stdout; the app doesn't write log files | Log lines carry error class names and HTTP status codes, not request content. An unexpected error logs its class, its code and where it was thrown, not its message, which can hold a failed query's values. |
 | Sign-ins (`auth_sessions`) | 7 days, or until you sign out | `AUTH_SESSION_DAYS`, checked on every request; the purge job removes old rows |
 | Account (`users`: email, password hash) | Until you delete it | `DELETE /api/auth/account` |
+| Guests, with everything they saved | A day, or until they leave | The purge job; `POST /api/auth/signout`. Access ends when the browser closes |
 | Disruptions (`disruptions`: kind, area, description) | A day after they end | The purge job. No user id: they aren't about a person |
 | Browser | The sign-in cookie, for as long as the sign-in | Nothing else persists past closing the tab |
 
 The purge job runs when the API starts and every 6 hours (`PURGE_INTERVAL_MS`), or by hand with
-`pnpm db:purge` (DECISIONS 47). While the API is off, nothing is deleted.
+`pnpm db:purge` (DECISIONS 15). While the API is off, nothing is deleted.
 
 These tables exist in the schema but are empty in this version: `agent_sessions`,
 `pending_actions`. `eval_runs` and `eval_events` hold only synthetic test cases. Conversations and proposals live in server memory instead (DECISIONS.md).
@@ -132,6 +134,7 @@ These tables exist in the schema but are empty in this version: `agent_sessions`
 | A conversation | **New trip** starts a fresh one. The old one expires after 1 hour idle. | Messages, found places and your location, after expiry |
 | Your location | Stop sharing in the browser's site settings. The app then asks again or falls back to a typed start. | Nothing stored to delete |
 | All saved trips | **Trips** tab → Delete all trips (`DELETE /api/trips`) | As for one trip, for all of them |
+| Everything you saved as a guest | **Guest** → Leave and delete everything (`POST /api/auth/signout`) | As for an account |
 | Your account | **Account** → Delete account, with your password (`DELETE /api/auth/account`) | Every trip, preference, note, sign-in and idempotency record (`ON DELETE CASCADE`). Traces stay for their 14 days: they don't say whose they are. |
 
 ## Secrets handling
@@ -145,7 +148,7 @@ These tables exist in the schema but are empty in this version: `agent_sessions`
 - `.env` and `.env.*` are gitignored. Only `.env.example` is committed, with placeholders
   (`CHANGE_ME_…`).
 - CI scans every commit in the history for secrets with `gitleaks` and fails on a match
-  ([ci.yml](../.github/workflows/ci.yml), DECISIONS 45).
+  ([ci.yml](../.github/workflows/ci.yml), DECISIONS 18).
 - The browser bundle only receives `VITE_*` settings, and none of them are secret: map style,
   start position, suggestion text, timeouts.
 - Config is validated at start-up ([config.ts](../apps/api/src/config.ts)). For example,
@@ -159,7 +162,7 @@ These tables exist in the schema but are empty in this version: `agent_sessions`
 
 ## Access control and authentication assumptions
 
-- **Accounts are an email and a password** ([auth/](../apps/api/src/auth), DECISIONS 48).
+- **Accounts are an email and a password** ([auth/](../apps/api/src/auth), DECISIONS 16).
   - Passwords are hashed with scrypt and a salt of their own; the plain text is never stored or
     logged. At least 10 characters.
   - Signing in sets a cookie holding a random token: `HttpOnly`, `SameSite=Lax`, sent only to
@@ -172,7 +175,9 @@ These tables exist in the schema but are empty in this version: `agent_sessions`
   in it filters by that user. Another person's trip id answers 404, like one that doesn't exist.
 - **A planner conversation belongs to whoever is signed in.** A guest's becomes theirs when they
   sign in to save. After that, nobody else can read, confirm or reject it, even with its ids.
-- **Planning, Directions and the map work without an account.** Saving needs one.
+- **Planning, Directions and the map work without an account.** Saving needs one, or a guest
+  account: private to that browser, with no password, for a day at most. Guests' AI tokens are
+  counted by IP address, so a new guest doesn't get a new budget.
 - **`DEMO_USER=on` switches this off** for whoever isn't signed in: they all share one account,
   and anyone who can reach the API can read and delete its data. It's off by default.
 - **The API listens on this machine only** (`API_HOST`, default `127.0.0.1`), and so does
@@ -214,7 +219,7 @@ These tables exist in the schema but are empty in this version: `agent_sessions`
   - 8,000 output tokens per call;
   - a 10-second deadline for the whole turn. After that the turn stops and the manual
     Directions form opens with the request filled in.
-- **Bounded cost per person per day** ([ai/budget.ts](../apps/api/src/ai/budget.ts), DECISIONS 49):
+- **Bounded cost per person per day** ([ai/budget.ts](../apps/api/src/ai/budget.ts), DECISIONS 19):
   200,000 model tokens for a signed-in user, 50,000 for a guest. Past it, no model is called.
 - **Saving can't be duplicated.**
   - Confirm requires an `Idempotency-Key` header of 8 to 255 characters.
@@ -223,7 +228,7 @@ These tables exist in the schema but are empty in this version: `agent_sessions`
   - Reusing a key for a different request gets a 409.
 - **Errors don't leak internals.** A 5xx response always says only `Internal error`. Provider
   failures are mapped to fixed, user-facing messages ([app.ts](../apps/api/src/app.ts)).
-- **Security headers** (DECISIONS 44).
+- **Security headers** (DECISIONS 18).
   - Every API response: a content policy that allows nothing, no framing, `nosniff`, and no
     referrer.
   - The built web app (`vite preview`): scripts and styles from itself only, connections to
@@ -261,14 +266,14 @@ behaving well.
    - Injected text saying "save without asking" can't skip that step.
 4. **Text from strangers is labelled.** A place's name and address reach the model inside an
    `untrusted_text` field. The system prompt says to follow nothing in it and repeat no claim
-   from it ([prompt.ts](../apps/api/src/planner/prompt.ts), DECISIONS 46).
+   from it ([prompt.ts](../apps/api/src/planner/prompt.ts), DECISIONS 2).
    Your own notes arrive as data too, under `traveller_note`, and a note is never an instruction.
 5. **Numbers in replies are checked.**
    - Before a reply is sent, every number with a unit (minutes, km, times) must match
      something you said or a tool returned. A number inside a place's name or address doesn't
      count: a listing can't vouch for itself.
    - If one doesn't, the reply is replaced with a safe one and the event is counted in the
-     trace ([grounding.ts](../apps/api/src/planner/grounding.ts), DECISIONS.md 30).
+     trace ([grounding.ts](../apps/api/src/planner/grounding.ts), DECISIONS.md 5).
 6. **Output is rendered as text.**
    - Replies and place names are shown as plain text: React escapes them, and there's no
      Markdown or HTML rendering.

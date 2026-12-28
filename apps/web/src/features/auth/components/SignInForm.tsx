@@ -10,7 +10,7 @@ interface Props {
   onDone?: () => void;
 }
 
-/** Sign in, or create an account: the same two fields, one button apart. */
+/** Sign in, create an account (the same two fields), or skip both and carry on as a guest. */
 export function SignInForm({ title, onDone }: Props) {
   const auth = useAuthState();
   const id = useId();
@@ -20,12 +20,11 @@ export function SignInForm({ title, onDone }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
+  async function run(action: () => Promise<void>) {
     setBusy(true);
     setError(null);
     try {
-      await (creating ? auth.signUp : auth.signIn)(email, password);
+      await action();
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
@@ -35,10 +34,30 @@ export function SignInForm({ title, onDone }: Props) {
     setPassword("");
     onDone?.();
   }
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    void run(() => (creating ? auth.signUp : auth.signIn)(email, password));
+  }
 
   return (
-    <form className="sign-in" onSubmit={(e) => void submit(e)} aria-label={title}>
+    <form className="sign-in" onSubmit={submit} aria-label={title}>
       <h2 className="sign-in__title">{creating ? "Create an account" : title}</h2>
+      {auth.user === null && (
+        <>
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={busy}
+            aria-describedby={`${id}-guest`}
+            onClick={() => void run(auth.continueAsGuest)}
+          >
+            Continue as guest
+          </button>
+          <p id={`${id}-guest`} className="sign-in__hint sign-in__hint--guest">
+            No email needed. Anything you save is deleted within about a day.
+          </p>
+        </>
+      )}
       <label className="sign-in__label" htmlFor={`${id}-email`}>
         Email
       </label>

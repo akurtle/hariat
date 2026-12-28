@@ -3,7 +3,7 @@ import { ETA_PARAMS } from "./params";
 import { seededRandom } from "./random";
 
 /**
- * A range around the arrival time (capability E, DECISIONS 50). The middle is the routing
+ * A range around the arrival time (capability E, DECISIONS 14). The middle is the routing
  * provider's own time; the spread is a PROTOTYPE fitted on SIMULATED trips
  * (apps/api/eval/eta). It says how much such trips vary, not what the road is doing.
  */

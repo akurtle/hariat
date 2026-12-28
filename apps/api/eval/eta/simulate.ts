@@ -8,7 +8,7 @@ import {
 } from "@hariat/shared";
 
 /**
- * SIMULATED trips for the ETA prototype (DECISIONS 50). Nothing here is measured. Every
+ * SIMULATED trips for the ETA prototype (DECISIONS 14). Nothing here is measured. Every
  * number below is an assumption about how driving times vary:
  *
  *  - The provider's time is right on average, with its error growing with congestion and at

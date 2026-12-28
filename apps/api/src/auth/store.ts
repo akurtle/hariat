@@ -7,6 +7,8 @@ import { authSessions, users } from "../db/schema";
 export interface AuthStore {
   /** The new user's id, or undefined if the email is taken. */
   createUser(email: string, passwordHash: string): Promise<string | undefined>;
+  /** Gives a guest an email and a password. False if the email is taken. */
+  claimGuest(userId: string, email: string, passwordHash: string): Promise<boolean>;
   findUser(email: string): Promise<{ id: string; passwordHash: string } | undefined>;
   passwordHash(userId: string): Promise<string | undefined>;
   /** Everything the user owns goes too (ON DELETE CASCADE). */
@@ -26,6 +28,20 @@ export function createDbAuthStore(db: Db): AuthStore {
         .onConflictDoNothing()
         .returning({ id: users.id });
       return row?.id;
+    },
+    async claimGuest(userId, email, passwordHash) {
+      const [taken] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(sql`lower(${users.email})`, email));
+      if (taken) return false;
+      // Two sign-ups at once: the unique index refuses the second.
+      const claimed = await db
+        .update(users)
+        .set({ email, passwordHash })
+        .where(eq(users.id, userId))
+        .returning({ id: users.id });
+      return claimed.length === 1;
     },
     async findUser(email) {
       const [row] = await db
@@ -71,6 +87,11 @@ export function createMemoryAuthStore(): AuthStore {
       const id = randomUUID();
       byId.set(id, { id, email, passwordHash });
       return id;
+    },
+    async claimGuest(id, email, passwordHash) {
+      if (byEmail(email) || !byId.has(id)) return false;
+      byId.set(id, { id, email, passwordHash });
+      return true;
     },
     findUser: async (email) => byEmail(email),
     passwordHash: async (id) => byId.get(id)?.passwordHash,

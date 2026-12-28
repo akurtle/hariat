@@ -3,7 +3,7 @@ import type { RouteAvoid, TravelMode, ViaPoint } from "./route";
 
 /**
  * Saved trips: what the user confirmed, read back for the Trips tab. Until
- * sign-in exists they all belong to one demo user (DECISIONS.md 21).
+ * sign-in exists they all belong to one demo user (DECISIONS.md 16).
  */
 
 export const TRIP_LIMITS = { bodyMaxBytes: 1024 } as const;

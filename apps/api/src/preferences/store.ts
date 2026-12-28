@@ -9,7 +9,7 @@ import type { Db } from "../db/client";
 import { preferences } from "../db/schema";
 
 /**
- * One user's saved preferences (capability D, DECISIONS 40). Postgres in the app; a fake in tests.
+ * One user's saved preferences (capability D, DECISIONS 17). Postgres in the app; a fake in tests.
  */
 export interface PreferenceStore {
   /** In PREFERENCE_KEYS order. */

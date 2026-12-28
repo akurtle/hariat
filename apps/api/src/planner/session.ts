@@ -174,8 +174,8 @@ export interface SessionStoreOptions {
 }
 
 /**
- * In-memory planner sessions. Short-lived by design (see DECISIONS.md, "Planner
- * sessions in memory"): lost on restart and not shared between server processes.
+ * In-memory planner sessions. Short-lived by design (see DECISIONS 11):
+ * lost on restart and not shared between server processes.
  */
 export class SessionStore {
   private readonly sessions = new Map<string, PlannerSession>();

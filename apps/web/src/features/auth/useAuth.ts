@@ -12,11 +12,13 @@ import { onUnauthorized } from "@/lib/http";
 import * as api from "./api";
 
 export interface AuthState {
-  /** Null for a guest; undefined until the API has said. */
+  /** Null when nobody is signed in, not even as a guest; undefined until the API has said. */
   user: Account | null | undefined;
   /** Each rejects with a readable HttpError. */
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (email: string, password: string) => Promise<void>;
+  /** A temporary account: no email, and gone within a day. */
+  continueAsGuest: () => Promise<void>;
   signOut: () => Promise<void>;
   deleteAccount: (password: string) => Promise<void>;
 }
@@ -62,13 +64,29 @@ export function useAuth(onSwitch: () => void): AuthState {
   }, [arrived]);
 
   // The sign-in ended (expired, or signed out elsewhere): any request can find out.
-  useEffect(() => onUnauthorized(() => setUser(null)), []);
+  // A mistyped password is a 401 too, so ask who they are now: a guest is still a guest.
+  useEffect(
+    () =>
+      onUnauthorized(() => {
+        api.getAccount().then(
+          (r) => arrived(r.user),
+          () => setUser(null),
+        );
+      }),
+    [arrived],
+  );
 
   return useMemo(
     () => ({
       user,
       signIn: async (email, password) => arrived((await api.signIn({ email, password })).user),
-      signUp: async (email, password) => arrived((await api.signUp({ email, password })).user),
+      signUp: async (email, password) => {
+        const { user: next } = await api.signUp({ email, password });
+        // The guest became this account: what's on screen is still theirs.
+        if (user?.guest) last.current = null;
+        arrived(next);
+      },
+      continueAsGuest: async () => arrived((await api.continueAsGuest()).user),
       signOut: async () => {
         await api.signOut();
         await left();

@@ -67,13 +67,13 @@ flowchart LR
 | Web app     | [apps/web](../apps/web/README.md)                                   | Full-bleed map with a floating chat panel (bottom sheet on phones). Shows answers as lettered pins linked to result rows.                                                 |
 | API         | [apps/api/src](../apps/api/src)                                     | `app.ts` (routes, limits, errors), `server.ts` (wiring from config), `chat/` (parsers, geocoder, handler, traces), `db/` (pool, schema).                                  |
 | Shared      | [packages/shared](../packages/shared/src)                           | Zod schemas and types used by both sides: `ChatRequest`, `ChatResponse`, `LatLng`, `roundLatLng`.                                                                         |
-| Database    | [apps/api/drizzle](../apps/api/drizzle), [db/init](../db/init)      | 15 tables: 13 from the plan, `ai_usage` (daily token budget, DECISIONS 49) and `place_notes` (57). Two roles: `hariat_migrator` runs migrations; the API runs as `hariat_app` and cannot change the schema (proved by `pnpm db:verify` and DB tests). |
-| Trips       | [trips/](../apps/api/src/trips), [features/trips](../apps/web/src/features/trips) | `GET/PATCH/DELETE /api/trips…`: saved trips read back from their confirmed plan. The Trips tab lists them, shows one with a live-traffic route, starts it in Google Maps or in trip mode (follows the position, ticks off stops, re-routes every minute and as soon as it detects you've left the route), and deletes it. See DECISIONS 24, 25. |
-| Planner     | [planner/](../apps/api/src/planner)                                 | `POST /api/plan`: Claude writes a typed plan (`draft_plan`, with must/prefer constraints), then fills it with eight more allow-listed tools in a server-side loop; the server validates every call, retries transient failures once, and returns a question, a proposal, or a fallback. `save_trip` only proposes: `POST /api/plan/proposals/:id/confirm` saves. The model is warmed at start-up and the shared prompt is cached (DECISIONS 29). See [One planning turn](#one-planning-turn). |
-| Solver      | [solver/](../apps/api/src/solver), [routing/matrix.ts](../apps/api/src/routing/matrix.ts), [places/google.ts](../apps/api/src/places/google.ts) | `optimize_trip`: a deterministic solver picks the places, optional stops and order that meet the plan's musts at the least cost, on Google Route Matrix times and Google Places opening hours. It explains its choice, or says why nothing fits and what to relax. See DECISIONS 26. |
-| Evaluation  | [apps/api/eval](../apps/api/eval), [docs/TEST_CASES.md](TEST_CASES.md) | 60 planner cases (typical, adversarial and unseen; 59 of them in replay) run through the real planner on synthetic fixtures (St. John's places, made-up hours, formula travel times, a fixed clock). Replay uses a scripted model and runs in CI; live (`pnpm eval:live`) uses Claude. Deterministic checks grade both and the results become `docs/TEST_CASES.md`. `pnpm eval:save` copies runs into `eval_runs` and `eval_events`. See DECISIONS 28. |
-| Browser tests | [apps/e2e](../apps/e2e) | Playwright on the built app, the real API and database, and local stand-ins for Claude, Google Routes and Photon (DECISIONS 56). |
-| Trace viewer | [inspect/](../apps/api/src/inspect), [features/inspect](../apps/web/src/features/inspect) | `/traces`: recent planner turns and saved eval runs, read from `GET /api/inspect/…`. Only with `TRACE_VIEWER=on`, never in production (DECISIONS 55). |
+| Database    | [apps/api/drizzle](../apps/api/drizzle), [db/init](../db/init)      | 15 tables: 13 from the plan, `ai_usage` (daily token budget, DECISIONS 19) and `place_notes` (17). Two roles: `hariat_migrator` runs migrations; the API runs as `hariat_app` and cannot change the schema (proved by `pnpm db:verify` and DB tests). |
+| Trips       | [trips/](../apps/api/src/trips), [features/trips](../apps/web/src/features/trips) | `GET/PATCH/DELETE /api/trips…`: saved trips read back from their confirmed plan. The Trips tab lists them, shows one with a live-traffic route, starts it in Google Maps or in trip mode (follows the position, ticks off stops, re-routes every minute and as soon as it detects you've left the route), and deletes it. See DECISIONS 12. |
+| Planner     | [planner/](../apps/api/src/planner)                                 | `POST /api/plan`: Claude writes a typed plan (`draft_plan`, with must/prefer constraints), then fills it with eight more allow-listed tools in a server-side loop; the server validates every call, retries transient failures once, and returns a question, a proposal, or a fallback. `save_trip` only proposes: `POST /api/plan/proposals/:id/confirm` saves. The model is warmed at start-up and the shared prompt is cached (DECISIONS 7). See [One planning turn](#one-planning-turn). |
+| Solver      | [solver/](../apps/api/src/solver), [routing/matrix.ts](../apps/api/src/routing/matrix.ts), [places/google.ts](../apps/api/src/places/google.ts) | `optimize_trip`: a deterministic solver picks the places, optional stops and order that meet the plan's musts at the least cost, on Google Route Matrix times and Google Places opening hours. It explains its choice, or says why nothing fits and what to relax. See DECISIONS 4. |
+| Evaluation  | [apps/api/eval](../apps/api/eval), [docs/TEST_CASES.md](TEST_CASES.md) | 60 planner cases (typical, adversarial and unseen; 59 of them in replay) run through the real planner on synthetic fixtures (St. John's places, made-up hours, formula travel times, a fixed clock). Replay uses a scripted model and runs in CI; live (`pnpm eval:live`) uses Claude. Deterministic checks grade both and the results become `docs/TEST_CASES.md`. `pnpm eval:save` copies runs into `eval_runs` and `eval_events`. See DECISIONS 20. |
+| Browser tests | [apps/e2e](../apps/e2e) | Playwright on the built app, the real API and database, and local stand-ins for Claude, Google Routes and Photon (DECISIONS 20). |
+| Trace viewer | [inspect/](../apps/api/src/inspect), [features/inspect](../apps/web/src/features/inspect) | `/traces`: recent planner turns and saved eval runs, read from `GET /api/inspect/…`. Only with `TRACE_VIEWER=on`, never in production (DECISIONS 20). |
 | AI parser   | [chat/parse.ts](../apps/api/src/chat/parse.ts)                      | Claude turns a message into at most 3 search strings and one sentence. Structured output (Zod) and server-side refusal fallback.                                          |
 | Geocoder    | [chat/geocode.ts](../apps/api/src/chat/geocode.ts)                  | Searches a box around the map centre first, then everywhere; merges same-named places within 200 m.                                                                       |
 | Router      | [routing/google.ts](../apps/api/src/routing/google.ts)              | `POST /api/route`: 2–10 stops and a mode (drive, walk, bicycle) to Google `computeRoutes`. Returns distance, duration (with traffic when driving), per-leg figures, the path and any warnings. Off unless `ROUTING_PROVIDER=google`. |
@@ -103,8 +103,8 @@ sequenceDiagram
     end
     par the other tool calls, in parallel
       A->>A: allow-list, Zod args, refs exist, a plan exists, stops match the plan
-      A->>T: run (transient failure → one retry; injected faults when FAULT_INJECT is set)
-      T-->>A: result → new places get refs; errors become typed is_error results
+      A->>T: run (transient failure → one retry, injected faults when FAULT_INJECT is set)
+      T-->>A: result → new places get refs, errors become typed is_error results
     end
     A->>A: ask_clarification, save_trip or an infeasible optimize_trip ends the turn
   end
@@ -119,62 +119,62 @@ sequenceDiagram
   destination, each `here`, `named` or `category`, plus the mode), checked by Zod. Searches
   name the slot they fill; `compute_route` and `save_trip` must give one ref per slot, in plan
   order, each found for that slot, with the plan's mode. Anything else is `plan_required` or
-  `plan_mismatch`. Changing the trip means a new plan version. See DECISIONS 23.
+  `plan_mismatch`. Changing the trip means a new plan version. See DECISIONS 3.
 - **"On the way" means along the route.** A stop searched with `on_the_way` is looked for
   along the route between the plan's start and destination, least out of the way first:
   Google Places' along-route search with the route's polyline, or with Photon, a search
   around the route's midpoint sorted by distance to the path. If routing is down, the straight
-  line between the ends stands in. See DECISIONS 32.
+  line between the ends stands in. See DECISIONS 9.
 - **Wheelchair parking is checked by the solver.** "I need accessible parking" sets the plan's
   `wheelchair_parking` (must or prefer). Google Places' `accessibilityOptions` says, per place,
   whether there is any. A place without it breaks a must; a place with no information only
-  loses a near tie, and the card's check says "couldn't check" for it. See DECISIONS 35.
+  loses a near tie, and the card's check says "couldn't check" for it. See DECISIONS 4.
 - **Fuel and plugs work the same way.** "I need diesel" or "it takes CCS" sets `fuel_type` or
   `ev_connector`, checked at fuel and charging stops from Google's `fuelOptions` and
   `evChargeOptions`. Those fields are in Google's top price tier, so only a search for such a
   stop asks for them. Parking, fuel and plugs share one list of place requirements in the
-  solver (DECISIONS 36).
+  solver (DECISIONS 4).
 - **A budget adds up what the data can price.** "Under $30" sets `budget`. The solver totals
   Google Places' price ranges (per person, times the party) and, for a driving trip, the
   final route's tolls from Google Routes. A café with no price makes the check "couldn't
   check", never met. What's bought at fuel or shopping stops isn't counted, and the card says
-  so. See DECISIONS 37.
+  so. See DECISIONS 4.
 - **Five objectives.** Fastest (the default), fewest stops, lowest fuel, accessible and
   balanced. Lowest fuel ranks by distance first, to the nearest 100 m, and is for driving
   only. Accessible ranks by Google's accessibility data first: an accessible entrance, plus
   parking when driving, with a check on the card for each. Balanced weighs time and distance
   equally, each against the best any option achieves. The first "why this route" sentence
-  says what the objective cost against the fastest option. See DECISIONS 38.
+  says what the objective cost against the fastest option. See DECISIONS 4.
 - **Roads to avoid go to Google.** "No tolls" or "avoid the highway" goes into the plan's
   `avoid` (driving only), and every route for the plan asks Google Routes to avoid those
   roads. Google reports whether a route still has tolls, so the card checks that; it says
   nothing about highways, so that check reads "couldn't check". Saved trips keep the avoids
   for later routes. Route Matrix can't avoid, so the solver ranks on ordinary times and the
-  final route's own legs set the card's timeline. See DECISIONS 34.
+  final route's own legs set the card's timeline. See DECISIONS 4.
 - **Constraints are solved by code.** The plan marks a deadline, a detour limit, opening
   hours, optional stops, order and objective as must or prefer. When it has any of them,
   `optimize_trip` runs the solver on Route Matrix times, and `save_trip` must propose exactly
   its answer. The card shows each stop's arrival time, a check per constraint and "why this
   route" sentences, all computed. If nothing fits, the turn ends with the reasons and the relax
-  options, each solved again before it's offered. See DECISIONS 26.
+  options, each solved again before it's offered. See DECISIONS 4.
 - **The model proposes, the server disposes.** Tools return places as refs (`p1`, `here`)
-  with a name and address, marked `untrusted_text` (DECISIONS 46). The model never sees or sends coordinates, so it can only build a
+  with a name and address, marked `untrusted_text` (DECISIONS 2). The model never sees or sends coordinates, so it can only build a
   trip from places a tool found. `compute_route` and `save_trip` take refs; the server looks
   up the coordinates.
 - **Numbers come from tools.** Route distance and time come from Google Routes; stop
   durations from a fixed table (`estimate_stop_duration`). `save_trip` recomputes (or reuses)
   the route for exactly the proposed stops, so a proposal's numbers always match its stops.
   The reply text is checked too: a time, distance, price or percentage that matches nothing
-  the traveller or a tool supplied gets the reply swapped for a safe one (DECISIONS 30).
+  the traveller or a tool supplied gets the reply swapped for a safe one (DECISIONS 5).
 - **A standing rule is only offered.** `offer_preference` puts a Save button in the answer; the
-  tap sends the same `PUT /api/preferences/:key` as the Preferences tab (DECISIONS 53).
+  tap sends the same `PUT /api/preferences/:key` as the Preferences tab (DECISIONS 17).
 - **What no tool can check comes from the traveller's own notes.** Code attaches a note to the
   search result it belongs to; the model cites its id, code checks the id was sent, and the app
-  shows the note under the answer (`/api/place-notes`, DECISIONS 57).
+  shows the note under the answer (`/api/place-notes`, DECISIONS 17).
 - **Nothing is saved by the model.** `save_trip` creates a pending proposal (15 minutes). Only
   the user's Confirm writes to the database. Confirm needs an `Idempotency-Key`: a repeat
   with the same key returns the recorded trip, even after a restart, and never saves twice
-  (DECISIONS 30).
+  (DECISIONS 6).
 - **Recovery.** A tool's transient failure (timeout, upstream error) is retried once. If it
   still fails, the model gets a typed error (`{error: "upstream", attempts: 2}`) and decides:
   try again, use another match, or ask. A model timeout, error, refusal, the step limit or
@@ -186,7 +186,7 @@ sequenceDiagram
   left. The browser asks for `application/x-ndjson` and gets a `start` and a `step` event for
   each call as it happens, then `done` (or `error`); closing the stream cancels the turn and
   its model call. Clients that ask for plain JSON get the same response as before. See
-  DECISIONS 31.
+  DECISIONS 7.
 
 ## One chat request (older endpoint, not used by the UI)
 
@@ -226,7 +226,7 @@ the places come from OpenStreetMap.
 
 | Input                                  | Trust                                       | Handling                                                                                                                                  |
 | -------------------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Any request                            | Untrusted                                   | Writes from another site's page are refused (`Origin` / `Sec-Fetch-Site` against `WEB_ORIGIN`); every answer carries security headers; the API listens on this machine only (`API_HOST`). DECISIONS 44. |
+| Any request                            | Untrusted                                   | Writes from another site's page are refused (`Origin` / `Sec-Fetch-Site` against `WEB_ORIGIN`); every answer carries security headers; the API listens on this machine only (`API_HOST`). DECISIONS 18. |
 | Request body from the browser          | Untrusted                                   | Body capped at 16 KB; strict Zod schema (unknown keys rejected); message ≤ 500 chars; history ≤ 6 items. Rate limit before parsing.        |
 | Planner tool calls                     | Untrusted                                   | Only the nine allow-listed tools run. Arguments are checked twice: by the API (`strict` schemas) and by Zod on the server (lengths, ref format, 2–10 stops, no repeats, plan rules). Routes and proposals must match the plan slot for slot. Unknown refs, unknown tools, bad arguments and plan mismatches return typed errors and touch no service. |
 | Claude output                          | Untrusted                                   | Parsed against a Zod schema; searches trimmed and capped at `MAX_SEARCHES`. Anything else (refusal, bad output, timeout) uses the basic parser. |
@@ -262,7 +262,7 @@ would remove the second.
 | Planner: database down on Confirm | "Couldn't save the trip. Try again in a moment."; the proposal stays pending.        |
 | Trips: database down             | "Saved trips aren't available right now. Try again in a moment."                       |
 | Trips: routing fails when a trip is opened | The times from when it was saved, with a note saying so.                     |
-| Trip mode: no GPS fix or location denied | "Finding your location…" and the usual location notice; "I'm at B" still works. |
+| Trip mode: no GPS fix or location denied | What's wrong and "Try again", for as long as it lasts; "Mark B as reached" still works. |
 | Claude slow (> `AI_TIMEOUT_MS`)  | A basic-search answer, labelled "The AI took too long, so this used basic search."   |
 | Claude error or refusal          | A basic-search answer, labelled with the reason.                                      |
 | Geocoder down for one search     | That stop says "Search isn't responding. Try again in a moment."; others still show. |
@@ -272,7 +272,7 @@ would remove the second.
 
 ## Arrival range
 
-[packages/shared/src/eta](../packages/shared/src/eta) (DECISIONS 50): `forecastEta` takes a route's
+[packages/shared/src/eta](../packages/shared/src/eta) (DECISIONS 14): `forecastEta` takes a route's
 legs, the time at each stop and a seed, and returns p10, p50 and p90 for every stop, a confidence
 word, the main sources of doubt and whether a deadline holds. **The spread is a prototype fitted on
 simulated trips** by [eval/eta](../apps/api/eval/eta) (`pnpm eta:fit` rewrites `params.ts`; a test
@@ -285,7 +285,7 @@ checks that the committed file is what the generator and seed produce).
 
 ## Disruptions
 
-[disruptions/](../apps/api/src/disruptions) (DECISIONS 51). Trip mode refreshes through
+[disruptions/](../apps/api/src/disruptions) (DECISIONS 13). Trip mode refreshes through
 `POST /api/route/watch`: the route from here, what's known to be ahead, and at most one new alert.
 
 ```mermaid
@@ -318,7 +318,7 @@ sequenceDiagram
 
 ## Changing a trip under way
 
-**Change trip** sends `change: {tripId, next}` with each planner message (DECISIONS 52).
+**Change trip** sends `change: {tripId, next}` with each planner message (DECISIONS 13).
 [change.ts](../apps/api/src/planner/change.ts) turns the stops ahead into the session's plan, and
 again if the trip gets a new revision or a stop is reached. The proposal carries what it changes.
 Confirm goes through the usual endpoint and writes the next revision, checked against the one the
@@ -326,7 +326,7 @@ proposal was made for, in the same transaction as the `Idempotency-Key`.
 
 ## Voice
 
-[features/voice](../apps/web/src/features/voice) is all in the browser (DECISIONS 54).
+[features/voice](../apps/web/src/features/voice) is all in the browser (DECISIONS 12).
 
 - [recognizer.ts](../apps/web/src/features/voice/recognizer.ts) wraps the browser's speech
   recognition; `useVoice` sends the text through the same `send` as typing.
@@ -339,21 +339,24 @@ proposal was made for, in the same transaction as the `Idempotency-Key`.
 
 ## Accounts
 
-[auth/](../apps/api/src/auth) and [features/auth](../apps/web/src/features/auth) (DECISIONS 48).
-`/api/auth` has `me`, `signup`, `signin`, `signout` and `account` (delete).
+[auth/](../apps/api/src/auth) and [features/auth](../apps/web/src/features/auth) (DECISIONS 16).
+`/api/auth` has `me`, `guest`, `signup`, `signin`, `signout` and `account` (delete).
 
 - The cookie holds a random token; `auth_sessions` holds its hash. Each request that needs a user
   looks it up once, and the user id goes from there into the stores and the planner.
 - `createDbTripStore`, `createDbPreferenceStore` and `createDbPlaceNoteStore` are made for one user, so a query can't be
   written without an owner.
-- Guests can plan, search and route. Saved trips, preferences and Confirm answer 401, and the web
-  app shows the sign-in form in that place. A guest's planner session becomes the user's on Confirm.
+- Without a sign-in, people can plan, search and route. Saved trips, preferences and Confirm answer
+  401, and the web app shows the sign-in form in that place, with **Continue as guest**. The planner
+  session becomes the user's on Confirm.
+- A guest is a `users` row with a made-up address and no usable password. Signing up turns that row
+  into the account.
 - `DEMO_USER=on` makes requests without a sign-in act as one shared account.
 
 ## Retention
 
 The API deletes what is past its date when it starts and every 6 hours
-([jobs/purge.ts](../apps/api/src/jobs/purge.ts), DECISIONS 47). `pnpm db:purge` does it by hand.
+([jobs/purge.ts](../apps/api/src/jobs/purge.ts), DECISIONS 15). `pnpm db:purge` does it by hand.
 
 | Rows | Deleted after |
 |---|---|
@@ -362,6 +365,7 @@ The API deletes what is past its date when it starts and every 6 hours
 | `idempotency_keys` | 2 days |
 | `ai_usage` | 2 days |
 | `auth_sessions` | when the sign-in expires (7 days) |
+| guests in `users`, with all they saved | a day |
 | `disruptions` | a day after they end |
 
 Preferences, notes and accounts stay until the user deletes them. The full list, with what is only
@@ -373,17 +377,17 @@ These are in the plan but not in the code. Nothing in the app claims them.
 Capability G, the rest of C (a real-time voice), curated notes for H, and the feeds for F, have design notes in [CAPABILITY_DESIGNS.md](CAPABILITY_DESIGNS.md).
 
 - **Planner gaps:** a saved trip can be changed only while it's under way. The reply's numeric check matches
-  numbers, not meaning (DECISIONS 30). Steps are streamed, but the reply text isn't streamed
-  token by token (DECISIONS 31).
+  numbers, not meaning (DECISIONS 5). Steps are streamed, but the reply text isn't streamed
+  token by token (DECISIONS 7).
 - **The rest of capability B:** energy use (charging time is a fixed 30 min) and
   scenic routes; avoiding ferries, and an avoid toggle in the Directions form; an
   accessible-entrance constraint (the entrance counts only toward the "accessible" objective),
   restrooms and seating; fuel litres from Google's eco-friendly routes; the destination's own opening hours; a "leave at" time instead of now.
-- **The rest of accounts** (DECISIONS 48): email verification, password reset, a second factor. Trip-mode
+- **The rest of accounts** (DECISIONS 16): email verification, password reset, a second factor. Trip-mode
   progress isn't saved (a reload loses
   which stops were reached).
 - **Evaluation gaps:** the eval covers the planner only. Browser tests
-  (`pnpm e2e`, DECISIONS 56) cover seven journeys with stand-ins for the outside services, not the map itself; live runs are one sample per case; reply checks are
-  patterns, not a judge. See DECISIONS 28.
-- **Retention runs only while the API does** (DECISIONS 47): the purge job is a timer inside the API process, not a
+  (`pnpm e2e`, DECISIONS 20) cover seven journeys with stand-ins for the outside services, not the map itself; live runs are one sample per case; reply checks are
+  patterns, not a judge. See DECISIONS 20.
+- **Retention runs only while the API does** (DECISIONS 15): the purge job is a timer inside the API process, not a
   separate scheduler.

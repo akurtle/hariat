@@ -1,5 +1,5 @@
 /**
- * What the /traces page reads (DECISIONS 55): planner turns as they were traced, and eval
+ * What the /traces page reads (DECISIONS 20): planner turns as they were traced, and eval
  * runs saved with `pnpm eval:save`. Traces hold no text, places or user, so neither does this.
  */
 

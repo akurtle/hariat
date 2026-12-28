@@ -98,7 +98,7 @@ async function main() {
       nudgeUnfinished: ollama,
       options: live,
     };
-    // The API warms the model at start-up (DECISIONS 29); a live run starts the same way.
+    // The API warms the model at start-up (DECISIONS 7); a live run starts the same way.
     if (ollama) {
       const r = await warmUpOllama(ollamaOptions, config.OLLAMA_WARMUP_TIMEOUT_MS);
       console.log(`warm-up: ${config.OLLAMA_MODEL} loaded in ${r.ms} ms`);

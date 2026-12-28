@@ -3,7 +3,7 @@ import type { Db } from "./client";
 import { users } from "./schema";
 
 /**
- * With DEMO_USER=on, whoever isn't signed in shares this account (DECISIONS 21, 48).
+ * With DEMO_USER=on, whoever isn't signed in shares this account (DECISIONS 16).
  * Its password hash can never match, so nobody can sign in to it.
  */
 export const DEMO_USER_EMAIL = "demo@hariat.local";

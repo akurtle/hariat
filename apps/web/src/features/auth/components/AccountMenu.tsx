@@ -43,7 +43,7 @@ export function AccountMenu() {
         aria-controls={open ? id : undefined}
         onClick={() => setOpen(!open)}
       >
-        {user ? (user.demo ? "Demo account" : "Account") : "Sign in"}
+        {!user ? "Sign in" : user.demo ? "Demo account" : user.guest ? "Guest" : "Account"}
         <svg className="account-menu__chevron" viewBox="0 0 10 6" aria-hidden="true">
           <path d="M1 1l4 4 4-4" />
         </svg>

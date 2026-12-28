@@ -10,7 +10,7 @@ import { asc, desc, eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { agentTraces, evalEvents, evalRuns } from "../db/schema";
 
-/** Reads traces and eval runs for the /traces page (DECISIONS 55). Nothing here writes. */
+/** Reads traces and eval runs for the /traces page (DECISIONS 20). Nothing here writes. */
 export interface InspectStore {
   /** Newest first. */
   traces(): Promise<TraceSummary[]>;

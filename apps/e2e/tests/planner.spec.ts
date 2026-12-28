@@ -40,6 +40,23 @@ test.describe("location allowed", () => {
     await expect(app.getByText("Done").first()).toBeVisible();
   });
 
+  test("no account → continue as guest → the trip saves and starts", async ({ app }) => {
+    await app.getByRole("button", { name: "Show my location" }).click();
+    await expect(app.getByRole("button", { name: "Show my location again" })).toBeVisible();
+    await say(app, "Avalon Mall");
+    await app.getByRole("button", { name: "Confirm and save" }).click();
+    await app.getByRole("button", { name: "Continue as guest" }).click();
+    await expect(app.getByText("Saved to your trips.")).toBeVisible();
+    await app.getByRole("button", { name: "Open in Trips to start it" }).click();
+    await app.getByRole("button", { name: /To Avalon Mall/ }).click();
+    await app.getByRole("button", { name: "Start here" }).click();
+    await expect(app.getByRole("heading", { name: /Next: Avalon Mall/ })).toBeVisible();
+
+    await app.getByRole("button", { name: "Guest", exact: true }).click();
+    await app.getByRole("button", { name: "Leave and delete everything" }).click();
+    await expect(app.getByRole("button", { name: "Continue as guest" }).first()).toBeVisible();
+  });
+
   test("a note on a saved trip's stop → cited in a later answer → deleted", async ({
     app,
     email,
