@@ -1900,3 +1900,36 @@ latest run of each mode, so runs couldn't be compared over time.
 - _Saving is a separate command,_ because an eval run doesn't need a database and CI runs it
   without one. Forget it, and that run is lost when the next one overwrites the file.
 - _Saved runs are kept until deleted by hand._ They hold only synthetic cases.
+
+## 56. Browser tests run the real app against local stand-ins
+
+**Decision.** `pnpm e2e` ([apps/e2e](../apps/e2e)) drives the built web app in Chromium with
+Playwright. The API, the database and everything between are real. One small local server plays
+Claude, Google Routes and Photon. Six tests, about 15 seconds, also in CI:
+
+- an ambiguous place, picked, saved after signing up, driven and finished;
+- location refused, so the start is typed;
+- the model never answers, so the Directions form takes over;
+- a preference offered in the chat, saved, and deleted;
+- typing locked at driving speed, and unlocked for a passenger;
+- a trip planned by voice, with an unclear "confirm" asked again (the speech service is a
+  stand-in too).
+
+**Why.** The eval covers the planner and unit tests cover the parts, but nothing checked that they
+work together on screen. Stand-ins make a run free and repeatable, and safe with real keys in
+`.env`: the config replaces every key and every outside address.
+
+**Alternatives and trade-offs.**
+
+- _Faking `/api` in the browser_ needs no database and is quicker, but skips the server, cookies,
+  the same-site check and saving.
+- _The real services_ would catch a change in their answers. They cost money, need keys in CI and
+  give different answers each time. The scripted model and straight roads can't catch that, so
+  live checks stay by hand.
+- _It uses the database in `.env`._ Each test signs up its own account and deletes it afterwards. A
+  test that's killed halfway can leave one behind (`e2e-…@example.com`), and each run leaves some
+  planner traces for their 14 days.
+- _The map isn't tested._ Its tiles are blocked, so pins, routes drawn on it and taps on it aren't
+  covered. Neither are Firefox, Safari or a phone-sized screen.
+- _Playwright keeps its browsers in one folder for the whole computer,_ and installing one removes
+  those it thinks nothing uses. Set `PLAYWRIGHT_SKIP_BROWSER_GC=1` to keep the others.

@@ -70,6 +70,7 @@ flowchart LR
 | Planner     | [planner/](../apps/api/src/planner)                                 | `POST /api/plan`: Claude writes a typed plan (`draft_plan`, with must/prefer constraints), then fills it with eight more allow-listed tools in a server-side loop; the server validates every call, retries transient failures once, and returns a question, a proposal, or a fallback. `save_trip` only proposes: `POST /api/plan/proposals/:id/confirm` saves. The model is warmed at start-up and the shared prompt is cached (DECISIONS 29). See [One planning turn](#one-planning-turn). |
 | Solver      | [solver/](../apps/api/src/solver), [routing/matrix.ts](../apps/api/src/routing/matrix.ts), [places/google.ts](../apps/api/src/places/google.ts) | `optimize_trip`: a deterministic solver picks the places, optional stops and order that meet the plan's musts at the least cost, on Google Route Matrix times and Google Places opening hours. It explains its choice, or says why nothing fits and what to relax. See DECISIONS 26. |
 | Evaluation  | [apps/api/eval](../apps/api/eval), [docs/TEST_CASES.md](TEST_CASES.md) | 47 planner cases run through the real planner on synthetic fixtures (St. John's places, made-up hours, formula travel times, a fixed clock). Replay uses a scripted model and runs in CI; live (`pnpm eval:live`) uses Claude. Deterministic checks grade both and the results become `docs/TEST_CASES.md`. `pnpm eval:save` copies runs into `eval_runs` and `eval_events`. See DECISIONS 28. |
+| Browser tests | [apps/e2e](../apps/e2e) | Playwright on the built app, the real API and database, and local stand-ins for Claude, Google Routes and Photon (DECISIONS 56). |
 | Trace viewer | [inspect/](../apps/api/src/inspect), [features/inspect](../apps/web/src/features/inspect) | `/traces`: recent planner turns and saved eval runs, read from `GET /api/inspect/…`. Only with `TRACE_VIEWER=on`, never in production (DECISIONS 55). |
 | AI parser   | [chat/parse.ts](../apps/api/src/chat/parse.ts)                      | Claude turns a message into at most 3 search strings and one sentence. Structured output (Zod) and server-side refusal fallback.                                          |
 | Geocoder    | [chat/geocode.ts](../apps/api/src/chat/geocode.ts)                  | Searches a box around the map centre first, then everywhere; merges same-named places within 200 m.                                                                       |
@@ -369,8 +370,8 @@ Capabilities G and H, the rest of C (a real-time voice), and the feeds for F, ha
 - **The rest of accounts** (DECISIONS 48): email verification, password reset, a second factor. Trip-mode
   progress isn't saved (a reload loses
   which stops were reached).
-- **Evaluation gaps:** the eval covers the planner only, not the web app (no Playwright yet),
-  trip mode or the trips endpoints; live runs are one sample per case; reply checks are
+- **Evaluation gaps:** the eval covers the planner only. Browser tests
+  (`pnpm e2e`, DECISIONS 56) cover six journeys with stand-ins for the outside services, not the map itself; live runs are one sample per case; reply checks are
   patterns, not a judge. See DECISIONS 28.
 - **Retention runs only while the API does** (DECISIONS 47): the purge job is a timer inside the API process, not a
   separate scheduler.

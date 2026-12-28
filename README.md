@@ -68,6 +68,7 @@ Every setting is listed in [.env.example](.env.example) with its default.
 | `pnpm dev`          | API and web app with reload                                           |
 | `pnpm test`         | Unit and route tests (no database needed)                             |
 | `pnpm test:int`     | Database tests against the local Postgres, as the app role            |
+| `pnpm e2e`          | Browser tests of the whole app; run `pnpm e2e:install` once first     |
 | `pnpm eval`         | Planner evaluation, scripted model; writes docs/TEST_CASES.md         |
 | `pnpm eval:live`    | The same cases live, on Claude (costs a few dollars) or Ollama.       |
 | `pnpm eval:save`    | Copies the last eval runs into Postgres, for the /traces page         |
@@ -303,8 +304,8 @@ disruption alerts in trip mode with a way round (capability F: Google's traffic 
 place search, location on request, Postgres with least-privilege roles, per-step traces,
 an evaluation of 47 planner cases (replay in CI; live with Claude, the last full run passed 20
 of 20 with every turn within 10 s, before the later cases were added; see
-[docs/TEST_CASES.md](docs/TEST_CASES.md)), 568 tests (544 unit, 24 against Postgres).
+[docs/TEST_CASES.md](docs/TEST_CASES.md)), 574 tests (544 unit, 24 against Postgres, 6 in a browser).
 
 Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the rest of the constraints (energy use,
-scenic), Playwright tests of the web app, and the gaps listed
+scenic), and the gaps listed
 in [docs/SECURITY_PRIVACY.md](docs/SECURITY_PRIVACY.md#known-gaps) (email verification and password reset first).
