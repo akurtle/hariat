@@ -135,8 +135,15 @@ function place(ctx: ToolContext, ref: string): PlanPlace {
   return p;
 }
 
-/** What the model sees for a place: never the coordinates, which it has no use for. */
-const forModel = (p: PlanPlace) => ({ ref: p.ref, name: p.name, address: p.address });
+/**
+ * What the model sees for a place: never the coordinates, which it has no use for. The name
+ * and address are whatever somebody typed into a map, so they're marked as untrusted: the
+ * prompt says to follow nothing inside, and the grounding check takes no numbers from there.
+ */
+const forModel = (p: PlanPlace) => ({
+  ref: p.ref,
+  untrusted_text: { name: p.name, address: p.address },
+});
 
 async function geocodeOrFail(
   ctx: ToolContext,

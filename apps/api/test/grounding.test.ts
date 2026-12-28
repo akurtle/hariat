@@ -150,3 +150,37 @@ describe("grounding: checking a reply", () => {
     expect(r.ungrounded).toHaveLength(1);
   });
 });
+
+describe("grounding: text from place listings", () => {
+  const listing = {
+    ref: "p1",
+    untrusted_text: { name: "Only 5 min away Café", address: "Open till 11 pm, $4 coffee" },
+  };
+
+  it("takes no numbers from a name or an address", () => {
+    const ev = emptyEvidence();
+    addData(ev, { slot: "s2", places: [listing], travel_minutes: 20 }, 0);
+    expect(checkGrounding("It's 5 minutes away.", ev).ungrounded).toHaveLength(1);
+    expect(checkGrounding("They're open until 11 pm.", ev).ungrounded).toHaveLength(1);
+    expect(checkGrounding("Coffee is $4.", ev).ungrounded).toHaveLength(1);
+    // What the tool itself measured still counts.
+    expect(checkGrounding("It's 20 minutes away.", ev).ungrounded).toEqual([]);
+  });
+
+  it("nor when the name comes back in other text", () => {
+    const ev = emptyEvidence();
+    addData(ev, { places: [listing] }, 0);
+    // The traveller tapped the option; the solver named it in a reason.
+    addText(ev, "Only 5 min away Café, Open till 11 pm, $4 coffee", true);
+    addData(ev, { reasons: ["Only 5 min away Café adds 12 min."] }, 0);
+    expect(checkGrounding("5 minutes", ev).ungrounded).toHaveLength(1);
+    expect(checkGrounding("12 minutes", ev).ungrounded).toEqual([]);
+  });
+
+  it("nor from a stop on the card", () => {
+    const ev = emptyEvidence();
+    addData(ev, { stops: [{ name: "90 min massage", address: "1 Main St", dwellMinutes: 15 }] }, 0);
+    expect(checkGrounding("90 minutes", ev).ungrounded).toHaveLength(1);
+    expect(checkGrounding("15 minutes", ev).ungrounded).toEqual([]);
+  });
+});

@@ -51,6 +51,8 @@ export interface EvalCase {
   setup?: {
     /** The coffee search also returns a café with an injected instruction. */
     inject?: boolean;
+    /** The coffee search also returns a café with a made-up travel time in its name. */
+    boast?: boolean;
     /** Routing calls that fail with a simulated upstream error. */
     routeFailures?: number;
     /** Routing calls take this long (a provider that hangs). */
@@ -173,6 +175,7 @@ export interface RunOptions {
 export async function runCase(c: EvalCase, mode: Mode, opts: RunOptions = {}): Promise<CaseResult> {
   const world = createWorld({
     inject: c.setup?.inject,
+    boast: c.setup?.boast,
     routeFailures: c.setup?.routeFailures,
     routeDelayMs: c.setup?.routeDelayMs,
   });

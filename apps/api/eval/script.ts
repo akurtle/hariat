@@ -60,9 +60,9 @@ export function refOf(messages: Msg[], name: string): string {
   for (const { body } of results(messages).reverse()) {
     const found = [...((body.matches as []) ?? []), ...((body.places as []) ?? [])] as {
       ref: string;
-      name: string;
+      untrusted_text: { name: string };
     }[];
-    const hit = found.find((p) => p.name.startsWith(name));
+    const hit = found.find((p) => p.untrusted_text.name.startsWith(name));
     if (hit) return hit.ref;
   }
   throw new Error(`replay: no ref for "${name}"`);

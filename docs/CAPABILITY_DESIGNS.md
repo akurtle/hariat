@@ -24,7 +24,7 @@ are shaped by them.
 | Nothing material changes without the user's confirmation | `save_trip` only proposes; Confirm commits with an `Idempotency-Key` (16, 30) |
 | Every fact says where it came from: provider, estimate, simulated or user | Source line under each answer; "estimate" labels on visit durations |
 | Every AI path has a fallback that needs no AI, inside a 10 s budget | Directions form, pre-filled (13, 31) |
-| Every new path gets eval cases, replayed in CI | `apps/api/eval`, 39 cases |
+| Every new path gets eval cases, replayed in CI | `apps/api/eval` |
 | Keep as little as possible: no raw text, audio, images or coordinates in traces; locations rounded when stored | `agent_traces`, rounding on save (9, SECURITY_PRIVACY.md) |
 
 ## Groundwork several of them need
