@@ -14,6 +14,8 @@
   --raspberry-ink: #8c2340;
   --raspberry-wash: #fbf1f4;
   --cobalt: #2e5aa7;
+  /* The other routes on the map: cobalt faded towards fog, so the chosen one stands out. */
+  --route-alt: #8aa0c6;
   --mustard: #d99a1e;
   --teal: #1e8c86;
   --teal-wash: #e3f3f1;

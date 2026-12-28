@@ -1,18 +1,25 @@
 import type { Route } from "@hariat/shared";
+import type { RouteOption } from "@/features/routes/options";
+import { RouteChoices } from "@/features/routes/RouteChoices";
 import { formatArrival, formatDistance, formatDuration } from "@/lib/format";
 import { fieldColor, fieldLetter, type StopField } from "../stops";
 
 interface Props {
-  route: Route;
+  /** The recommended route first, then its alternatives. */
+  options: RouteOption<Route>[];
+  selected: number;
+  onSelect: (index: number) => void;
   stops: StopField[];
   computedAt: Date;
 }
 
 /**
- * Total and per-leg distance and time, exactly as the routing provider gave them,
- * with a plain statement of whether live traffic is included.
+ * Total and per-leg distance and time of the route chosen, exactly as the routing provider
+ * gave them, with a plain statement of whether live traffic is included; the other routes
+ * found, to choose from; and why the chosen one.
  */
-export function RouteSummary({ route, stops, computedAt }: Props) {
+export function RouteSummary({ options, selected, onSelect, stops, computedAt }: Props) {
+  const route = (options[selected] ?? options[0])!.route;
   const traffic =
     route.mode !== "drive"
       ? null
@@ -30,6 +37,8 @@ export function RouteSummary({ route, stops, computedAt }: Props) {
         Leaving at {formatArrival(0, computedAt)}, arrive around{" "}
         {formatArrival(route.durationSeconds, computedAt)}. {traffic}
       </p>
+
+      <RouteChoices options={options} selected={selected} onSelect={onSelect} />
 
       {route.legs.length > 1 && (
         <ol className="legs">

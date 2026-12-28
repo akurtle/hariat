@@ -125,7 +125,13 @@ export function DirectionsView({ directions, getNear, userLocation, locate }: Pr
       {error && <p className="notice notice--error">{error}</p>}
 
       {route && computedAt && (
-        <RouteSummary route={route} stops={form.stops} computedAt={computedAt} />
+        <RouteSummary
+          options={directions.options}
+          selected={directions.selected}
+          onSelect={directions.selectRoute}
+          stops={form.stops}
+          computedAt={computedAt}
+        />
       )}
     </form>
   );

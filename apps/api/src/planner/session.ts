@@ -91,6 +91,8 @@ export interface CachedRoute {
   avoid: string;
   /** Whether toll prices were asked for (a budget): a route without them can't price one. */
   tollPrices: boolean;
+  /** Whether it came with its alternatives (save_trip's): one without can't offer a choice. */
+  alternatives: boolean;
   /** When it was computed (ms): live traffic goes out of date. */
   at: number;
   route: Route;

@@ -2,6 +2,7 @@ import {
   roundLatLng,
   RouteAvoid,
   TravelMode,
+  ViaPoint,
   type SavedTrip,
   type SavedTripSummary,
   type TripStatus,
@@ -47,7 +48,12 @@ const StoredPlan = z.object({
       }),
     )
     .min(2),
-  route: z.object({ distanceMeters: z.number(), durationSeconds: z.number() }),
+  route: z.object({
+    distanceMeters: z.number(),
+    durationSeconds: z.number(),
+    // Set when an alternative route was chosen; trips saved before that have none.
+    via: z.array(ViaPoint).default([]),
+  }),
   dwellMinutes: z.number(),
 });
 type StoredPlan = z.infer<typeof StoredPlan>;
@@ -99,6 +105,7 @@ export function createDbTripStore(db: Db, { listLimit }: TripStoreOptions): Trip
       mode: plan.data.mode,
       avoid: plan.data.avoid,
       stops: stopsOf(plan.data),
+      via: plan.data.route.via,
       planned: {
         distanceMeters: plan.data.route.distanceMeters,
         durationSeconds: plan.data.route.durationSeconds,

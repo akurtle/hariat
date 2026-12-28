@@ -61,15 +61,17 @@ export function App() {
   const routePins = useMemo(() => formPins(directions.form), [directions.form]);
   const onDirections = view === "directions";
   const onTrips = view === "trips";
+  // In trip mode: the route from here; otherwise the trip's route right now.
+  const tripPath = running ? (run.route?.path ?? null) : (trips.route?.path ?? null);
+  const tripRoutes = useMemo(
+    () => (tripPath ? [{ path: tripPath, selected: true }] : []),
+    [tripPath],
+  );
   const map = onTrips
-    ? {
-        pins: trips.pins,
-        // In trip mode: the route from here; otherwise the trip's route right now.
-        route: running ? (run.route?.path ?? null) : (trips.route?.path ?? null),
-      }
+    ? { pins: trips.pins, routes: tripRoutes, onSelectRoute: undefined }
     : onDirections
-      ? { pins: routePins, route: directions.route?.path ?? null }
-      : { pins: chat.pins, route: chat.route };
+      ? { pins: routePins, routes: directions.mapRoutes, onSelectRoute: directions.selectRoute }
+      : { pins: chat.pins, routes: chat.routes, onSelectRoute: chat.chooseMapRoute };
 
   return (
     <div className="app">
@@ -77,7 +79,8 @@ export function App() {
         mapRef={mapRef}
         panelRef={panelRef}
         pins={map.pins}
-        route={map.route}
+        routes={map.routes}
+        onSelectRoute={map.onSelectRoute}
         selectedKey={view === "ask" ? chat.selectedKey : null}
         onSelect={(key) => view === "ask" && chat.activeId && chat.select(chat.activeId, key)}
         follow={onTrips && running}

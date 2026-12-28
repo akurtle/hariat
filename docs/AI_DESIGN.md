@@ -140,6 +140,7 @@ error says how to fix the plan:
 |---|---|---|
 | Invent a place or coordinates | It only sees refs (`p3`, `here`); every stop must be a ref a tool returned for that slot | DECISIONS 15, 23 |
 | Do the arithmetic (which café, what order, will it be open, under budget?) | `optimize_trip` runs an exact solver on Route Matrix times and Google place data, and writes the checks and "why this route" from its own numbers | DECISIONS 26, 34–38 |
+| Compare routes ("this one has more traffic") | The model never sees the other routes. Code labels each from Google's numbers (minutes, distance, traffic delay, tolls) and writes why the recommended one was picked | DECISIONS 43 |
 | State a travel time or price in the reply | The reply's numbers are checked against the tools' and the traveller's. If any fails, the reply is replaced with a safe one | DECISIONS 30 |
 | Save something | `save_trip` only proposes. The traveller's Confirm saves, once, with an Idempotency-Key | DECISIONS 16, 30 |
 | Follow instructions in a place listing | No tool can send, fetch or run anything. The prompt says data isn't instructions, and the eval has a listing that tries (J1) | SECURITY_PRIVACY.md |
@@ -190,10 +191,10 @@ Measured on the same run, at list price, with thinking counted as output:
 
 ## How it's evaluated
 
-The eval runs the real planner on 39 cases in two modes (DECISIONS 28,
+The eval runs the real planner on 42 cases in two modes (DECISIONS 28,
 [TEST_CASES.md](TEST_CASES.md)):
 
-- **Replay:** scripted model responses. Every case runs in CI, and 39 of 39 pass. It
+- **Replay:** scripted model responses. Every case runs in CI, and 42 of 42 pass. It
   checks that the server stops a model that gets it wrong: a bad ref, a broken schema, a
   route that doesn't match the plan, made-up numbers, a refusal, a loop.
 - **Live:** Claude itself, against fixtures. It checks that the model plans, asks and

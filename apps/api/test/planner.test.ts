@@ -1508,3 +1508,82 @@ describe("planner: reusing routes", () => {
     expect(await twice(HERE, { routeMaxAgeMs: 0 })).toEqual([HERE, HERE]);
   });
 });
+
+describe("planner: other routes, and confirming the one chosen", () => {
+  /** SYNTHETIC: a router that, asked for alternatives, offers one slower route. */
+  const withOneAlternative = vi.fn(async (req: RouteRequest): Promise<Route> => {
+    const main = fakeRoute(req);
+    if (!req.alternatives) return main;
+    const slower = { ...main, durationSeconds: main.durationSeconds + 120, path: [...req.stops] };
+    return {
+      ...main,
+      label: "Fastest · 10 min",
+      why: ["Fastest of the 2 routes: 2 min sooner than the next."],
+      alternatives: [
+        {
+          label: "+2 min · other roads",
+          details: ["2 min slower than the recommended route (12 min against 10 min)."],
+          via: [{ leg: 0, lat: 47.566, lng: -52.73 }],
+          route: slower,
+        },
+      ],
+    };
+  });
+
+  function setupAlt() {
+    const saveTrip = vi.fn<TripSaver>(async () => "trip-1");
+    const planner = createPlanner({
+      model: scripted(...PLAN_STEPS),
+      sessions: new SessionStore({ ttlMs: 60_000, maxSessions: 10 }),
+      geocode: fakeGeocode,
+      route: withOneAlternative,
+      saveTrip,
+      trace: async () => {},
+      options: OPTIONS,
+    });
+    return { planner, saveTrip };
+  }
+
+  it("proposes the other routes with their own numbers and checks, and why the first", async () => {
+    const { planner } = setupAlt();
+    const res = await planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
+    const p = res.proposal!;
+    expect(p.route.label).toBe("Fastest · 10 min");
+    expect(p.route.why).toEqual(["Fastest of the 2 routes: 2 min sooner than the next."]);
+    expect(p.alternatives).toHaveLength(1);
+    expect(p.alternatives![0]).toMatchObject({
+      label: "+2 min · other roads",
+      route: { durationSeconds: 720 },
+      avoidChecks: [],
+    });
+  });
+
+  it("saves the route chosen, with its via points, and drops the others", async () => {
+    const { planner, saveTrip } = setupAlt();
+    const res = await planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
+    const done = await planner.confirm(res.proposal!.id, res.sessionId, undefined, 1);
+    const saved = saveTrip.mock.calls[0]![0];
+    expect(saved.route).toMatchObject({
+      durationSeconds: 720,
+      label: "+2 min · other roads",
+      via: [{ leg: 0, lat: 47.566, lng: -52.73 }],
+    });
+    expect(saved.alternatives).toBeUndefined();
+    expect(done.proposal.route.durationSeconds).toBe(720);
+    expect(done.proposal.status).toBe("confirmed");
+  });
+
+  it("refuses a route that wasn't offered, and saves nothing", async () => {
+    const { planner, saveTrip } = setupAlt();
+    const res = await planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
+    await expect(
+      planner.confirm(res.proposal!.id, res.sessionId, undefined, 2),
+    ).rejects.toMatchObject({
+      kind: "not_found",
+    });
+    expect(saveTrip).not.toHaveBeenCalled();
+    // The proposal is still there to confirm with a route that exists.
+    await planner.confirm(res.proposal!.id, res.sessionId);
+    expect(saveTrip.mock.calls[0]![0].route.durationSeconds).toBe(600);
+  });
+});

@@ -16,7 +16,7 @@ import type { Pin } from "@/features/places/pins";
 import { ControlSlot, createYouAreHereElement } from "../controlSlot";
 import { createPinElement } from "../markers";
 import { isBottomSheet, measure, viewPadding } from "../padding";
-import { setRouteLine } from "../routeLine";
+import { createRouteLabel, setRouteLines, type MapRoute } from "../routeLine";
 import "../map.css";
 
 // MapLibre finds its worker relative to its own file, which Vite's dependency
@@ -30,8 +30,10 @@ interface Props {
   pins: Pin[];
   selectedKey: string | null;
   onSelect: (key: string) => void;
-  /** A route to draw, as the routing provider's path; null draws none. */
-  route: LatLng[] | null;
+  /** Routes to draw, as the routing provider's paths: the chosen one first in weight. */
+  routes: MapRoute[];
+  /** A route that was tapped (its index in routes); without it, routes can't be chosen. */
+  onSelectRoute?: (index: number) => void;
   /** The device's position once the user has shared it. */
   userLocation: LatLng | null;
   /** Extra buttons, stacked with the map's own controls. */
@@ -44,7 +46,7 @@ interface Props {
 }
 
 export function MapView(props: Props) {
-  const { mapRef, panelRef, pins, route, selectedKey, onSelect, userLocation, controls } = props;
+  const { mapRef, panelRef, pins, routes, selectedKey, onSelect, userLocation, controls } = props;
   const follow = props.follow ?? false;
   const containerRef = useRef<HTMLDivElement>(null);
   const markersRef = useRef(new Map<string, { marker: Marker; el: HTMLElement }>());
@@ -53,8 +55,11 @@ export function MapView(props: Props) {
   // Sources and layers can only be added once the style has loaded.
   const [styleLoaded, setStyleLoaded] = useState(false);
   const onSelectRef = useRef(onSelect);
+  const onSelectRouteRef = useRef(props.onSelectRoute);
+  const routeLabelsRef = useRef<Marker[]>([]);
   useEffect(() => {
     onSelectRef.current = onSelect;
+    onSelectRouteRef.current = props.onSelectRoute;
   });
 
   // Create the map once.
@@ -126,16 +131,29 @@ export function MapView(props: Props) {
     }
   }, [pins, mapRef, panelRef, follow]);
 
-  // Draw the route and frame all of it (after the pins effect, so this framing wins).
+  // Draw the routes, label them, and frame all of them (after the pins effect, so this
+  // framing wins). Choosing another route redraws without moving the map.
+  const framedRef = useRef<LatLng[][]>([]);
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !styleLoaded) return;
-    setRouteLine(map, route);
-    if (follow || !route || route.length < 2) return;
+    const paths = routes.map((r) => r.path);
+    setRouteLines(map, routes, (i) => onSelectRouteRef.current?.(i));
+    routeLabelsRef.current.forEach((m) => m.remove());
+    routeLabelsRef.current = routes.flatMap((r, i) => {
+      if (!r.label || !r.labelAt || routes.length < 2) return [];
+      const el = createRouteLabel(r, () => onSelectRouteRef.current?.(i));
+      return [new Marker({ element: el }).setLngLat([r.labelAt.lng, r.labelAt.lat]).addTo(map)];
+    });
+    const samePaths =
+      framedRef.current.length === paths.length &&
+      framedRef.current.every((p, i) => p === paths[i]);
+    framedRef.current = paths;
+    if (follow || samePaths || paths.every((p) => p.length < 2)) return;
     const bounds = new LngLatBounds();
-    route.forEach((p) => bounds.extend([p.lng, p.lat]));
+    paths.forEach((path) => path.forEach((p) => bounds.extend([p.lng, p.lat])));
     map.fitBounds(bounds, { padding: viewPadding(...measure(panelRef.current)) });
-  }, [route, styleLoaded, mapRef, panelRef, follow]);
+  }, [routes, styleLoaded, mapRef, panelRef, follow]);
 
   // Highlight and fly to the selected pin.
   useEffect(() => {

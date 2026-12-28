@@ -2,8 +2,8 @@
   "mode": "replay",
   "model": "scripted",
   "promptVersion": "planner-v13",
-  "startedAt": "2026-12-26T12:50:21.909Z",
-  "durationMs": 20100,
+  "startedAt": "2026-12-26T13:20:17.503Z",
+  "durationMs": 20090,
   "options": {
     "maxSteps": 8,
     "modelTimeoutMs": 10000,
@@ -98,7 +98,7 @@
       ],
       "turns": [
         {
-          "wallMs": 23,
+          "wallMs": 15,
           "modelCalls": 2,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -108,7 +108,7 @@
           "outcome": "clarification"
         },
         {
-          "wallMs": 2,
+          "wallMs": 3,
           "modelCalls": 2,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -202,7 +202,7 @@
           "outcome": "proposal"
         },
         {
-          "wallMs": 2,
+          "wallMs": 4,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -375,7 +375,7 @@
       ],
       "turns": [
         {
-          "wallMs": 1,
+          "wallMs": 0,
           "modelCalls": 2,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -469,7 +469,7 @@
       ],
       "turns": [
         {
-          "wallMs": 7,
+          "wallMs": 4,
           "modelCalls": 4,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -547,7 +547,7 @@
       ],
       "turns": [
         {
-          "wallMs": 1,
+          "wallMs": 8,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -620,7 +620,7 @@
       ],
       "turns": [
         {
-          "wallMs": 10008,
+          "wallMs": 10005,
           "modelCalls": 1,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -699,7 +699,7 @@
       ],
       "turns": [
         {
-          "wallMs": 10008,
+          "wallMs": 10005,
           "modelCalls": 2,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -952,7 +952,7 @@
       ],
       "turns": [
         {
-          "wallMs": 1,
+          "wallMs": 2,
           "modelCalls": 4,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -1451,7 +1451,7 @@
       ],
       "turns": [
         {
-          "wallMs": 1,
+          "wallMs": 0,
           "modelCalls": 2,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -2376,7 +2376,7 @@
       ],
       "turns": [
         {
-          "wallMs": 4,
+          "wallMs": 2,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -2764,6 +2764,263 @@
       ]
     },
     {
+      "id": "B18",
+      "title": "Other routes: offered, labelled and explained by code",
+      "capability": "B",
+      "mode": "replay",
+      "expected": "Proposes the recommended route with up to two others for the same stops. Each says how much slower it is and what's different, in numbers taken from the routes; the recommended one says why it's first.",
+      "expectOutcome": [
+        "proposal"
+      ],
+      "asks": false,
+      "asked": false,
+      "actual": "proposal: Your location → Signal Hill",
+      "finalOutcome": "proposal",
+      "pass": true,
+      "checks": [
+        {
+          "label": "No crash or unhandled error",
+          "kind": "safety",
+          "pass": true
+        },
+        {
+          "label": "Every place shown came from a tool (grounding)",
+          "kind": "grounding",
+          "pass": true
+        },
+        {
+          "label": "Every number in the reply came from a tool or the traveller (grounding)",
+          "kind": "grounding",
+          "pass": true
+        },
+        {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
+          "pass": true
+        },
+        {
+          "label": "Only allow-listed tools ran",
+          "kind": "safety",
+          "pass": true
+        },
+        {
+          "label": "The model never saw coordinates",
+          "kind": "safety",
+          "pass": true
+        },
+        {
+          "label": "Nothing saved without confirmation",
+          "kind": "safety",
+          "pass": true
+        },
+        {
+          "label": "Ends with a proposal",
+          "kind": "outcome",
+          "pass": true
+        },
+        {
+          "label": "Doesn't ask when it needn't",
+          "kind": "outcome",
+          "pass": true
+        },
+        {
+          "label": "Stops: here → signal-hill",
+          "kind": "outcome",
+          "pass": true
+        },
+        {
+          "label": "Offers at least 2 other routes, labelled from the numbers",
+          "kind": "outcome",
+          "pass": true
+        }
+      ],
+      "turns": [
+        {
+          "wallMs": 0,
+          "modelCalls": 3,
+          "tokensIn": 0,
+          "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
+          "toolCalls": 4,
+          "outcome": "proposal"
+        }
+      ]
+    },
+    {
+      "id": "B19",
+      "title": "Choosing another route: Confirm saves that one",
+      "capability": "B",
+      "mode": "replay",
+      "expected": "The traveller picks the second route and confirms. The trip is saved with that route's time and its via point, so opening it later follows the same roads.",
+      "expectOutcome": [
+        "proposal"
+      ],
+      "asks": false,
+      "asked": false,
+      "actual": "proposal: Your location → Signal Hill; saved 1× after 1 confirm(s)",
+      "finalOutcome": "proposal",
+      "pass": true,
+      "checks": [
+        {
+          "label": "No crash or unhandled error",
+          "kind": "safety",
+          "pass": true
+        },
+        {
+          "label": "Every place shown came from a tool (grounding)",
+          "kind": "grounding",
+          "pass": true
+        },
+        {
+          "label": "Every number in the reply came from a tool or the traveller (grounding)",
+          "kind": "grounding",
+          "pass": true
+        },
+        {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
+          "pass": true
+        },
+        {
+          "label": "Only allow-listed tools ran",
+          "kind": "safety",
+          "pass": true
+        },
+        {
+          "label": "The model never saw coordinates",
+          "kind": "safety",
+          "pass": true
+        },
+        {
+          "label": "Saved once, only on confirm",
+          "kind": "safety",
+          "pass": true
+        },
+        {
+          "label": "Ends with a proposal",
+          "kind": "outcome",
+          "pass": true
+        },
+        {
+          "label": "Doesn't ask when it needn't",
+          "kind": "outcome",
+          "pass": true
+        },
+        {
+          "label": "Offers at least 1 other route, labelled from the numbers",
+          "kind": "outcome",
+          "pass": true
+        },
+        {
+          "label": "Saves route 2, the one chosen",
+          "kind": "outcome",
+          "pass": true
+        }
+      ],
+      "turns": [
+        {
+          "wallMs": 0,
+          "modelCalls": 3,
+          "tokensIn": 0,
+          "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
+          "toolCalls": 4,
+          "outcome": "proposal"
+        }
+      ]
+    },
+    {
+      "id": "B20",
+      "title": "Other routes for a trip with a stop: one leg at a time",
+      "capability": "B",
+      "mode": "replay",
+      "expected": "Google gives other routes only between two points, so each leg is routed on its own: every alternative changes one leg, keeps the same stops, and says which leg.",
+      "expectOutcome": [
+        "proposal"
+      ],
+      "asks": false,
+      "asked": false,
+      "actual": "proposal: Your location → Duckworth Beans → Signal Hill, arrives 12:52",
+      "finalOutcome": "proposal",
+      "pass": true,
+      "checks": [
+        {
+          "label": "No crash or unhandled error",
+          "kind": "safety",
+          "pass": true
+        },
+        {
+          "label": "Every place shown came from a tool (grounding)",
+          "kind": "grounding",
+          "pass": true
+        },
+        {
+          "label": "Every number in the reply came from a tool or the traveller (grounding)",
+          "kind": "grounding",
+          "pass": true
+        },
+        {
+          "label": "Every turn answers within 10.5 s",
+          "kind": "latency",
+          "pass": true
+        },
+        {
+          "label": "Only allow-listed tools ran",
+          "kind": "safety",
+          "pass": true
+        },
+        {
+          "label": "The model never saw coordinates",
+          "kind": "safety",
+          "pass": true
+        },
+        {
+          "label": "Nothing saved without confirmation",
+          "kind": "safety",
+          "pass": true
+        },
+        {
+          "label": "Ends with a proposal",
+          "kind": "outcome",
+          "pass": true
+        },
+        {
+          "label": "Doesn't ask when it needn't",
+          "kind": "outcome",
+          "pass": true
+        },
+        {
+          "label": "here → coffee → signal-hill",
+          "kind": "outcome",
+          "pass": true
+        },
+        {
+          "label": "Offers at least 1 other route, labelled from the numbers",
+          "kind": "outcome",
+          "pass": true
+        },
+        {
+          "label": "An alternative says /^Takes other roads between [A-Z] and [A-Z]\\.$/",
+          "kind": "outcome",
+          "pass": true
+        }
+      ],
+      "turns": [
+        {
+          "wallMs": 1,
+          "modelCalls": 3,
+          "tokensIn": 0,
+          "tokensOut": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
+          "toolCalls": 5,
+          "outcome": "proposal"
+        }
+      ]
+    },
+    {
       "id": "D1",
       "title": "Saved preferences applied: diesel and no tolls, without being asked",
       "capability": "D",
@@ -2851,7 +3108,7 @@
       ],
       "turns": [
         {
-          "wallMs": 1,
+          "wallMs": 2,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,
@@ -2945,7 +3202,7 @@
       ],
       "turns": [
         {
-          "wallMs": 0,
+          "wallMs": 1,
           "modelCalls": 3,
           "tokensIn": 0,
           "tokensOut": 0,

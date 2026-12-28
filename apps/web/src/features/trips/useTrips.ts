@@ -90,6 +90,8 @@ export function useTrips(active: boolean): TripsState {
           stops: t.stops.map(({ lat, lng }) => ({ lat, lng })),
           mode: t.mode,
           ...(t.avoid.length > 0 && { avoid: t.avoid }),
+          // The route chosen at Confirm, not Google's default.
+          ...(t.via.length > 0 && { via: t.via }),
         })
           .then((r) => openId.current === id && setRoute(r))
           .catch((err: unknown) => openId.current === id && setRouteError(message(err)))

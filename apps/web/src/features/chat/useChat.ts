@@ -1,7 +1,9 @@
 import type { LatLng, PlanResponse, TripProposal } from "@hariat/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { locationPermission, type LocationPermission } from "@/features/location/geolocate";
+import type { MapRoute } from "@/features/map/routeLine";
 import { placesToPins, type Pin } from "@/features/places/pins";
+import { clampChoice, mapRoutesOf, proposalOptions } from "@/features/routes/options";
 import { isAbort } from "@/lib/http";
 import { confirmProposal, rejectProposal, sendPlan, type PlanProgress } from "./api";
 import { progressOf, type Progress } from "./progress";
@@ -33,9 +35,15 @@ export interface ChatState {
   selectedKey: string | null;
   /** Pins for the active answer: the proposed stops, or the options to choose from. */
   pins: Pin[];
-  /** The active proposal's route, for the map. */
-  route: LatLng[] | null;
+  /** The active proposal's routes, for the map: the chosen one bold. */
+  routes: MapRoute[];
   proposalState: (id: string) => ProposalState;
+  /** The route chosen for a proposal: 0 is the recommended one. */
+  routeChoice: (proposalId: string) => number;
+  /** Chooses a route for a proposal, and puts that answer on the map. */
+  chooseRoute: (proposalId: string, index: number) => void;
+  /** Chooses a route of the proposal on the map (one tapped there). */
+  chooseMapRoute: (index: number) => void;
   setInput: (value: string) => void;
   send: (text: string) => Promise<void>;
   /** Asks for the location (the browser's prompt, if needed) and carries on from it. */
@@ -80,8 +88,9 @@ export function useChat(
   const [activeId, setActiveId] = useState<string | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [proposals, setProposals] = useState<Record<string, ProposalState>>({});
+  const [choices, setChoices] = useState<Record<string, number>>({});
   const sessionId = useRef<string | undefined>(undefined);
-  /** One Idempotency-Key per proposal, reused when a confirm is retried. */
+  /** One Idempotency-Key per proposal and route chosen, reused when a confirm is retried. */
   const confirmKeys = useRef(new Map<string, string>());
   const nextId = useRef(0);
   const newId = () => String(++nextId.current);
@@ -91,7 +100,24 @@ export function useChat(
     return turn?.role === "assistant" ? turn.response : null;
   }, [turns, activeId]);
   const pins = useMemo(() => (active ? pinsFor(active) : []), [active]);
-  const route = active?.proposal?.route.path ?? null;
+  const activeProposal = active?.proposal;
+  const options = useMemo(
+    () => (activeProposal ? proposalOptions(activeProposal) : []),
+    [activeProposal],
+  );
+  const routeChoice = (id: string) => choices[id] ?? 0;
+  const activeChoice = activeProposal
+    ? clampChoice(choices[activeProposal.id] ?? 0, options.length)
+    : 0;
+  const routes = useMemo(() => mapRoutesOf(options, activeChoice), [options, activeChoice]);
+
+  const chooseRoute = (proposalId: string, index: number) => {
+    const turn = turns.find(
+      (t) => t.role === "assistant" && t.response.proposal?.id === proposalId,
+    );
+    if (turn) setActiveId(turn.id);
+    setChoices((c) => ({ ...c, [proposalId]: index }));
+  };
 
   /**
    * Sends a message. `here` is passed in when the location was just found, because
@@ -161,17 +187,16 @@ export function useChat(
   }
 
   /** Replaces a proposal everywhere it appears in the thread (its status changed). */
-  function updateProposal(next: TripProposal) {
+  function updateProposal(next: TripProposal, choice = 0) {
     setTurns((all) =>
       all.map((t) => {
         const current = t.role === "assistant" ? t.response.proposal : undefined;
         if (t.role !== "assistant" || current?.id !== next.id) return t;
         // A replayed confirm comes back without the route line (the server
-        // doesn't store it): keep the one already on the map.
+        // doesn't store it): keep the chosen one already on the map.
+        const path = current && proposalOptions(current)[choice]?.route.path;
         const proposal =
-          next.route.path.length === 0 && current
-            ? { ...next, route: { ...next.route, path: current.route.path } }
-            : next;
+          next.route.path.length === 0 && path ? { ...next, route: { ...next.route, path } } : next;
         return { ...t, response: { ...t.response, proposal } };
       }),
     );
@@ -183,13 +208,22 @@ export function useChat(
     setProposals((p) => ({ ...p, [proposal.id]: { ...IDLE, busy: true } }));
     try {
       if (action === "confirm") {
-        let key = confirmKeys.current.get(proposal.id);
+        const choice = clampChoice(choices[proposal.id] ?? 0, proposalOptions(proposal).length);
+        // A retry reuses the key; a different route is a different request, with its own.
+        const keyFor = `${proposal.id}:${choice}`;
+        let key = confirmKeys.current.get(keyFor);
         if (!key) {
           key = crypto.randomUUID();
-          confirmKeys.current.set(proposal.id, key);
+          confirmKeys.current.set(keyFor, key);
         }
-        const res = await confirmProposal(proposal.id, { sessionId: session }, key);
-        updateProposal(res.proposal);
+        const res = await confirmProposal(
+          proposal.id,
+          { sessionId: session, ...(choice > 0 && { route: choice }) },
+          key,
+        );
+        updateProposal(res.proposal, choice);
+        // The saved proposal has just the route chosen.
+        setChoices((c) => ({ ...c, [proposal.id]: 0 }));
         setProposals((p) => ({ ...p, [proposal.id]: { ...IDLE, tripId: res.tripId } }));
       } else {
         updateProposal(await rejectProposal(proposal.id, { sessionId: session }));
@@ -216,6 +250,7 @@ export function useChat(
     setActiveId(null);
     setSelectedKey(null);
     setProposals({});
+    setChoices({});
   }, []);
 
   return {
@@ -228,8 +263,13 @@ export function useChat(
     activeId,
     selectedKey,
     pins,
-    route,
+    routes,
     proposalState: (id) => proposals[id] ?? IDLE,
+    routeChoice,
+    chooseRoute,
+    chooseMapRoute: (index) => {
+      if (activeProposal) chooseRoute(activeProposal.id, index);
+    },
     setInput,
     send,
     shareLocation,

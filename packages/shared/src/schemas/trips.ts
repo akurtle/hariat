@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { RouteAvoid, TravelMode } from "./route";
+import type { RouteAvoid, TravelMode, ViaPoint } from "./route";
 
 /**
  * Saved trips: what the user confirmed, read back for the Trips tab. Until
@@ -40,6 +40,8 @@ export interface SavedTrip {
   /** Roads the trip was planned to stay off; routes for it are asked to avoid them too. */
   avoid: RouteAvoid[];
   stops: SavedTripStop[];
+  /** Pass-through points of the route chosen at Confirm; routes for the trip follow them. */
+  via: ViaPoint[];
   /** The route as it was when the trip was confirmed (live traffic then). */
   planned: { distanceMeters: number; durationSeconds: number; dwellMinutes: number };
   createdAt: string;

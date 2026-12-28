@@ -228,7 +228,7 @@ export function createApp({
         try {
           res.json(
             action === "confirm"
-              ? await planner.confirm(id, input.data.sessionId, key)
+              ? await planner.confirm(id, input.data.sessionId, key, input.data.route)
               : { proposal: await planner.reject(id, input.data.sessionId) },
           );
         } catch (err) {

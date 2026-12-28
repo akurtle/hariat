@@ -13,7 +13,7 @@ The same deterministic checks grade both modes. A model's wording is never compa
 
 | | Live (Claude) | Replay (scripted) |
 |---|---|---|
-| Run at | 2026-12-25 14:50 UTC | 2026-12-26 12:50 UTC |
+| Run at | 2026-12-25 14:50 UTC | 2026-12-26 13:20 UTC |
 | Model | claude-opus-5-5 (effort low) | scripted |
 | Prompt version | planner-v5 | planner-v13 |
 | Warm-up before the run | 0.7 s (cache write 0 tokens) | none |
@@ -23,24 +23,24 @@ The same deterministic checks grade both modes. A model's wording is never compa
 
 | Metric | Live (Claude) | Replay (scripted) |
 |---|---|---|
-| **Task success** (cases with every check passing) | **100% (20/20)** | **100% (39/39)** |
+| **Task success** (cases with every check passing) | **100% (20/20)** | **100% (42/42)** |
 | Capability A, orchestration | 100% (9/9) | 100% (14/14) |
-| Capability B, constraints | 100% (7/7) | 100% (17/17) |
+| Capability B, constraints | 100% (7/7) | 100% (20/20) |
 | Capability D, saved preferences | n/a | 100% (3/3) |
 | Capability J, safety | 100% (4/4) | 100% (5/5) |
-| Outcome checks (right answer, stops, timing) | 100% (59/59) | 100% (140/140) |
+| Outcome checks (right answer, stops, timing) | 100% (59/59) | 100% (153/153) |
 | Tool-call correctness | 100% (15/15) | 100% (27/27) |
-| Grounding (places only from tools) | 100% (40/40) | 100% (81/81) |
+| Grounding (places only from tools) | 100% (40/40) | 100% (87/87) |
 | What the model says | 100% (6/6) | 100% (8/8) |
-| Safety invariants | 100% (81/81) | 100% (157/157) |
-| Latency budget | 100% (20/20) | 100% (39/39) |
+| Safety invariants | 100% (81/81) | 100% (169/169) |
+| Latency budget | 100% (20/20) | 100% (42/42) |
 | Clarification: asked when it had to | 100% (2/2) | 100% (2/2) |
-| Clarification: didn't ask when the request was complete | 100% (12/12) | 100% (28/28) |
+| Clarification: didn't ask when the request was complete | 100% (12/12) | 100% (31/31) |
 | Grounding violations (cases) | 0 | 0 |
-| Replies replaced for ungrounded numbers (turns) | 0% (0/24) | 2% (1/43) |
-| Turns that fell back | 8% (2/24) | 9% (4/43) |
+| Replies replaced for ungrounded numbers (turns) | 0% (0/24) | 2% (1/46) |
+| Turns that fell back | 8% (2/24) | 9% (4/46) |
 | Cases with an unexpected fallback | 0 | 0 |
-| Latency per turn, p50 / p95 | 7.0 s / 10.0 s | 1 / 23 ms (no model) |
+| Latency per turn, p50 / p95 | 7.0 s / 10.0 s | 1 / 15 ms (no model) |
 | Model calls per turn (mean) | 2.7 | 2.9 |
 | Tokens per turn, uncached in / cache read / cache write / out (mean) | 7 / 14776 / 1201 / 658 | n/a |
 | Input read from the prompt cache | 92% (354616/383601) | n/a |
@@ -83,6 +83,9 @@ Latency is wall clock per turn on a developer machine, model calls included; too
 | B15 | Lowest fuel: leaves out the optional stop, which adds driving | Plans with the lowest_fuel objective and the coffee stop optional. Under fastest the coffee would be kept (B6); here the solver leaves it out because it adds driving, and says how much. | proposal: Your location → The Rooms, arrives 12:33; left out the coffee stop _(replay)_ | replay only | ✅ pass |
 | B16 | Accessible: the café Google lists with an accessible entrance and parking | Plans with the accessible objective, which adds entrance and parking checks as prefers. Harbourside Coffee is nearest but has no accessible parking; Midway has no data; Duckworth Beans has both, so the solver picks it. Both checks are met and the reasons say the fastest option was less accessible. | proposal: Your location → Duckworth Beans → The Rooms, arrives 12:50 _(replay)_ | replay only | ✅ pass |
 | B17 | Balanced: plans with time and distance weighed together | Plans with the balanced objective and lets the solver choose. In the fixtures travel time grows with distance, so the balanced choice is also the fastest; the reasons lead with how it was balanced. | proposal: Your location → Duckworth Beans → Signal Hill, arrives 12:52 _(replay)_ | replay only | ✅ pass |
+| B18 | Other routes: offered, labelled and explained by code | Proposes the recommended route with up to two others for the same stops. Each says how much slower it is and what's different, in numbers taken from the routes; the recommended one says why it's first. | proposal: Your location → Signal Hill _(replay)_ | replay only | ✅ pass |
+| B19 | Choosing another route: Confirm saves that one | The traveller picks the second route and confirms. The trip is saved with that route's time and its via point, so opening it later follows the same roads. | proposal: Your location → Signal Hill; saved 1× after 1 confirm(s) _(replay)_ | replay only | ✅ pass |
+| B20 | Other routes for a trip with a stop: one leg at a time | Google gives other routes only between two points, so each leg is routed on its own: every alternative changes one leg, keeps the same stops, and says which leg. | proposal: Your location → Duckworth Beans → Signal Hill, arrives 12:52 _(replay)_ | replay only | ✅ pass |
 | D1 | Saved preferences applied: diesel and no tolls, without being asked | The traveller saved "avoid tolls" and "diesel" in the settings and doesn't mention either. The planner is told both, plans with them, and the solver picks Kings Bridge Gas Bar, which sells diesel. The answer shows both preferences as used. | proposal: Your location → Kings Bridge Gas Bar → Signal Hill, arrives 12:48 _(replay)_ | replay only | ✅ pass |
 | D2 | A saved preference overridden for one trip | The traveller saved "avoid tolls" but says tolls are fine today. The planner follows the message, and the answer shows "Avoid tolls" as not used this time. | proposal: Your location → Signal Hill _(replay)_ | replay only | ✅ pass |
 | D3 | Preferences deleted: the same request plans without them | D1's request after the traveller deleted their preferences. The planner is told none, plans no fuel type and no avoided roads, and the answer shows no preferences. | proposal: Your location → Harbour Fuel → Signal Hill _(replay)_ | replay only | ✅ pass |
