@@ -23,6 +23,7 @@ import { SessionStore } from "./planner/session";
 import {
   createDbConfirmationLookup,
   createDbPlannerTraceSink,
+  createDbRunningTrips,
   createDbTripSaver,
 } from "./planner/store";
 import { createDbTripStore } from "./trips/store";
@@ -166,6 +167,7 @@ const planner = createPlanner({
   route,
   matrix,
   saveTrip: createDbTripSaver(database.db),
+  loadRunningTrip: createDbRunningTrips(database.db),
   findConfirmation: createDbConfirmationLookup(database.db),
   trace: createDbPlannerTraceSink(database.db),
   options: plannerOptions(config),

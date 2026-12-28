@@ -1765,3 +1765,34 @@ decides or words it. A planted instruction in a description is only ever text on
   traffic times, and nothing in the app creates user reports.
 - _A stop without fuel is only pointed out._ Picking another station needs changes to a trip in
   progress.
+
+## 52. A trip under way is changed by the planner, as the trip's next revision
+
+**Decision.** **Change trip** in trip mode opens the planner on the trip being driven.
+
+- The server reads the trip's latest revision and puts the stops still ahead into the
+  conversation as its current plan, starting from where the traveller is. The model revises that
+  plan like one it wrote itself. Stops that stay keep their places, so they aren't searched again.
+- The card says what changes ("Adds Harbour Fuel", "Drops Jumping Bean"), worked out by code.
+- Confirm writes the stops already visited plus the new ones as the next `trip_revisions` row. If
+  the trip has another revision by then, or has finished, nothing is saved and the traveller is
+  asked to try again. The browser also refuses a plan made before the stop just reached.
+
+**Why.** Plans change on the road. Going through the planner and Confirm keeps the rules every
+other trip has: places only from tools, numbers from providers, nothing saved without a tap.
+
+**Alternatives and trade-offs.**
+
+- _A new trip for what's left_ would need no new code, but would lose the visited stops and split
+  one drive into two saved trips.
+- _Buttons to add or drop a stop_ would be quicker for simple changes. They could still be added.
+- _A new tool for the model_ isn't needed: the trip comes with the message, so the system prompt
+  and tools are the same as for any other trip, and stay cached.
+- _Stop names reach the model in that message._ They're marked `untrusted_text` like tool results,
+  and numbers in them don't count as evidence for a reply.
+- _Only the mode, the roads avoided and the deadline carry over_ from the saved plan. A wish like
+  "wheelchair parking" has to be said again, unless it's a saved preference.
+- _Opening hours of the stops that stay aren't kept,_ so a check on them says "unknown".
+- _Planned totals after a change_ add up the legs already driven and the new route. The part of
+  the current leg already covered is left out.
+- _Not measured with Claude yet:_ the two new eval cases (A15, A16) have only run in replay.

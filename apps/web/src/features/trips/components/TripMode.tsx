@@ -16,6 +16,8 @@ interface Props {
   onFinish: () => void;
   onLeave: () => void;
   onUseReroute: (shown: ShownAlert) => void;
+  /** Opens the planner to add, skip or swap a stop. */
+  onChange: () => void;
   /** Demo tools, when they're turned on. */
   tools?: ReactNode;
 }
@@ -30,6 +32,7 @@ export function TripMode({
   onFinish,
   onLeave,
   onUseReroute,
+  onChange,
   tools,
 }: Props) {
   const { progress, next, finished, route, routeError, offRoute } = run;
@@ -100,6 +103,14 @@ export function TripMode({
             <div className="trip-mode__actions">
               <button type="button" className="primary-button" onClick={run.markHere}>
                 I'm at {pinLetter(next!)}
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={!hasPosition}
+                onClick={onChange}
+              >
+                Change trip
               </button>
               <button type="button" className="text-button" disabled={busy} onClick={onFinish}>
                 End trip

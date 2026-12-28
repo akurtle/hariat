@@ -24,10 +24,11 @@ import {
   tripStops,
   users,
 } from "../src/db/schema";
-import { IdempotencyReplay } from "../src/planner/service";
+import { IdempotencyReplay, TripMovedOn } from "../src/planner/service";
 import {
   createDbConfirmationLookup,
   createDbPlannerTraceSink,
+  createDbRunningTrips,
   createDbTripSaver,
 } from "../src/planner/store";
 import { createDbPreferenceStore } from "../src/preferences/store";
@@ -583,6 +584,112 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
       { version: 1, reason: "confirmed planner proposal" },
       { version: 2, reason: "rerouted: SIMULATED closure" },
     ]);
+  });
+
+  it("changes a trip under way as its next revision, unless it has moved on", async () => {
+    const userId = await newUser();
+    const save = createDbTripSaver(database.db);
+    const store = createDbTripStore(database.db, userId, { listLimit: 50 });
+    const load = createDbRunningTrips(database.db);
+    // SYNTHETIC proposals, shaped like the planner's.
+    const place = (id: string, lng: number, dwellMinutes: number | null = null) => ({
+      ref: id,
+      providerId: id,
+      provider: "photon" as const,
+      name: id,
+      address: "",
+      lat: 47.56,
+      lng,
+      dwellMinutes,
+    });
+    const leg = { distanceMeters: 1000, durationSeconds: 100 };
+    const proposal = {
+      id: randomUUID(),
+      title: `Test change ${randomUUID()}`,
+      mode: "drive" as const,
+      stops: [
+        place("A", -52.74),
+        place("B", -52.72, 10),
+        place("C", -52.7, 15),
+        place("D", -52.69),
+      ],
+      route: {
+        distanceMeters: 3000,
+        durationSeconds: 300,
+        trafficAware: true,
+        legs: [leg, leg, leg],
+        path: [],
+        warnings: [],
+        via: [
+          { leg: 0, lat: 47.561, lng: -52.73 },
+          { leg: 2, lat: 47.561, lng: -52.695 },
+        ],
+      },
+      dwellMinutes: 25,
+      status: "pending" as const,
+      expiresAt: new Date().toISOString(),
+      avoid: [],
+      avoidChecks: [],
+      objective: "fastest" as const,
+      deadlineAt: null,
+    };
+    const tripId = await save(userId, proposal);
+    createdTrips.push(tripId);
+    expect(await load(userId, tripId)).toBeNull(); // not started
+    await store.setStatus(tripId, "active");
+    expect(await load(await newUser(), tripId)).toBeNull();
+    const running = await load(userId, tripId);
+    expect(running).toMatchObject({ version: 1, title: proposal.title });
+    expect(running!.stops.map((s) => s.providerId)).toEqual(["A", "B", "C", "D"]);
+
+    // B reached: from there, skip C and add E.
+    const { lat, lng } = { lat: 47.56, lng: -52.715 };
+    const changed = {
+      ...proposal,
+      id: randomUUID(),
+      title: "Changed",
+      stops: [
+        { ...place("device", lng), lat, provider: "device" as const, name: "Your location" },
+        place("E", -52.705, 5),
+        place("D", -52.69),
+      ],
+      route: {
+        ...proposal.route,
+        distanceMeters: 2500,
+        durationSeconds: 250,
+        legs: [leg, leg],
+        via: [{ leg: 1, lat: 47.562, lng: -52.695 }],
+      },
+      dwellMinutes: 5,
+      change: { tripId, version: 1, next: 2, added: ["E"], removed: ["C"], reordered: false },
+    };
+    expect(await save(userId, changed)).toBe(tripId);
+    expect(await store.get(tripId)).toMatchObject({
+      title: proposal.title,
+      status: "active",
+      stops: [{ name: "A" }, { name: "B" }, { name: "E" }, { name: "D" }],
+      via: [
+        { leg: 0, lat: 47.561 },
+        { leg: 2, lat: 47.562 },
+      ],
+      planned: { distanceMeters: 3500, durationSeconds: 350, dwellMinutes: 15 },
+    });
+    const rows = await database.db
+      .select({ name: tripStops.name, role: tripStops.role })
+      .from(tripStops)
+      .where(eq(tripStops.tripId, tripId))
+      .orderBy(tripStops.seq);
+    expect(rows).toEqual([
+      { name: "B", role: "waypoint" },
+      { name: "E", role: "waypoint" },
+      { name: "D", role: "destination" },
+    ]);
+    // The same offer again: the trip is at revision 2 now.
+    await expect(save(userId, changed)).rejects.toBeInstanceOf(TripMovedOn);
+    await store.setStatus(tripId, "completed");
+    await expect(
+      save(userId, { ...changed, change: { ...changed.change, version: 2 } }),
+    ).rejects.toBeInstanceOf(TripMovedOn);
   });
 
   it("reads the disruptions in force, skips a broken one, and clears only simulated ones", async () => {

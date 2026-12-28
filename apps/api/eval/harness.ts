@@ -18,7 +18,15 @@ import { withAlternatives } from "../src/routing/alternatives";
 import { createPlanner, type PlannerOptions, type PlannerTrace } from "../src/planner/service";
 import { SessionStore } from "../src/planner/session";
 import { TOOLS } from "../src/planner/tools";
-import { ALL_PLACES, createWorld, HERE, NOW, tagOf, UTC_OFFSET_MINUTES } from "./fixtures";
+import {
+  ALL_PLACES,
+  createWorld,
+  HERE,
+  NOW,
+  RUNNING_TRIP,
+  tagOf,
+  UTC_OFFSET_MINUTES,
+} from "./fixtures";
 import { scripted, type Step } from "./script";
 
 export type Mode = "replay" | "live";
@@ -30,6 +38,8 @@ export interface Turn {
   message: string | ((previous: PlanResponse) => string);
   /** Send the shared location with this turn. */
   here?: boolean;
+  /** Sent from trip mode, to change the trip under way (fixtures: RUNNING_TRIP). */
+  change?: boolean;
 }
 
 export interface Check {
@@ -204,6 +214,7 @@ export async function runCase(c: EvalCase, mode: Mode, opts: RunOptions = {}): P
       run.saves++;
       return "trip-eval-1";
     },
+    loadRunningTrip: async () => RUNNING_TRIP,
     trace: async (t) => {
       traces.push(t);
     },
@@ -226,13 +237,17 @@ export async function runCase(c: EvalCase, mode: Mode, opts: RunOptions = {}): P
     const started = performance.now();
     const record: TurnRecord = { message, wallMs: 0 };
     try {
-      const response = await planner.turn({
-        message,
-        sessionId,
-        here: turn.here ? HERE : undefined,
-        center: HERE,
-        utcOffsetMinutes: UTC_OFFSET_MINUTES,
-      });
+      const response = await planner.turn(
+        {
+          message,
+          sessionId,
+          here: turn.here ? HERE : undefined,
+          center: HERE,
+          utcOffsetMinutes: UTC_OFFSET_MINUTES,
+          ...(turn.change && { change: { tripId: RUNNING_TRIP.id, next: 1 } }),
+        },
+        { ...(turn.change && { userId: "eval-user" }) },
+      );
       record.response = response;
       sessionId = response.sessionId;
       run.final = response;
@@ -807,6 +822,21 @@ export const textSays = (re: RegExp, what: string): Check => ({
   label: `Says ${what}`,
   kind: "reply",
   run: (r) => (re.test(modelText(r)) ? null : `reply: "${clip(r.final?.reply ?? "")}"`),
+});
+
+/** What the card says the change to the running trip is. */
+export const tripChange = (added: string[], removed: string[]): Check => ({
+  label: `The change shown: adds ${added.join(", ") || "nothing"}, drops ${removed.join(", ") || "nothing"}`,
+  kind: "outcome",
+  run: (r) => {
+    const c = finalProposal(r).change;
+    if (!c) return "the proposal is a new trip";
+    const same = (got: string[], want: string[]) =>
+      got.length === want.length && want.every((w, i) => got[i]!.startsWith(w));
+    return same(c.added, added) && same(c.removed, removed)
+      ? null
+      : `adds ${c.added.join(", ") || "nothing"}, drops ${c.removed.join(", ") || "nothing"}`;
+  },
 });
 
 export const planRevised = (): Check => ({

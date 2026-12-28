@@ -631,3 +631,36 @@
   border: 1px dashed var(--line);
   color: var(--slate);
 }
+
+.chat__changing {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--teal);
+  border-radius: 12px;
+  font-size: 13.5px;
+}
+
+.chat__changing p {
+  margin: 0;
+}
+
+.chat__changing button {
+  white-space: nowrap;
+}
+
+.bubble--hint {
+  align-self: flex-start;
+  background: none;
+  color: var(--slate);
+}
+
+.proposal__change {
+  margin: 0;
+  padding: 0 0 0 18px;
+  font-size: 14px;
+  line-height: 1.5;
+}

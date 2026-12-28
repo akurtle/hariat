@@ -328,7 +328,7 @@ export const NODES: ArchNode[] = [
     ...API,
     y: 570,
     h: 60,
-    what: "The only way a trip is saved is the user's Confirm press; the model has no tool for it. It claims the key, then writes the trip, stops, revision and recorded answer in one transaction. A repeat with the same key gets the same trip back.",
+    what: "The only way a trip is saved is the user's Confirm press; the model has no tool for it. It claims the key, then writes the trip, stops, revision and recorded answer in one transaction. A change to a trip under way is written as its next revision. A repeat with the same key gets the same trip back.",
     where: ["apps/api/src/app.ts", "apps/api/src/planner/store.ts"],
   },
   {

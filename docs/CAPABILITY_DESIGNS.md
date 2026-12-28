@@ -30,16 +30,14 @@ are shaped by them.
 
 ## Groundwork several of them need
 
-Four pieces were missing, and more than one capability depends on each. The first is built.
+Four pieces were missing, and more than one capability depends on each. The first two are built.
 
 1. **Sign-in and per-user authorization** (D's preferences, H, G). **Built** (DECISIONS 48): the
    user id comes from a session cookie, and trips and preferences are per person. See
    [SECURITY_PRIVACY.md](SECURITY_PRIVACY.md#access-control-and-authentication-assumptions).
-2. **Changing a trip that's under way** (C's example, F's reroute). The planner can revise a
-   *proposed* trip (plan v1 → v2, eval A2) but not a saved one. The design is to open a
-   planner session from the trip's latest revision, write plan v(n+1), show the difference
-   from the current plan, and save it as a new `trip_revisions` row on Confirm. The table
-   already exists.
+2. **Changing a trip that's under way** (C's example, F's reroute). **Built** (DECISIONS 52):
+   the planner opens on the trip's latest revision, shows what changes, and Confirm saves a new
+   `trip_revisions` row.
 3. **Pending actions in Postgres.** Proposals live in the planner session's memory for
    15 minutes. Voice confirmations, reroute offers and preference saves need one store,
    checked on the server, that survives a restart. The `pending_actions` table already

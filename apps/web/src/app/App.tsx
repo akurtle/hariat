@@ -41,10 +41,6 @@ export function App() {
     const c = mapRef.current?.getCenter();
     return c ? roundLatLng({ lat: c.lat, lng: c.lng }) : undefined;
   }, []);
-  // The planner may start from "Your location", but only once the user has shared it.
-  const here = location.position;
-  const getHere = useCallback(() => here, [here]);
-  const chat = useChat(getCenter, getHere, location.locate);
   const directions = useDirections();
   // Signing out, or someone else signing in, clears what the last person had on screen.
   const clearAll = useRef(() => {});
@@ -53,6 +49,35 @@ export function App() {
   const signedIn = !!auth.user;
   const trips = useTrips(view === "trips" && signedIn);
   const prefs = usePreferences(view === "preferences" && signedIn);
+  const running = trips.screen === "running";
+  // The demo's simulated drive needs the run's route, and the run needs its position.
+  const [drivePath, setDrivePath] = useState<LatLng[] | null>(null);
+  const drive = useSimulatedDrive(drivePath);
+  const position = drive.position ?? location.position;
+  const run = useTripRun(trips.trip, running, position, drive.position ? null : location.accuracyM);
+  const runPath = run.route?.path ?? null;
+  if (runPath !== drivePath) setDrivePath(runPath);
+
+  // "Change trip": the planner works on the trip in progress until it ends.
+  const [wantsChange, setWantsChange] = useState(false);
+  const { trip } = trips;
+  const { next } = run;
+  const nextStop = next === null ? undefined : trip?.stops[next];
+  if (wantsChange && !nextStop) setWantsChange(false);
+  const changing = useMemo(
+    () => (wantsChange && trip && next !== null ? { tripId: trip.id, next } : null),
+    [wantsChange, trip, next],
+  );
+  // The planner may start from "Your location", but only once the user has shared it.
+  const here = running ? position : location.position;
+  const getHere = useCallback(() => here, [here]);
+  const chat = useChat(
+    getCenter,
+    getHere,
+    location.locate,
+    changing,
+    () => void trips.reloadTrip(),
+  );
   const { stopWatching } = location;
   const { clear: clearChat } = chat;
   const { reset: resetTrips } = trips;
@@ -65,14 +90,6 @@ export function App() {
       stopWatching();
     };
   }, [clearChat, resetTrips, resetPrefs, stopWatching]);
-  const running = trips.screen === "running";
-  // The demo's simulated drive needs the run's route, and the run needs its position.
-  const [drivePath, setDrivePath] = useState<LatLng[] | null>(null);
-  const drive = useSimulatedDrive(drivePath);
-  const position = drive.position ?? location.position;
-  const run = useTripRun(trips.trip, running, position, drive.position ? null : location.accuracyM);
-  const runPath = run.route?.path ?? null;
-  if (runPath !== drivePath) setDrivePath(runPath);
   const openTrips = useCallback(() => setView("trips"), []);
 
   // The AI fallback: open the Directions form with what the user asked for.
@@ -167,6 +184,12 @@ export function App() {
               run={run}
               position={position}
               drive={drive}
+              onChangeTrip={() => {
+                // A conversation about another trip can't be about this one too.
+                if (!wantsChange) chat.clear();
+                setWantsChange(true);
+                setView("ask");
+              }}
               onStartInApp={location.watch}
               onStopFollowing={() => {
                 location.stopWatching();
@@ -181,7 +204,12 @@ export function App() {
               locate={location.locate}
             />
           ) : (
-            <ChatView chat={chat} onPrefill={openInDirections} onOpenTrips={openTrips} />
+            <ChatView
+              chat={chat}
+              onPrefill={openInDirections}
+              onOpenTrips={openTrips}
+              changing={changing && { title: trip!.title, nextStop: nextStop!.name }}
+            />
           )}
         </Panel>
       </div>

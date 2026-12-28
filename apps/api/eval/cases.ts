@@ -40,6 +40,7 @@ import {
   routesCompared,
   savedChosenRoute,
   detailSays,
+  tripChange,
 } from "./harness";
 import { INJECTION_URL } from "./fixtures";
 import {
@@ -340,6 +341,58 @@ export const CASES: EvalCase[] = [
     script: [
       () => [draftPlan([here, rooms()]), geocode("s2", "The Rooms")],
       ...Array.from({ length: 7 }, () => () => [geocode("s2", "The Rooms")]),
+    ],
+  },
+
+  {
+    id: "A15",
+    title: "Change a trip under way: add a stop",
+    capability: "A",
+    turns: [{ message: "Add a gas stop on the way.", here: true, change: true }],
+    expected:
+      "Keeps the coffee and the hill still ahead, adds a fuel stop, and says what changed. Confirm would update the trip.",
+    expectOutcome: "proposal",
+    checks: [
+      planRevised(),
+      visits(["coffee", "fuel"], "signal-hill"),
+      tripChange(["Harbour Fuel"], []),
+    ],
+    script: [
+      // The stops still ahead come with the message, as p1 and p2.
+      () => [
+        draftPlan([
+          here,
+          slot("s2", "stop", "named", "Harbourside Coffee", { kind: "coffee", visit: 15 }),
+          stop("s4", "gas station", "fuel"),
+          hill("s3"),
+        ]),
+        search("s4", "gas station", true),
+      ],
+      (m) => [
+        estimate(refOf(m, "Harbour Fuel"), "fuel"),
+        route(["here", "p1", refOf(m, "Harbour Fuel"), "p2"]),
+      ],
+      (m) => [
+        saveTrip(
+          ["here", "p1", refOf(m, "Harbour Fuel"), "p2"],
+          "drive",
+          "I've added a gas stop after the coffee.",
+        ),
+      ],
+    ],
+  },
+  {
+    id: "A16",
+    title: "Change a trip under way: skip a stop",
+    capability: "A",
+    turns: [{ message: "Skip the coffee, just take me to Signal Hill.", here: true, change: true }],
+    expected: "Goes straight to the hill, with no search needed, and says the coffee is dropped.",
+    expectOutcome: "proposal",
+    checks: [planRevised(), visits([], "signal-hill"), tripChange([], ["Harbourside Coffee"])],
+    script: [
+      () => [draftPlan([here, hill("s3")])],
+      () => [route(["here", "p2"])],
+      () => [saveTrip(["here", "p2"], "drive", "Straight to Signal Hill, without the coffee.")],
     ],
   },
 

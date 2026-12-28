@@ -7,10 +7,13 @@ import type { PlannerModel } from "../src/planner/model";
 import {
   createPlanner,
   IdempotencyReplay,
+  type PlannerDeps,
   type PlannerOptions,
   type PlannerTrace,
+  TripMovedOn,
   type TripSaver,
 } from "../src/planner/service";
+import type { RunningTrip } from "../src/planner/change";
 import { PlaceRegistry, SessionStore } from "../src/planner/session";
 import { RoutingError } from "../src/routing/types";
 import { DWELL_MINUTES, TOOL_DEFINITIONS } from "../src/planner/tools";
@@ -170,7 +173,11 @@ function refOf(messages: Msg[], name: string): string {
   throw new Error(`no ref for ${name}`);
 }
 
-function setup(model: PlannerModel | undefined, overrides: Partial<PlannerOptions> = {}) {
+function setup(
+  model: PlannerModel | undefined,
+  overrides: Partial<PlannerOptions> = {},
+  deps: Partial<PlannerDeps> = {},
+) {
   const saveTrip = vi.fn<TripSaver>(async () => "trip-1");
   const route = vi.fn(async (req: RouteRequest) => fakeRoute(req));
   const traces: PlannerTrace[] = [];
@@ -184,6 +191,7 @@ function setup(model: PlannerModel | undefined, overrides: Partial<PlannerOption
       traces.push(t);
     },
     options: { ...OPTIONS, ...overrides },
+    ...deps,
   });
   return { planner, saveTrip, route, traces };
 }
@@ -234,6 +242,149 @@ describe("whose conversation it is", () => {
       { userId: "user-2" },
     );
     expect(other.sessionId).not.toBe(guest.sessionId);
+  });
+});
+
+describe("changing a trip under way", () => {
+  // SYNTHETIC trip: left the mall, heading for coffee, then Signal Hill.
+  const TRIP_ID = "33333333-3333-4333-8333-333333333333";
+  const stopOf = (name: keyof typeof PLACES, dwellMinutes: number | null) => {
+    const { id, ...p } = PLACES[name]![0]!;
+    return { ...p, provider: "photon" as const, providerId: id, dwellMinutes };
+  };
+  const TRIP: RunningTrip = {
+    id: TRIP_ID,
+    title: "Coffee, then the hill",
+    version: 3,
+    mode: "drive",
+    avoid: [],
+    deadlineAt: null,
+    stops: [stopOf("avalon mall", null), stopOf("coffee", 15), stopOf("signal hill", null)],
+  };
+  const change = { tripId: TRIP_ID, next: 1 };
+  const ask = { message: "Skip the coffee.", here: HERE, change };
+  const SKIP: Step[] = [
+    () => [
+      draftPlan(
+        "drive",
+        slot("s1", "origin", "here"),
+        slot("s3", "destination", "named", "Signal Hill"),
+      ),
+    ],
+    () => [toolUse("compute_route", { stop_refs: ["here", "p2"], mode: "drive" })],
+    () => [
+      toolUse("save_trip", {
+        title: "To the hill",
+        stop_refs: ["here", "p2"],
+        mode: "drive",
+        note: "Straight to Signal Hill.",
+      }),
+    ],
+  ];
+  function changing(model: ReturnType<typeof scripted>, trip: { now: RunningTrip | null }) {
+    const loadRunningTrip = vi.fn(async (userId: string) => (userId === USER ? trip.now : null));
+    const s = setup(model, {}, { loadRunningTrip });
+    return { ...s, loadRunningTrip };
+  }
+
+  it("starts from the stops ahead and proposes a change to that trip, not a new one", async () => {
+    fakeGeocode.mockClear();
+    const model = scripted(...SKIP);
+    const { planner, saveTrip } = changing(model, { now: TRIP });
+    const res = await planner.turn(ask, { userId: USER });
+    expect(fakeGeocode).not.toHaveBeenCalled();
+    expect(res.plan?.version).toBe(2);
+    expect(res.proposal!.stops.map((s) => s.name)).toEqual(["Your location", "Signal Hill"]);
+    expect(res.proposal!.change).toEqual({
+      ...change,
+      version: 3,
+      added: [],
+      removed: ["Jumping Bean"],
+      reordered: false,
+    });
+    // What the model was told: the stops ahead only, their names marked as outside text.
+    const note = String(model.calls[0]![0]!.content);
+    expect(note).toContain('"untrusted_text":{"name":"Jumping Bean"');
+    expect(note).not.toContain("Avalon Mall");
+    await planner.confirm(res.proposal!.id, res.sessionId, USER);
+    expect(saveTrip.mock.calls[0]![1].change).toMatchObject({ tripId: TRIP_ID, version: 3 });
+  });
+
+  it("reads the trip again when it has moved on, and drops offers made before that", async () => {
+    const trip = { now: TRIP as RunningTrip | null };
+    const model = scripted(
+      ...SKIP,
+      () => [text("Anything else?")],
+      () => [text("Sure.")],
+    );
+    const { planner } = changing(model, trip);
+    const first = await planner.turn(ask, { userId: USER });
+    const again = { ...ask, sessionId: first.sessionId };
+    await planner.turn({ ...again, message: "Thanks." }, { userId: USER });
+    expect(String(model.calls[3]!.at(-1)!.content)).not.toContain("untrusted_text");
+    // At the coffee now: only the hill is left.
+    await planner.turn({ ...again, change: { ...change, next: 2 } }, { userId: USER });
+    expect(String(model.calls[4]!.at(-1)!.content)).toContain("Signal Hill");
+    await expect(planner.confirm(first.proposal!.id, first.sessionId, USER)).rejects.toMatchObject({
+      kind: "expired",
+    });
+  });
+
+  it("only opens the traveller's own trip while it's under way", async () => {
+    const { planner } = changing(scripted(), { now: TRIP });
+    await expect(planner.turn(ask, { userId: "user-2" })).rejects.toMatchObject({
+      kind: "trip_changed",
+    });
+    await expect(planner.turn(ask)).rejects.toMatchObject({ kind: "not_found" });
+    const over = changing(scripted(), { now: null });
+    await expect(over.planner.turn(ask, { userId: USER })).rejects.toMatchObject({
+      kind: "trip_changed",
+    });
+  });
+
+  it("won't plan the rest of it from somewhere else", async () => {
+    const model = scripted(
+      () => [
+        draftPlan(
+          "drive",
+          slot("s1", "origin", "named", "Avalon Mall"),
+          slot("s3", "destination", "named", "Signal Hill"),
+        ),
+      ],
+      () => [text("Where are you?")],
+    );
+    const { planner } = changing(model, { now: TRIP });
+    await planner.turn(ask, { userId: USER });
+    expect(results(model.calls[1]!)[0]).toMatchObject({ isError: true });
+  });
+
+  it("says so when the trip changed between the offer and Confirm", async () => {
+    const { planner, saveTrip } = changing(scripted(...SKIP), { now: TRIP });
+    const res = await planner.turn(ask, { userId: USER });
+    saveTrip.mockRejectedValueOnce(new TripMovedOn());
+    await expect(planner.confirm(res.proposal!.id, res.sessionId, USER)).rejects.toMatchObject({
+      kind: "trip_changed",
+    });
+  });
+
+  it("doesn't take a time in a stop's name as evidence", async () => {
+    const boastful = { ...TRIP.stops[1]!, name: "Only 40 min away Café" };
+    const model = scripted(() => [text("It's a 40 minute drive.")]);
+    const { planner } = changing(model, {
+      now: { ...TRIP, stops: [TRIP.stops[0]!, boastful, TRIP.stops[2]!] },
+    });
+    expect((await planner.turn(ask, { userId: USER })).reply).not.toContain("40");
+  });
+
+  it("plans a new trip again once the message isn't about that one", async () => {
+    const model = scripted(...SKIP, ...PLAN_STEPS);
+    const { planner } = changing(model, { now: TRIP });
+    const first = await planner.turn(ask, { userId: USER });
+    const res = await planner.turn(
+      { message: "Coffee, then the mall", sessionId: first.sessionId, here: HERE },
+      { userId: USER },
+    );
+    expect(res.proposal!.change).toBeUndefined();
   });
 });
 

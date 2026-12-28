@@ -15,6 +15,7 @@ import {
 } from "@hariat/shared";
 import type { Geocoder } from "../src/chat/geocode";
 import { byDistanceToPath } from "../src/routing/geometry";
+import type { RunningTrip } from "../src/planner/change";
 import type { Matrix } from "../src/routing/matrix";
 import type { Router } from "../src/routing/types";
 import { RoutingError } from "../src/routing/types";
@@ -386,3 +387,22 @@ export function tagOf(point: LatLng): string | undefined {
   if (point.lat === HERE.lat && point.lng === HERE.lng) return "here";
   return ALL_PLACES.find((f) => f.lat === point.lat && f.lng === point.lng)?.tag;
 }
+
+/** A trip under way: The Rooms (left already), then Harbourside Coffee, then Signal Hill. */
+export const RUNNING_TRIP: RunningTrip = {
+  id: "33333333-3333-4333-8333-333333333333",
+  title: "Coffee, then the hill",
+  version: 1,
+  mode: "drive",
+  avoid: [],
+  deadlineAt: null,
+  stops: [THE_ROOMS, COFFEE[0]!, SIGNAL_HILL].map((s, i) => ({
+    provider: "google",
+    providerId: s.id,
+    name: s.name,
+    address: s.address,
+    lat: s.lat,
+    lng: s.lng,
+    dwellMinutes: i === 1 ? 15 : null,
+  })),
+};

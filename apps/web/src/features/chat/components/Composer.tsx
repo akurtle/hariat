@@ -2,6 +2,7 @@ import { CHAT_LIMITS } from "@hariat/shared";
 import type { FormEvent } from "react";
 
 interface Props {
+  placeholder: string;
   value: string;
   /** True while a request is in flight. */
   disabled: boolean;
@@ -10,7 +11,7 @@ interface Props {
 }
 
 /** The message box and send button. */
-export function Composer({ value, disabled, onChange, onSubmit }: Props) {
+export function Composer({ placeholder, value, disabled, onChange, onSubmit }: Props) {
   const text = value.trim();
 
   function submit(e: FormEvent) {
@@ -24,7 +25,7 @@ export function Composer({ value, disabled, onChange, onSubmit }: Props) {
         className="composer__input"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        placeholder="Plan a trip…"
+        placeholder={placeholder}
         maxLength={CHAT_LIMITS.messageMaxChars}
         aria-label="Message"
         autoFocus

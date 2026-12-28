@@ -37,6 +37,7 @@ import { RoutingError, type Router } from "../routing/types";
 import { infeasibleOf, nextClock, reasonsFor, solutionOf } from "../solver/explain";
 import { requirementsOf } from "../solver/requirements";
 import { evaluate, solve, type SolveInput, type SolverStop } from "../solver/solve";
+import { changeOf } from "./change";
 import type { PlannerSession, SessionPlan } from "./session";
 
 // ---------------------------------------------------------------------------
@@ -684,6 +685,12 @@ const draftPlan: ToolSpec<TripDraft> = {
           "starting from with ask_clarification and offer_location true; the app offers to share it.",
       );
     }
+    if (ctx.session.change && draft.slots[0]!.source !== "here") {
+      throw new ToolError(
+        "invalid_plan",
+        'The traveller is already on the way, so the rest of the trip starts at "here".',
+      );
+    }
     // Slots that didn't change keep the places already found for them.
     const prev = ctx.session.plan;
     const candidates = new Map<string, Set<string>>();
@@ -703,10 +710,13 @@ const draftPlan: ToolSpec<TripDraft> = {
     ctx.session.plan = { version, draft, candidates };
     ctx.session.solution = undefined;
     const solver = needsSolver(draft);
+    // On a trip under way most stops are known: say which, so they aren't searched again.
+    const kept = ctx.session.change && [...candidates].map(([slot, refs]) => [slot, [...refs]]);
     return {
       content: {
         status: "accepted",
         plan_version: version,
+        ...(kept?.length && { already_found: Object.fromEntries(kept) }),
         slots: draft.slots.map(describeSlot),
         next:
           "Find each named or category slot with geocode_place or search_nearby_places, passing its slot id." +
@@ -1325,6 +1335,7 @@ const saveTrip: ToolSpec<{
       ...(solution && { solution }),
       ...(eta && { eta }),
       ...(alternatives.length > 0 && { alternatives }),
+      ...(ctx.session.change && { change: changeOf(ctx.session.change, stops) }),
     };
     ctx.session.proposals.set(proposal.id, proposal);
     return {

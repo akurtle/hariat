@@ -7,6 +7,7 @@ import { chosenOf, clampChoice, proposalOptions } from "@/features/routes/option
 import { RouteChoices } from "@/features/routes/RouteChoices";
 import { EtaRange } from "@/features/eta/EtaRange";
 import { clockTime, formatDistance, formatDuration } from "@/lib/format";
+import { changeLines } from "../change";
 import type { ProposalState } from "../useChat";
 import { CheckList, OPENING_LABEL, SolutionDetails } from "./SolutionDetails";
 
@@ -36,7 +37,7 @@ export function ProposalCard(props: Props) {
   const selected = clampChoice(props.selectedRoute, options.length);
   // The numbers, checks and timeline of the route chosen: each route has its own.
   const { route, avoidChecks, solution, eta } = chosenOf(proposal, selected);
-  const { stops } = proposal;
+  const { stops, change } = proposal;
   const travelSeconds = route.durationSeconds;
   const totalSeconds = travelSeconds + proposal.dwellMinutes * 60;
   const traffic =
@@ -52,6 +53,14 @@ export function ProposalCard(props: Props) {
         <h2 className="proposal__title">{proposal.title}</h2>
         <span className="proposal__mode">{TRAVEL_MODE_LABELS[proposal.mode]}</span>
       </header>
+
+      {change && (
+        <ul className="proposal__change" aria-label="What changes">
+          {changeLines(change).map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )}
 
       <ol className="proposal__stops">
         {stops.map((s, i) => (
@@ -117,7 +126,7 @@ export function ProposalCard(props: Props) {
             disabled={state.busy}
             onClick={guest ? () => setAskSignIn(true) : onConfirm}
           >
-            {state.busy ? "Saving…" : "Confirm and save"}
+            {state.busy ? "Saving…" : change ? "Confirm the change" : "Confirm and save"}
           </button>
           <button type="button" className="text-button" disabled={state.busy} onClick={onReject}>
             Reject
@@ -127,9 +136,9 @@ export function ProposalCard(props: Props) {
         <p className={`proposal__status proposal__status--${proposal.status}`}>
           {proposal.status === "confirmed" ? (
             <>
-              Saved to your trips.{" "}
+              {change ? "Your trip is updated." : "Saved to your trips."}{" "}
               <button type="button" className="link-button" onClick={onOpenTrips}>
-                Open in Trips to start it
+                {change ? "Back to the trip" : "Open in Trips to start it"}
               </button>
             </>
           ) : proposal.status === "rejected" ? (
