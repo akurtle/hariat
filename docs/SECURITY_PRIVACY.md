@@ -33,7 +33,8 @@ database.
 | Your location | Only after you tap the locate button or **Use my location**. If you allowed it on an earlier visit and a trip needs a start, it's used without asking again. If you blocked it, the app doesn't ask. | Browser memory. Sent to the API with a planner message or a Directions route that starts there. | Exact in memory; ~100 m when saved (below) |
 | Live position (trip mode) | While a trip is running | Browser memory. Off-route checks run in the browser. Sent to the API only with a re-route request: once a minute, at each stop, and when you leave the route. | Exact, never stored |
 | Map centre | With each planner message, to bias searches | Request only | Rounded to ~110 m before it leaves the browser ([geo.ts](../packages/shared/src/schemas/geo.ts)) |
-| Planner messages | When you type | Server memory, for the conversation only ([session.ts](../apps/api/src/planner/session.ts)) | Full text, never written to the database |
+| Your voice | Only after you tap the microphone, once you've accepted the note about it | Nowhere: the browser turns it into text, which is then a planner message | The app never has the audio |
+| Planner messages | When you type or speak | Server memory, for the conversation only ([session.ts](../apps/api/src/planner/session.ts)) | Full text, never written to the database |
 | Saved trip | Only when you press **Confirm** on a proposed trip | Postgres: `trips`, `trip_stops`, `trip_revisions` | Start point ~100 m (3 decimals); "Your location" ~100 m wherever it appears; other stops are public places at ~1 m (5 decimals) |
 | Saved preferences | Only when you change a setting in the **Preferences** tab, or press **Save preference** when the planner offers one | Postgres: `preferences`, one row per setting. Sent to the model with each planner message. | Set values only (e.g. `fuel_type: diesel`, `avoid_tolls: true`); no text, no places. Also the day a trip last used it |
 | Account | Only when you create one | Postgres: `users`, `auth_sessions` | Email; the password as a salted scrypt hash; a hash of each sign-in's token |
@@ -83,6 +84,7 @@ How this is enforced:
 | Google Routes / Route Matrix | The coordinates of every point routed, your location included when a route starts there | Routes, re-routes in trip mode, and the solver, when `ROUTING_PROVIDER=google` | Off |
 | Photon (komoot, OpenStreetMap) | Search text, and the map centre rounded to ~110 m | Place search | On |
 | OpenFreeMap | Map tile requests for the area on screen (made by your browser directly) | Viewing the map | On |
+| Your browser's speech service (Google, in Chrome) | The audio of what you say, sent by the browser itself | After you tap the microphone, until you stop speaking | Off until you tap |
 | Google Maps (link) | The trip's stops, in a link you choose to open | **Start in Google Maps** | Link only |
 
 Each provider handles what it receives under its own terms. With every provider at its

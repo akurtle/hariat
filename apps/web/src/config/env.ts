@@ -64,6 +64,30 @@ export const config = {
       minGapMs: parseNumber("VITE_OFF_ROUTE_MIN_GAP_MS", env.VITE_OFF_ROUTE_MIN_GAP_MS, 15_000),
     },
   },
+  voice: {
+    /** Language to listen and speak in, e.g. "fr-CA". Empty: the browser's. */
+    lang: env.VITE_VOICE_LANG ?? "",
+    /** How sure the speech service must be of a spoken "confirm" (0 to 1). */
+    confirmConfidence: parseNumber(
+      "VITE_VOICE_CONFIRM_CONFIDENCE",
+      env.VITE_VOICE_CONFIRM_CONFIDENCE,
+      0.7,
+    ),
+    /** How long after a trip is read out a spoken "confirm" counts. */
+    confirmWindowMs: parseNumber(
+      "VITE_VOICE_CONFIRM_WINDOW_MS",
+      env.VITE_VOICE_CONFIRM_WINDOW_MS,
+      20_000,
+    ),
+    /** In trip mode, typing is locked above this speed. */
+    motion: {
+      lockKmh: parseNumber("VITE_DRIVING_LOCK_KMH", env.VITE_DRIVING_LOCK_KMH, 10),
+      // Long enough that GPS error is small next to the distance a car covers.
+      windowMs: 8_000,
+    },
+    /** Typing unlocks after this long below that speed: longer than most red lights. */
+    drivingHoldMs: parseNumber("VITE_DRIVING_HOLD_MS", env.VITE_DRIVING_HOLD_MS, 60_000),
+  },
   /** Longer than the planner's whole-turn limit (PLAN_TURN_DEADLINE_MS, 10 s), so the API answers first. */
   chatTimeoutMs: parseNumber("VITE_CHAT_TIMEOUT_MS", env.VITE_CHAT_TIMEOUT_MS, 20_000),
   /** Confirming or rejecting a proposed trip: one database write. */

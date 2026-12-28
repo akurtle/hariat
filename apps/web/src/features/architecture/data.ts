@@ -152,7 +152,7 @@ export const NODES: ArchNode[] = [
     ...B,
     y: 168,
     h: 228,
-    what: "The panel over the map. Ask streams planner turns and shows proposal cards; Directions is the form that works without AI; Trips lists saved trips. Every call goes to /api on the same origin (Vite proxies it in development).",
+    what: "The panel over the map. Ask streams planner turns and shows proposal cards; Messages can be spoken: the browser turns speech into text and reads answers out. Directions is the form that works without AI; Trips lists saved trips. Every call goes to /api on the same origin (Vite proxies it in development).",
     where: [
       "apps/web/src/app/App.tsx",
       "apps/web/src/features/chat",
@@ -169,7 +169,7 @@ export const NODES: ArchNode[] = [
     ...B,
     y: 504,
     h: 60,
-    what: "The browser's location API. Asked on a tap, or used silently when permission is already granted and a trip needs a start. Watched continuously only in trip mode.",
+    what: "The browser's location API. Asked on a tap, or used silently when permission is already granted and a trip needs a start. Watched continuously only in trip mode, where it also locks typing above 10 km/h.",
     where: ["apps/web/src/features/location"],
   },
   {

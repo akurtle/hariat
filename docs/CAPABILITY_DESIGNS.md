@@ -6,7 +6,7 @@ most of J (security) and the core of D (saved preferences, DECISIONS 40). This n
 the others: C (voice), E (predictive ETA), F (disruptions), G (photos), H (local knowledge),
 and what's left of D.
 
-**Built since this was written:** D's first part, E (DECISIONS 50) and most of F (51). Their sections say so at
+**Built since this was written:** a push-to-talk C (DECISIONS 54), D (40, 48, 53), E (50) and most of F (51). Their sections say so at
 the top. Nothing in the app claims the rest. Each section says what the
 brief asks, what already exists to build on, the design, how it stays safe and private, how
 it would be tested, and what it costs. Effort figures are estimates. The system as built is
@@ -97,8 +97,11 @@ consequential changes, handle noisy or ambiguous input, offer a touch alternativ
 encourage unsafe phone use while driving. Its example is "Add a pharmacy after the gas
 station, but don't change my arrival deadline."
 
-**Today:** text only. The planner already has context (its session), tools, clarification
-with verified options (eval A1) and confirm-before-commit. There's no driving lock.
+**Status: a push-to-talk version is built** (DECISIONS 54): the browser's speech recognition and
+voice around the unchanged planner, a spoken "confirm" matched by code, and a typing lock above
+10 km/h. Not built: turn detection of our own, interrupting by voice, "did you say X or Y?",
+spoken alerts and progress, voice in the traces, and a hosted speech service. The rest of this
+section is the design for the full version.
 
 ### Design: a pipeline around the existing planner
 

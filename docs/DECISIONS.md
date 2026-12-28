@@ -1830,3 +1830,44 @@ preferences explicit, which is the promise decision 40 makes.
 - _A guest's offer waits on the sign-in form,_ and is lost if they reload.
 - _"Last used" means a trip was proposed with it,_ not that the trip was saved or driven.
 - _Not measured with Claude yet:_ the new eval cases (D4, D5) have only run in replay.
+
+## 54. Voice is push-to-talk in the browser, in front of the same planner
+
+**Decision.** A microphone button next to the message box ([features/voice](../apps/web/src/features/voice)).
+
+- One tap, one utterance. The browser's Web Speech API turns it into text, which is sent as an
+  ordinary planner message. The server doesn't know it was spoken.
+- The answer is read out with the browser's own voice: at most two sentences of the reply the
+  server already checked, then what code adds from the card (what changes, the total time, up to
+  three options by name). Only spoken messages get a spoken answer.
+- **Code, not the model, hears a confirmation.** After a trip has been read out to the end, one of
+  a few exact phrases ("confirm", "yes, confirm") within 20 seconds confirms it, if the speech
+  service is at least 70% sure. An unsure one is asked again. "Don't confirm" is just a message.
+- In trip mode, **typing is locked above 10 km/h** in Ask and Directions, until the car has been
+  slower for a minute. "I'm a passenger" unlocks it until the car next stops for that long.
+- Before the first use, the app says that the browser may send the audio to its maker (Chrome
+  sends it to Google).
+
+**Why.** Every safeguard stays: one path can change a trip, and it goes through the planner's
+checks and a confirmation. It costs nothing per minute and adds no server code or key.
+
+**Alternatives and trade-offs.**
+
+- _A speech-to-speech model_ would talk more naturally and could be interrupted by voice. It runs
+  its own tool loop, so the plan rules, refs, solver and number check would have to be rebuilt
+  around it. The design is still in [CAPABILITY_DESIGNS.md](CAPABILITY_DESIGNS.md).
+- _A hosted speech service_ would work in every browser and could be named in the privacy note
+  with certainty. It costs money and sends audio through our server.
+- _Browser support varies._ Where there's no speech recognition (Firefox, for one), the button
+  isn't shown.
+- _It isn't a conversation._ The traveller taps for every turn, and interrupts by tapping. A turn
+  can take the planner's full 10 seconds, with nothing said meanwhile.
+- _Some browsers never report how sure they are._ There a spoken "confirm" is always asked again,
+  and the button is the only way. A wrong yes is worse than an extra tap.
+- _The app only knows the speed in trip mode,_ because it doesn't follow the position at any other
+  time. Someone driving without a trip running can still type.
+- _Speed is worked out from positions over 8 seconds,_ less their accuracy. A car that has just set
+  off, or one with a poor GPS fix, isn't noticed straight away.
+- _"I'm a passenger" is taken on trust._
+- _Not tried with a real microphone._ It was tested in a browser with a stand-in for the speech
+  service. It's a prototype, not a hands-free system, and no claim is made about safety.

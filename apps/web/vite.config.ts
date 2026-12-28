@@ -35,8 +35,8 @@ const PAGE_HEADERS = {
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
   "Referrer-Policy": "strict-origin-when-cross-origin",
-  // Location is the only device feature the app uses.
-  "Permissions-Policy": "geolocation=(self), camera=(), microphone=(), payment=()",
+  // The device features the app uses: location, and the microphone for push-to-talk.
+  "Permissions-Policy": "geolocation=(self), camera=(), microphone=(self), payment=()",
 };
 
 export default defineConfig(({ mode }) => {
