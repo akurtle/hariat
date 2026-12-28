@@ -8,6 +8,8 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchRoute } from "@/features/directions/api";
 import { pinLetter, stopColor, type Pin } from "@/features/places/pins";
+import type { ShownAlert } from "./disruptions";
+import { isUnsaved, takeOffer } from "./unsaved";
 import { deleteAllTrips, deleteTrip, getTrip, listTrips, setTripStatus, takeReroute } from "./api";
 
 export type TripsScreen = "list" | "detail" | "running";
@@ -38,12 +40,14 @@ export interface TripsState {
   remove: () => Promise<void>;
   /** Marks the trip started; `inApp` also switches to trip mode. */
   start: (inApp: boolean) => Promise<void>;
+  /** Runs a trip that isn't saved, straight away (see unsaved.ts). */
+  startUnsaved: (trip: SavedTrip) => void;
   finish: () => Promise<void>;
-  /** Leaves trip mode without finishing the trip. */
-  /** Takes a route offered on a disruption card. False if it couldn't be taken. */
   /** Reads the open trip again, after the planner changed it. Trip mode carries on. */
   reloadTrip: () => Promise<void>;
-  acceptReroute: (rerouteId: string) => Promise<boolean>;
+  /** Takes a route offered on a disruption card. False if it couldn't be taken. */
+  acceptReroute: (shown: ShownAlert) => Promise<boolean>;
+  /** Leaves trip mode without finishing the trip. */
   leaveTripMode: () => void;
 }
 
@@ -184,23 +188,42 @@ export function useTrips(active: boolean): TripsState {
     [act],
   );
 
+  const startUnsaved = useCallback((t: SavedTrip) => {
+    openId.current = null;
+    setTrip(t);
+    setTripError(null);
+    setRoute(null);
+    setRouteError(null);
+    setLoadingRoute(false);
+    setScreen("running");
+  }, []);
+
   const finish = useCallback(
     () =>
       act(async (t) => {
+        if (isUnsaved(t)) return back();
         setTrip(await setTripStatus(t.id, "completed"));
         setScreen("detail");
+      }),
+    [act, back],
+  );
+
+  const reloadTrip = useCallback(
+    () =>
+      act(async (t) => {
+        if (!isUnsaved(t)) setTrip(await getTrip(t.id));
       }),
     [act],
   );
 
-  const reloadTrip = useCallback(() => act(async (t) => setTrip(await getTrip(t.id))), [act]);
-
   /** Takes a route offered on a disruption card. False if it couldn't be taken. */
   const acceptReroute = useCallback(
-    async (rerouteId: string) => {
+    async (shown: ShownAlert) => {
       let taken = false;
       await act(async (t) => {
-        setTrip(await takeReroute(t.id, rerouteId));
+        setTrip(
+          isUnsaved(t) ? takeOffer(t, shown) : await takeReroute(t.id, shown.alert.reroute!.id),
+        );
         taken = true;
       });
       return taken;
@@ -236,6 +259,7 @@ export function useTrips(active: boolean): TripsState {
     removeAll,
     remove,
     start,
+    startUnsaved,
     finish,
     reloadTrip,
     acceptReroute,

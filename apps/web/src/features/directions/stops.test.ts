@@ -2,6 +2,7 @@ import { ROUTE_LIMITS, type Place } from "@hariat/shared";
 import { describe, expect, it } from "vitest";
 import {
   canAddStop,
+  canStart,
   chosenPlaces,
   devicePlace,
   emptyForm,
@@ -31,6 +32,15 @@ describe("directions form", () => {
     expect(form.stops).toHaveLength(2);
     expect(form.stops.every((s) => s.text === "" && s.place === null)).toBe(true);
     expect(toRouteRequest(form)).toBeNull();
+  });
+
+  it("can start with an empty From (from here), but not with a place left unpicked", () => {
+    const f0 = emptyForm();
+    const [from, to] = ids(f0);
+    expect(canStart(f0)).toBe(false);
+    const form = run(f0, { type: "choose", id: to!, place: place("b") });
+    expect(canStart(form)).toBe(true);
+    expect(canStart(run(form, { type: "type", id: from!, text: "the ro" }))).toBe(false);
   });
 
   it("routes only once every field has a chosen place, in order", () => {

@@ -23,6 +23,7 @@ import { usePreferences } from "@/features/preferences/usePreferences";
 import { TripsView } from "@/features/trips/components/TripsView";
 import { useSimulatedDrive } from "@/features/trips/useSimulatedDrive";
 import { useTripRun } from "@/features/trips/useTripRun";
+import { isUnsaved, unsavedTrip } from "@/features/trips/unsaved";
 import { useTrips } from "@/features/trips/useTrips";
 
 type View = "ask" | "directions" | "trips" | "preferences";
@@ -118,8 +119,11 @@ export function App() {
   // The map shows whichever view is open.
   const routePins = useMemo(() => formPins(directions.form), [directions.form]);
   const onDirections = view === "directions";
-  const onTrips = view === "trips" && signedIn;
-  const needsSignIn = auth.user === null && (view === "trips" || view === "preferences");
+  // A trip started from Directions isn't saved, so it needs no account.
+  const unsavedRun = running && !!trip && isUnsaved(trip);
+  const onTrips = view === "trips" && (signedIn || unsavedRun);
+  const needsSignIn =
+    auth.user === null && !onTrips && (view === "trips" || view === "preferences");
   // In trip mode: the route from here; otherwise the trip's route right now.
   const tripPath = running ? (run.route?.path ?? null) : (trips.route?.path ?? null);
   const offered = running
@@ -154,7 +158,8 @@ export function App() {
           userLocation={running ? position : location.position}
           controls={<LocateButton status={location.status} onClick={location.locate} />}
         />
-        {location.message && (
+        {/* Trip mode says it itself, for as long as it lasts. */}
+        {location.message && !(onTrips && running) && (
           <LocationNotice message={location.message} onDismiss={location.dismiss} />
         )}
         <Panel tabs={TABS} current={view} onChange={setView} panelRef={panelRef}>
@@ -175,6 +180,12 @@ export function App() {
               trips={trips}
               run={run}
               position={position}
+              gps={{
+                problem: location.problem,
+                accuracyM: location.accuracyM,
+                simulated: drive.position !== null,
+                retry: location.rewatch,
+              }}
               drive={drive}
               onChangeTrip={() => {
                 // A conversation about another trip can't be about this one too.
@@ -186,6 +197,7 @@ export function App() {
               onStopFollowing={() => {
                 location.stopWatching();
                 drive.stop();
+                if (unsavedRun) setView("directions");
               }}
             />
           ) : onDirections && driving.locked ? (
@@ -196,6 +208,12 @@ export function App() {
               getNear={getCenter}
               userLocation={location.position}
               locate={location.locate}
+              onStart={(places) => {
+                const via = directions.options[directions.selected]?.via ?? [];
+                trips.startUnsaved(unsavedTrip(places, directions.form.mode, via, new Date()));
+                location.watch();
+                setView("trips");
+              }}
             />
           ) : (
             <ChatView

@@ -138,6 +138,13 @@ export function toRouteRequest(form: DirectionsForm): RouteRequest | null {
   };
 }
 
+/**
+ * Whether the trip can start: every place chosen, except that an empty From means "from
+ * where I am".
+ */
+export const canStart = (form: DirectionsForm) =>
+  form.stops.every((s, i) => s.place || (i === 0 && !s.text.trim()));
+
 /** Why the route button is disabled, for the hint under it. */
 export function missingHint(form: DirectionsForm): string | null {
   const missing = form.stops.findIndex((s) => !s.place);

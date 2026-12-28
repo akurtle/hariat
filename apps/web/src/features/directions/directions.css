@@ -254,6 +254,15 @@
   margin-right: 0;
 }
 
+.directions__go {
+  display: flex;
+  gap: 8px;
+}
+
+.directions__go > button {
+  flex: 1;
+}
+
 .directions__hint {
   margin: -4px 0 0;
   color: var(--slate);
