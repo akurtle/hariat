@@ -60,20 +60,21 @@ Every setting is listed in [.env.example](.env.example) with its default.
 
 ## Scripts
 
-| Command             | What it does                                                    |
-| ------------------- | --------------------------------------------------------------- |
-| `pnpm dev`          | API and web app with reload                                     |
-| `pnpm test`         | Unit and route tests (no database needed)                       |
-| `pnpm test:int`     | Database tests against the local Postgres, as the app role      |
-| `pnpm eval`         | Planner evaluation, scripted model; writes docs/TEST_CASES.md   |
-| `pnpm eval:live`    | The same cases live, on Claude (costs a few dollars) or Ollama. |
-| `pnpm lint`         | ESLint                                                          |
-| `pnpm format:check` | Prettier                                                        |
-| `pnpm typecheck`    | TypeScript in every package                                     |
-| `pnpm build`        | Typecheck and build                                             |
-| `pnpm db:setup`     | Start Postgres and migrate                                      |
-| `pnpm db:verify`    | Prove the least-privilege role setup (13 checks)                |
-| `pnpm db:reset`     | Delete the database volume and start fresh                      |
+| Command             | What it does                                                          |
+| ------------------- | --------------------------------------------------------------------- |
+| `pnpm dev`          | API and web app with reload                                           |
+| `pnpm test`         | Unit and route tests (no database needed)                             |
+| `pnpm test:int`     | Database tests against the local Postgres, as the app role            |
+| `pnpm eval`         | Planner evaluation, scripted model; writes docs/TEST_CASES.md         |
+| `pnpm eval:live`    | The same cases live, on Claude (costs a few dollars) or Ollama.       |
+| `pnpm lint`         | ESLint                                                                |
+| `pnpm format:check` | Prettier                                                              |
+| `pnpm typecheck`    | TypeScript in every package                                           |
+| `pnpm build`        | Typecheck and build                                                   |
+| `pnpm db:setup`     | Start Postgres and migrate                                            |
+| `pnpm db:verify`    | Prove the least-privilege role setup (13 checks)                      |
+| `pnpm db:purge`     | Delete rows past their retention date now (the API does it every 6 h) |
+| `pnpm db:reset`     | Delete the database volume and start fresh                            |
 
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs all of these on every push
 and pull request, including the database checks, except the live eval. It also scans the git history for secrets. The replay eval runs
@@ -289,7 +290,7 @@ delete), the manual Directions form with routes and ETAs on the map, Google Rout
 place search, location on request, Postgres with least-privilege roles, per-step traces,
 an evaluation of 43 planner cases (replay in CI; live with Claude, the last full run passed 20
 of 20 with every turn within 10 s, before the on-the-way case was added; see
-[docs/TEST_CASES.md](docs/TEST_CASES.md)), 450 tests (436 unit, 14 against Postgres).
+[docs/TEST_CASES.md](docs/TEST_CASES.md)), 456 tests (441 unit, 15 against Postgres).
 
 Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the rest of the constraints (energy use,
 scenic), re-planning a trip in progress, Playwright tests of the web app, and the gaps listed

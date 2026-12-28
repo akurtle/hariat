@@ -40,6 +40,7 @@ const TRIP: SavedTrip = {
   ],
   planned: { distanceMeters: 4000, durationSeconds: 600, dwellMinutes: 15 },
   createdAt: "2026-12-22T12:00:00.000Z",
+  keptUntil: "2027-03-22T12:00:00.000Z",
   completedAt: null,
 };
 

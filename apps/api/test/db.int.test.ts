@@ -27,6 +27,7 @@ import {
   DEMO_USER_EMAIL,
 } from "../src/planner/store";
 import { createDbPreferenceStore } from "../src/preferences/store";
+import { purgeExpired } from "../src/jobs/purge";
 import { createDbTripStore } from "../src/trips/store";
 
 loadDotEnv();
@@ -470,7 +471,19 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
       .where(eq(tripRevisions.tripId, tripId));
     expect((await store.get(tripId))!.avoid).toEqual([]);
 
-    expect((await store.setStatus(tripId, "active"))!.status).toBe("active");
+    // A trip past its date is gone for the user even before the purge runs.
+    const expire = (date: Date) =>
+      database.db.update(trips).set({ purgeAfter: date }).where(eq(trips.id, tripId));
+    await expire(new Date(Date.now() - 1_000));
+    expect(await store.get(tripId)).toBeNull();
+    expect((await store.list()).some((t) => t.id === tripId)).toBe(false);
+    expect(await store.setStatus(tripId, "active")).toBeNull();
+    // Using it a day before the end starts its 90 days again.
+    await expire(new Date(Date.now() + 86_400_000));
+
+    const started = await store.setStatus(tripId, "active");
+    expect(started!.status).toBe("active");
+    expect(Date.parse(started!.keptUntil) - Date.now()).toBeGreaterThan(89 * 86_400_000);
     const done = await store.setStatus(tripId, "completed");
     expect(done).toMatchObject({ status: "completed", completedAt: expect.any(String) });
 
@@ -480,6 +493,59 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
     const left = await database.db.select().from(tripStops).where(eq(tripStops.tripId, tripId));
     expect(left).toHaveLength(0);
     expect(await store.get(randomUUID())).toBeNull();
+  });
+
+  it("purges what is past its date and nothing else", async () => {
+    const userId = await newUser();
+    const now = new Date();
+    const daysAgo = (n: number) => new Date(now.getTime() - n * 86_400_000);
+    const [due, kept] = await database.db
+      .insert(trips)
+      .values([
+        { userId, title: "due", purgeAfter: daysAgo(1) },
+        { userId, title: "kept" },
+      ])
+      .returning({ id: trips.id });
+    const [oldTrace, newTrace] = [randomUUID(), randomUUID()];
+    createdTraces.push(oldTrace, newTrace);
+    await database.db.insert(agentTraces).values([
+      { traceId: oldTrace, step: 0, kind: "chat", outcome: "ok", createdAt: daysAgo(15) },
+      { traceId: newTrace, step: 0, kind: "chat", outcome: "ok", createdAt: daysAgo(13) },
+    ]);
+    const claim = (key: string, tripId: string, createdAt: Date) => ({
+      userId,
+      key,
+      endpoint: "confirm",
+      requestHash: "h",
+      response: { tripId },
+      createdAt,
+    });
+    await database.db.insert(idempotencyKeys).values([
+      // Recent, but its trip is due: it goes with the trip.
+      claim("key-of-due-trip", due!.id, now),
+      claim("key-old-claim", kept!.id, daysAgo(3)),
+      claim("key-recent", kept!.id, daysAgo(1)),
+    ]);
+
+    // Batches of one, so the loop that empties a big table runs too.
+    const counts = await purgeExpired(
+      database.db,
+      { traceDays: 14, idempotencyDays: 2, batchSize: 1 },
+      now,
+    );
+    expect(counts.trips).toBeGreaterThanOrEqual(1);
+
+    const left = await database.db.select().from(trips).where(eq(trips.userId, userId));
+    expect(left.map((t) => t.title)).toEqual(["kept"]);
+    const keys = await database.db
+      .select()
+      .from(idempotencyKeys)
+      .where(eq(idempotencyKeys.userId, userId));
+    expect(keys.map((k) => k.key)).toEqual(["key-recent"]);
+    const traceLeft = async (id: string) =>
+      (await database.db.select().from(agentTraces).where(eq(agentTraces.traceId, id))).length;
+    expect(await traceLeft(oldTrace)).toBe(0);
+    expect(await traceLeft(newTrace)).toBe(1);
   });
 
   it("writes one redacted trace row per planner step", async () => {
