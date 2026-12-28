@@ -70,6 +70,7 @@ Every setting is listed in [.env.example](.env.example) with its default.
 | `pnpm test:int`     | Database tests against the local Postgres, as the app role            |
 | `pnpm eval`         | Planner evaluation, scripted model; writes docs/TEST_CASES.md         |
 | `pnpm eval:live`    | The same cases live, on Claude (costs a few dollars) or Ollama.       |
+| `pnpm eval:save`    | Copies the last eval runs into Postgres, for the /traces page         |
 | `pnpm lint`         | ESLint                                                                |
 | `pnpm format:check` | Prettier                                                              |
 | `pnpm typecheck`    | TypeScript in every package                                           |
@@ -194,6 +195,8 @@ all of them with a scripted model, and `pnpm eval:live` runs them with Claude.
 | Personalization control  | Works  | In Preferences, tick Avoid tolls and pick Diesel, then ask "Fill up on the way to Signal Hill". The answer lists them under "Using your preferences". Add "tolls are fine today" to override one; delete them and they stop applying.                                                 | D1 (applied), D2 (overridden), D3 (deleted)                                                                       |
 | Disruption + uncertainty | Works  | Set `SIM_DISRUPTIONS=on` and `VITE_DEMO_TOOLS=on` (and Google routing), start a saved trip with **Start here**, then **Simulate the drive** and **Close the road ahead**. The card shows the source, the way round, the new arrival range and your deadline.                          | none: tests in `apps/api/test/disruptions.test.ts`                                                                |
 
+To see what the planner did in each turn, set `TRACE_VIEWER=on` and open `/traces`.
+
 Other cases: a place that doesn't exist comes back "not found", with nothing made up (A3).
 Every constraint in the [Status](#status) list has its own B case (B1 to B17).
 
@@ -300,7 +303,7 @@ disruption alerts in trip mode with a way round (capability F: Google's traffic 
 place search, location on request, Postgres with least-privilege roles, per-step traces,
 an evaluation of 47 planner cases (replay in CI; live with Claude, the last full run passed 20
 of 20 with every turn within 10 s, before the later cases were added; see
-[docs/TEST_CASES.md](docs/TEST_CASES.md)), 561 tests (539 unit, 22 against Postgres).
+[docs/TEST_CASES.md](docs/TEST_CASES.md)), 568 tests (544 unit, 24 against Postgres).
 
 Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the rest of the constraints (energy use,
 scenic), Playwright tests of the web app, and the gaps listed

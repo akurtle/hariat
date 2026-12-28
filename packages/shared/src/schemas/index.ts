@@ -8,3 +8,5 @@ export * from "./plan";
 export * from "./preferences";
 export * from "./route";
 export * from "./trips";
+
+export * from "./inspect";

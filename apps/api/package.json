@@ -16,7 +16,8 @@
     "db:purge": "tsx src/jobs/run.ts",
     "eval": "tsx eval/run.ts",
     "eta:fit": "tsx eval/eta/fit.ts",
-    "eval:live": "tsx eval/run.ts --mode live"
+    "eval:live": "tsx eval/run.ts --mode live",
+    "eval:save": "tsx eval/saveRuns.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.23.0",

@@ -99,7 +99,7 @@ default, only Photon and OpenFreeMap are contacted, and neither receives your ex
 | Saved trips (`trips`, `trip_stops`, `trip_revisions`) | Until you delete them, or 90 days after you saved, started or finished them. The trip shows its date. | `DELETE /api/trips/:id`; `purge_after`, which hides the trip at once and has the purge job delete it ([jobs/purge.ts](../apps/api/src/jobs/purge.ts)) |
 | Saved preferences (`preferences`) | Until you delete them | `DELETE /api/preferences/:key` (a setting turned off) or `DELETE /api/preferences` (**Delete all preferences**) |
 | Idempotency records (`idempotency_keys`) | 2 days, or until the trip they saved is deleted | The purge job (`IDEMPOTENCY_RETENTION_DAYS`); deleted with the trip, in the same transaction ([trips/store.ts](../apps/api/src/trips/store.ts)) |
-| Planner traces (`agent_traces`) | 14 days | The purge job (`TRACE_RETENTION_DAYS`). They hold no personal data (above) |
+| Planner traces (`agent_traces`) | 14 days | The purge job (`TRACE_RETENTION_DAYS`). They hold no personal data (above). `TRACE_VIEWER=on` lets anyone who can reach the API read them: off by default, refused in production |
 | Tokens used per day (`ai_usage`) | 2 days | The purge job |
 | Guests' token counts | Until midnight UTC, by IP address, in memory | [ai/budget.ts](../apps/api/src/ai/budget.ts) |
 | Rate-limit counters | One minute per client IP, in memory | express-rate-limit |
@@ -113,7 +113,7 @@ The purge job runs when the API starts and every 6 hours (`PURGE_INTERVAL_MS`), 
 `pnpm db:purge` (DECISIONS 47). While the API is off, nothing is deleted.
 
 These tables exist in the schema but are empty in this version: `agent_sessions`,
-`pending_actions`, `eval_runs` and `eval_events`. Conversations and proposals live in server memory instead (DECISIONS.md).
+`pending_actions`. `eval_runs` and `eval_events` hold only synthetic test cases. Conversations and proposals live in server memory instead (DECISIONS.md).
 
 ## User deletion controls
 

@@ -10,6 +10,7 @@
  * run is saved to eval/results/live-ollama.json and printed, but kept out of the report, so
  * TEST_CASES.md stays a record of the Claude planner.
  */
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,6 +31,17 @@ const REPORT = resolve(HERE_DIR, "../../../docs/TEST_CASES.md");
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
   return i >= 0 ? process.argv[i + 1] : undefined;
+}
+
+/** The commit this runs on; undefined outside a git checkout. */
+function gitSha(): string | undefined {
+  try {
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: HERE_DIR, encoding: "utf8" }).trim();
+    return git("rev-parse", "--short", "HEAD") + (git("status", "--porcelain") ? "+" : "");
+  } catch {
+    return undefined;
+  }
 }
 
 async function main() {
@@ -93,6 +105,7 @@ async function main() {
   if (!cases.length) throw new Error("no cases to run");
 
   const startedAt = new Date();
+  const sha = gitSha();
   const results = [];
   for (const c of cases) {
     const r = await runCase(c, mode, runOptions);
@@ -108,6 +121,7 @@ async function main() {
     model,
     ...(effort && { effort }),
     promptVersion: PLANNER_PROMPT_VERSION,
+    ...(sha && { gitSha: sha }),
     ...(warmUp && { warmUp }),
     startedAt: startedAt.toISOString(),
     durationMs: Date.now() - startedAt.getTime(),

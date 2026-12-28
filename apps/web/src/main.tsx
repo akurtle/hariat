@@ -5,18 +5,23 @@ import { StrictMode, Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "@/app/App";
 
-// Two pages, picked by path: /architecture explains the system; anything else is the app.
-// The architecture page loads as its own chunk, so the map app doesn't carry it.
+// Three pages, picked by path: /architecture explains the system, /traces shows what the planner
+// did (development only); anything else is the app.
+// The first two load as their own chunks, so the map app doesn't carry them.
 const ArchitecturePage = lazy(() =>
   import("@/features/architecture/ArchitecturePage").then((m) => ({ default: m.ArchitecturePage })),
 );
-const onArchitecture = /^\/architecture\/?$/.test(window.location.pathname);
+const InspectPage = lazy(() =>
+  import("@/features/inspect/InspectPage").then((m) => ({ default: m.InspectPage })),
+);
+const path = window.location.pathname.replace(/\/$/, "");
+const Page = path === "/architecture" ? ArchitecturePage : path === "/traces" ? InspectPage : null;
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    {onArchitecture ? (
+    {Page ? (
       <Suspense fallback={null}>
-        <ArchitecturePage />
+        <Page />
       </Suspense>
     ) : (
       <App />

@@ -1,0 +1,257 @@
+/* /traces: a list on the left, the picked turn or eval run on the right. */
+
+.inspect {
+  min-height: 100%;
+  background: var(--fog);
+  color: var(--ink);
+}
+
+.inspect button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.inspect__bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 12px 24px;
+  background: var(--fog);
+  border-bottom: 1px solid var(--line);
+}
+
+.inspect__home {
+  color: inherit;
+  text-decoration: none;
+}
+
+.inspect__title {
+  margin: 0;
+  font-size: 16px;
+}
+
+.inspect__tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--wash);
+}
+
+.inspect__tabs button {
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  font-weight: 600;
+}
+
+.inspect__tabs button[aria-pressed="true"] {
+  background: var(--paper);
+}
+
+.inspect__refresh {
+  margin-left: auto;
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper);
+}
+
+.inspect__main {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 24px;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 20px 24px 48px;
+}
+
+.inspect__list,
+.inspect__cases,
+.inspect__checks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inspect__list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.inspect__item {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: none;
+  font-size: 13px !important;
+  text-align: left;
+}
+
+.inspect__item:hover {
+  background: var(--wash);
+}
+
+.inspect__item[aria-pressed="true"] {
+  background: var(--paper);
+  border-color: var(--line);
+}
+
+.inspect__item-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.inspect__detail h2 {
+  margin: 0 0 12px;
+  font-size: 22px;
+}
+
+.inspect__detail small {
+  color: var(--slate);
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.inspect__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 32px;
+  margin: 0 0 20px;
+}
+
+.inspect__facts dt {
+  color: var(--slate);
+  font-size: 12.5px;
+}
+
+.inspect__facts dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.inspect__scroll {
+  overflow-x: auto;
+}
+
+.inspect__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.inspect__table th,
+.inspect__table td {
+  padding: 9px 16px 9px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.inspect__table th {
+  color: var(--slate);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.inspect__time {
+  width: 40%;
+  min-width: 220px;
+}
+
+.inspect__bar-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.inspect__bar-row progress {
+  flex: 1;
+  height: 8px;
+  appearance: none;
+  border: 0;
+  background: none;
+}
+
+.inspect__bar-row progress::-webkit-progress-bar {
+  background: none;
+}
+
+.inspect__bar-row progress::-webkit-progress-value {
+  border-radius: 0 4px 4px 0;
+  background: var(--cobalt);
+}
+
+.inspect__bar-row progress::-moz-progress-bar {
+  border-radius: 0 4px 4px 0;
+  background: var(--cobalt);
+}
+
+.inspect__good {
+  color: var(--teal);
+  font-weight: 600;
+}
+
+.inspect__bad {
+  color: var(--raspberry-ink);
+  font-weight: 600;
+}
+
+.inspect__note,
+.inspect__empty {
+  color: var(--slate);
+  font-size: 14px;
+}
+
+.inspect__empty {
+  padding: 24px;
+}
+
+.inspect__cases > li {
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+
+.inspect__cases summary {
+  display: flex;
+  gap: 12px;
+  padding: 10px 0;
+  cursor: pointer;
+}
+
+.inspect__cases details[open] {
+  padding-bottom: 12px;
+}
+
+.inspect__cases p {
+  max-width: 80ch;
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+
+.inspect__slowest {
+  margin-left: auto;
+  color: var(--slate);
+}
+
+@media (max-width: 759px) {
+  .inspect__main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .inspect__list {
+    max-height: 220px;
+    overflow-y: auto;
+  }
+}

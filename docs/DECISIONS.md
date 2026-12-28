@@ -1871,3 +1871,32 @@ checks and a confirmation. It costs nothing per minute and adds no server code o
 - _"I'm a passenger" is taken on trust._
 - _Not tried with a real microphone._ It was tested in a browser with a stand-in for the speech
   service. It's a prototype, not a hands-free system, and no claim is made about safety.
+
+## 55. Traces and eval runs have a page, for development only
+
+**Decision.** `/traces` in the web app shows the last 50 planner turns, call by call: the result,
+the retries, the tokens, the time each took, and the number check on the reply. A second tab shows
+saved eval runs case by case, failures first.
+
+- It reads `GET /api/inspect/…`, which exists only with `TRACE_VIEWER=on`. That setting is off by
+  default and refused in production.
+- `pnpm eval:save` copies the saved runs (`eval/results/*.json`) into `eval_runs` and
+  `eval_events`. A run already there is skipped. Runs now record the commit they ran on.
+
+**Why.** The traces were already written, but reading a failed turn meant writing SQL. The two
+eval tables were in the schema with nothing using them, and the results files keep only the
+latest run of each mode, so runs couldn't be compared over time.
+
+**Alternatives and trade-offs.**
+
+- _A tracing product_ (Langfuse, or an OpenTelemetry viewer) does far more, but adds a service to
+  run and sends or stores traces somewhere else.
+- _No sign-in on the page._ There are no admin accounts, and traces don't say whose they are. With
+  the setting on, anyone who can reach the API can read them, so it's kept to a developer's machine.
+- _Traces hold no text,_ so the page can say that a search failed, but not what was searched for.
+  That's the price of the privacy rule, and it stays.
+- _Start times aren't stored,_ so the bars compare durations. They don't show which calls
+  overlapped.
+- _Saving is a separate command,_ because an eval run doesn't need a database and CI runs it
+  without one. Forget it, and that run is lost when the next one overwrites the file.
+- _Saved runs are kept until deleted by hand._ They hold only synthetic cases.
