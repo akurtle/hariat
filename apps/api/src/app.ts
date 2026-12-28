@@ -150,6 +150,15 @@ export function createApp({
     const token = sessionToken(req);
     return (token && (await auth?.userOf(token))) || demoUser?.();
   }
+  /** For the AI routes, which work for guests and without the database. */
+  const plannerUser = (req: express.Request) =>
+    userOf(req).then(
+      (u) => u?.id,
+      (err: unknown) => {
+        console.warn(`sign-in check failed (${(err as Error).name})`);
+        return undefined;
+      },
+    );
   /** The user, or a 401 saying what signing in is for. */
   async function signedIn(req: express.Request, res: express.Response, toDo: string) {
     const user = await userOf(req);
@@ -180,7 +189,7 @@ export function createApp({
       res.status(503).json({ error: "Chat is not configured." });
       return;
     }
-    res.json(await chat(input.data));
+    res.json(await chat(input.data, { userId: await plannerUser(req), ip: req.ip }));
   });
 
   const parsePlanBody = express.json({ limit: PLAN_LIMITS.bodyMaxBytes });
@@ -201,17 +210,10 @@ export function createApp({
       res.status(503).json({ error: "The planner is not configured." });
       return;
     }
-    // Planning works for guests, and without the database: they just have no saved preferences.
-    const userId = await userOf(req).then(
-      (u) => u?.id,
-      (err: unknown) => {
-        console.warn(`sign-in check failed (${(err as Error).name})`);
-        return undefined;
-      },
-    );
+    const who = { userId: await plannerUser(req), ip: req.ip };
     if (!req.get("Accept")?.includes(NDJSON)) {
       try {
-        res.json(await planner.turn(input.data, { userId }));
+        res.json(await planner.turn(input.data, who));
       } catch (err) {
         plannerError(err, res);
       }
@@ -235,7 +237,7 @@ export function createApp({
     });
     try {
       const response = await planner.turn(input.data, {
-        userId,
+        ...who,
         onEvent: write,
         signal: gone.signal,
       });

@@ -15,6 +15,7 @@ import { sql } from "drizzle-orm";
 import {
   boolean,
   check,
+  date,
   index,
   integer,
   jsonb,
@@ -102,6 +103,19 @@ export const authSessions = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("auth_sessions_user_idx").on(t.userId)],
+);
+
+/** Model tokens a user has spent, one row per day (UTC): the daily budget (src/ai/budget.ts). */
+export const aiUsage = pgTable(
+  "ai_usage",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    day: date("day").notNull(),
+    tokens: integer("tokens").notNull(),
+  },
+  (t) => [primaryKey({ name: "ai_usage_pk", columns: [t.userId, t.day] })],
 );
 
 // ---------------------------------------------------------------- agent (short-lived)

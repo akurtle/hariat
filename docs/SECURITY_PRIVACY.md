@@ -37,6 +37,7 @@ database.
 | Saved trip | Only when you press **Confirm** on a proposed trip | Postgres: `trips`, `trip_stops`, `trip_revisions` | Start point ~100 m (3 decimals); "Your location" ~100 m wherever it appears; other stops are public places at ~1 m (5 decimals) |
 | Saved preferences | Only when you change a setting in the **Preferences** tab | Postgres: `preferences`, one row per setting. Sent to the model with each planner message. | Set values only (e.g. `fuel_type: diesel`, `avoid_tolls: true`); no text, no places |
 | Account | Only when you create one | Postgres: `users`, `auth_sessions` | Email; the password as a salted scrypt hash; a hash of each sign-in's token |
+| Tokens used | Each planner turn while signed in | Postgres: `ai_usage`, one number per day | A count only |
 | Planner trace | One row per planning step | Postgres: `agent_traces` | Tool name, outcome, error code, timing, token counts, prompt version. **No text, no places, no coordinates, no user id.** |
 
 How this is enforced:
@@ -96,6 +97,8 @@ default, only Photon and OpenFreeMap are contacted, and neither receives your ex
 | Saved preferences (`preferences`) | Until you delete them | `DELETE /api/preferences/:key` (a setting turned off) or `DELETE /api/preferences` (**Delete all preferences**) |
 | Idempotency records (`idempotency_keys`) | 2 days, or until the trip they saved is deleted | The purge job (`IDEMPOTENCY_RETENTION_DAYS`); deleted with the trip, in the same transaction ([trips/store.ts](../apps/api/src/trips/store.ts)) |
 | Planner traces (`agent_traces`) | 14 days | The purge job (`TRACE_RETENTION_DAYS`). They hold no personal data (above) |
+| Tokens used per day (`ai_usage`) | 2 days | The purge job |
+| Guests' token counts | Until midnight UTC, by IP address, in memory | [ai/budget.ts](../apps/api/src/ai/budget.ts) |
 | Rate-limit counters | One minute per client IP, in memory | express-rate-limit |
 | Server log (stdout) | Wherever you send stdout; the app doesn't write log files | Log lines carry error class names and HTTP status codes, not request content. An unexpected error logs its class, its code and where it was thrown, not its message, which can hold a failed query's values. |
 | Sign-ins (`auth_sessions`) | 7 days, or until you sign out | `AUTH_SESSION_DAYS`, checked on every request; the purge job removes old rows |
@@ -199,6 +202,8 @@ These tables exist in the schema but are empty in this version: `agent_sessions`
   - 8,000 output tokens per call;
   - a 10-second deadline for the whole turn. After that the turn stops and the manual
     Directions form opens with the request filled in.
+- **Bounded cost per person per day** ([ai/budget.ts](../apps/api/src/ai/budget.ts), DECISIONS 49):
+  200,000 model tokens for a signed-in user, 50,000 for a guest. Past it, no model is called.
 - **Saving can't be duplicated.**
   - Confirm requires an `Idempotency-Key` header of 8 to 255 characters.
   - The key is claimed in the same database transaction as the trip.
@@ -301,6 +306,6 @@ In rough order of importance for anything beyond a local demo:
 1. **No email verification, password reset or second factor.** Anyone can register an address
    that isn't theirs, and a forgotten password can't be recovered.
 2. **Password guesses are limited per IP only** (10 a minute), not per account.
-3. **No per-user daily token budget.** Spend is capped per turn and per IP per minute, not
-   per day.
+3. **A guest's daily token budget is per IP address, in memory.** A new address or a restart
+   starts it again.
 4. **No list of signed-in devices,** and changing a password isn't possible yet.

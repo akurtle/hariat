@@ -90,7 +90,7 @@ export interface SearchGroup {
 
 export type ParseSource = "ai" | "basic";
 /** Why the basic parser answered instead of the model. */
-export type FallbackReason = "not_configured" | "timeout" | "error" | "refusal";
+export type FallbackReason = "not_configured" | "timeout" | "error" | "refusal" | "budget";
 
 export interface ChatResponse {
   reply: string;

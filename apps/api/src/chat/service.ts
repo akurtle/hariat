@@ -1,15 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { ChatRequest, ChatResponse, SearchGroup } from "@hariat/shared";
+import { billable, type Spender, type TokenBudget } from "../ai/budget";
 import type { Geocoder } from "./geocode";
 import { PROMPT_VERSION, type Parser } from "./parse";
 import type { ChatTrace, TraceSink } from "./trace";
 
-export type ChatHandler = (req: ChatRequest) => Promise<ChatResponse>;
+export type ChatHandler = (req: ChatRequest, who?: Spender) => Promise<ChatResponse>;
 
 export interface ChatDeps {
   parse: Parser;
   geocode: Geocoder;
+  /** Model tokens per person per day; past it, `overBudget` reads the message instead. */
+  budget?: { tokens: TokenBudget; overBudget: Parser };
   /** Optional: records one redacted row per request. Never delays or fails the reply. */
   trace?: TraceSink;
 }
@@ -22,11 +25,18 @@ export function createChatHandler(deps: ChatDeps): ChatHandler {
     });
   };
 
-  return async ({ message, history, center }) => {
+  return async ({ message, history, center }, who = {}) => {
     const traceId = randomUUID();
     const started = performance.now();
     try {
-      const parsed = await deps.parse(message, history);
+      const allowed = (await deps.budget?.tokens.allows(who).catch(() => true)) ?? true;
+      const parse = allowed ? deps.parse : deps.budget!.overBudget;
+      const parsed = await parse(message, history);
+      if (parsed.usage) {
+        deps.budget?.tokens.spend(who, billable(parsed.usage)).catch((err: unknown) => {
+          console.warn(`token budget not updated (${(err as Error).name})`);
+        });
+      }
       const groups = await Promise.all(
         parsed.queries.map(async (query): Promise<SearchGroup> => {
           try {

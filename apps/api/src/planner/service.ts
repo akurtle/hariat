@@ -12,6 +12,7 @@ import type {
   PreferenceSetting,
   TripProposal,
 } from "@hariat/shared";
+import { billable, type TokenBudget } from "../ai/budget";
 import type { Geocoder } from "../chat/geocode";
 import { basicParse } from "../chat/parse";
 import type { Matrix } from "../routing/matrix";
@@ -161,6 +162,8 @@ export interface PlannerDeps {
   saveTrip?: TripSaver;
   findConfirmation?: ConfirmationLookup;
   trace?: PlannerTraceSink;
+  /** Model tokens per person per day. Absent: no limit. */
+  budget?: TokenBudget;
   options: PlannerOptions;
   now?: () => Date;
 }
@@ -169,6 +172,8 @@ export interface PlannerDeps {
 export interface TurnOptions {
   /** Who is asking, from their session cookie. Undefined for a guest. */
   userId?: string;
+  /** The caller's address: how a guest's daily token budget is counted. */
+  ip?: string;
   /** Called as each model or tool call starts and finishes. Must not throw. */
   onEvent?: (event: Extract<PlanStreamEvent, { type: "start" | "step" }>) => void;
   /** Aborts the turn: the model call in flight is cancelled and nothing is kept. */
@@ -276,6 +281,8 @@ const FALLBACK_REPLY: Record<FallbackReason | "deadline" | "step_limit", string>
     "The planner took too long to answer. I've put what you asked for into the Directions form.",
   error: "The planner ran into a problem. I've put what you asked for into the Directions form.",
   refusal: "I can't help plan that one. You can still build a route in the Directions form.",
+  budget:
+    "You've used today's share of the AI planner. It's back tomorrow (midnight UTC). I've put what you asked for into the Directions form.",
   deadline:
     "Planning took longer than it should, so I stopped. I've put what you asked for into the Directions form.",
   step_limit:
@@ -436,6 +443,17 @@ export function createPlanner(deps: PlannerDeps): Planner {
     if (!deps.model) return fallback(session, req.message, "not_configured", steps, traceId);
     if (session.busy) throw new PlannerError("busy", "Still working on your last message.");
     session.busy = true;
+    if (deps.budget) {
+      // If the count can't be read, planning goes on: the per-minute limits still hold.
+      const allowed = await deps.budget.allows(opts).catch((err: unknown) => {
+        console.warn(`token budget unavailable (${(err as Error).name})`);
+        return true;
+      });
+      if (!allowed) {
+        session.busy = false;
+        return fallback(session, req.message, "budget", steps, traceId);
+      }
+    }
 
     const started = performance.now();
     const elapsed = () => performance.now() - started;
@@ -724,6 +742,15 @@ export function createPlanner(deps: PlannerDeps): Planner {
       return fallback(session, req.message, "step_limit", steps, traceId);
     } finally {
       if (!lateTools) session.busy = false;
+      // Every way out of the turn: answered, fallen back or cancelled, the tokens were spent.
+      deps.budget
+        ?.spend(
+          opts,
+          steps.reduce((n, s) => n + billable(s), 0),
+        )
+        .catch((err: unknown) => {
+          console.warn(`token budget not updated (${(err as Error).name})`);
+        });
     }
   }
 

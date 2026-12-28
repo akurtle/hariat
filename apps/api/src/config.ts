@@ -134,6 +134,10 @@ const EnvSchema = z
     // over a second), so the turn falls back instead of paying for one.
     PLAN_MIN_MODEL_CALL_MS: positiveInt.default(1_000),
     PLAN_MAX_TOKENS: positiveInt.default(8_000),
+    // Model tokens per person per day (UTC; cached prompt tokens aren't counted). 0 = no limit.
+    // Past it, requests fall back to the Directions form. Guests are counted by IP, in memory.
+    AI_DAILY_TOKENS: z.coerce.number().int().min(0).default(200_000),
+    AI_DAILY_TOKENS_GUEST: z.coerce.number().int().min(0).default(50_000),
     // Warm the model at start-up (compiles the tools' grammar, writes the prompt cache) so the
     // first request isn't slow. Optionally again every PLAN_WARMUP_INTERVAL_MS (0 = only at start).
     PLAN_WARMUP: z.enum(["on", "off"]).default("on"),

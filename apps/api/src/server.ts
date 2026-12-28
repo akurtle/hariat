@@ -1,3 +1,4 @@
+import { createDbUsageStore, createTokenBudget } from "./ai/budget";
 import { createApp } from "./app";
 import { createAuth, type User } from "./auth/service";
 import { createDbAuthStore } from "./auth/store";
@@ -126,7 +127,14 @@ if (config.DEMO_USER === "on") {
   console.warn("DEMO_USER is on: anyone who can reach this API shares one account");
 }
 
+const budget = createTokenBudget({
+  perUser: config.AI_DAILY_TOKENS,
+  perGuest: config.AI_DAILY_TOKENS_GUEST,
+  store: createDbUsageStore(database.db),
+});
+
 const planner = createPlanner({
+  budget,
   model:
     config.MODEL_PROVIDER === "anthropic"
       ? createAnthropicModel({
@@ -162,7 +170,12 @@ if (Object.keys(config.FAULT_INJECT).length > 0) {
 
 const app = createApp({
   db: database,
-  chat: createChatHandler({ parse, geocode, trace: createDbTraceSink(database.db) }),
+  chat: createChatHandler({
+    parse,
+    geocode,
+    budget: { tokens: budget, overBudget: async (m) => basicParse(m, limits, "budget") },
+    trace: createDbTraceSink(database.db),
+  }),
   chatRateLimit: { windowMs: config.CHAT_RATE_WINDOW_MS, limit: config.CHAT_RATE_LIMIT },
   geocode,
   planner,
