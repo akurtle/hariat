@@ -11,6 +11,7 @@ import {
   type TripProposal,
 } from "@hariat/shared";
 import type { TripChange } from "./change";
+import type { SeenNote } from "./notes";
 import type { Compared, Option, SolveInput } from "../solver/solve";
 
 /**
@@ -141,6 +142,8 @@ export interface PlannerSession {
   change?: TripChange;
   /** Places named in notes about that trip: text from listings, not evidence. */
   changedPlaces: PlanPlace[];
+  /** The traveller's own notes the model was sent; only these can be cited. */
+  placeNotes: SeenNote[];
   /** Proposal id → the trip its confirmation saved. */
   savedTrips: Map<string, string>;
   /** Fault injection: failed attempts so far, per tool. */
@@ -206,6 +209,7 @@ export class SessionStore {
       routes: [],
       proposals: new Map(),
       changedPlaces: [],
+      placeNotes: [],
       savedTrips: new Map(),
       faults: new Map(),
       notes: [],

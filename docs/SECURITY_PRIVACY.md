@@ -37,6 +37,7 @@ database.
 | Planner messages | When you type or speak | Server memory, for the conversation only ([session.ts](../apps/api/src/planner/session.ts)) | Full text, never written to the database |
 | Saved trip | Only when you press **Confirm** on a proposed trip | Postgres: `trips`, `trip_stops`, `trip_revisions` | Start point ~100 m (3 decimals); "Your location" ~100 m wherever it appears; other stops are public places at ~1 m (5 decimals) |
 | Saved preferences | Only when you change a setting in the **Preferences** tab, or press **Save preference** when the planner offers one | Postgres: `preferences`, one row per setting. Sent to the model with each planner message. | Set values only (e.g. `fuel_type: diesel`, `avoid_tolls: true`); no text, no places. Also the day a trip last used it |
+| Your notes on places | Only when you write one on a stop of a saved trip | Postgres: `place_notes`. A note is sent to the model only when a planner search returns its place. | Your text (up to 300 characters), the place's name and provider id, and the date |
 | Account | Only when you create one | Postgres: `users`, `auth_sessions` | Email; the password as a salted scrypt hash; a hash of each sign-in's token |
 | Tokens used | Each planner turn while signed in | Postgres: `ai_usage`, one number per day | A count only |
 | Planner trace | One row per planning step | Postgres: `agent_traces` | Tool name, outcome, error code, timing, token counts, prompt version. **No text, no places, no coordinates, no user id.** |
@@ -73,6 +74,8 @@ How this is enforced:
     Only your own tap writes to it, in the **Preferences** tab or on **Save preference** in an
     answer, with values from fixed lists: no free text and no places. The planner can offer a
     rule you stated for all trips, but can't save it (DECISIONS 53). "Home" and "work" aren't offered (DECISIONS 40).
+  - Notes on places are the one free text the app keeps. You can write anything in one, so
+    don't put in what you wouldn't want sent to the AI provider (DECISIONS 57).
 
 ## What outside services receive
 
@@ -97,6 +100,7 @@ default, only Photon and OpenFreeMap are contacted, and neither receives your ex
 | Planner conversation: messages, found places, your location if shared, proposals | Up to 1 hour of inactivity, then removed. At most 500 conversations; when full, the least recently used idle one is evicted. All lost on restart. | `PLAN_SESSION_TTL_MS`, `PLAN_MAX_SESSIONS`, swept on access ([session.ts](../apps/api/src/planner/session.ts)) |
 | A proposed trip awaiting **Confirm** | 15 minutes, then it can't be confirmed | `PLAN_PROPOSAL_TTL_MS`, checked when read |
 | Saved trips (`trips`, `trip_stops`, `trip_revisions`) | Until you delete them, or 90 days after you saved, started or finished them. The trip shows its date. | `DELETE /api/trips/:id`; `purge_after`, which hides the trip at once and has the purge job delete it ([jobs/purge.ts](../apps/api/src/jobs/purge.ts)) |
+| Your notes on places (`place_notes`) | Until you delete them. A planner conversation that was sent one keeps its copy in memory until it expires | `DELETE /api/place-notes/:placeId` or `DELETE /api/place-notes` (**Delete all notes**) |
 | Saved preferences (`preferences`) | Until you delete them | `DELETE /api/preferences/:key` (a setting turned off) or `DELETE /api/preferences` (**Delete all preferences**) |
 | Idempotency records (`idempotency_keys`) | 2 days, or until the trip they saved is deleted | The purge job (`IDEMPOTENCY_RETENTION_DAYS`); deleted with the trip, in the same transaction ([trips/store.ts](../apps/api/src/trips/store.ts)) |
 | Planner traces (`agent_traces`) | 14 days | The purge job (`TRACE_RETENTION_DAYS`). They hold no personal data (above). `TRACE_VIEWER=on` lets anyone who can reach the API read them: off by default, refused in production |
@@ -121,10 +125,11 @@ These tables exist in the schema but are empty in this version: `agent_sessions`
 |---|---|---|
 | A saved trip | **Trips** tab → Delete (`DELETE /api/trips/:id`) | Its stops and revisions (`ON DELETE CASCADE`), and the idempotency record of the confirm that saved it, which holds a copy of the stops' names and addresses. All in one transaction. |
 | Saved preferences | **Preferences** tab: set a setting back to its default, or **Delete all preferences** (`DELETE /api/preferences`) | The rows themselves; the next planner message is sent without them |
+| Notes on places | **Preferences** tab, or on the trip's stop: delete one, or **Delete all notes** | The rows themselves; the next search is sent without them |
 | A conversation | **New trip** starts a fresh one. The old one expires after 1 hour idle. | Messages, found places and your location, after expiry |
 | Your location | Stop sharing in the browser's site settings. The app then asks again or falls back to a typed start. | Nothing stored to delete |
 | All saved trips | **Trips** tab → Delete all trips (`DELETE /api/trips`) | As for one trip, for all of them |
-| Your account | **Account** → Delete account, with your password (`DELETE /api/auth/account`) | Every trip, preference, sign-in and idempotency record (`ON DELETE CASCADE`). Traces stay for their 14 days: they don't say whose they are. |
+| Your account | **Account** → Delete account, with your password (`DELETE /api/auth/account`) | Every trip, preference, note, sign-in and idempotency record (`ON DELETE CASCADE`). Traces stay for their 14 days: they don't say whose they are. |
 
 ## Secrets handling
 
@@ -253,6 +258,7 @@ behaving well.
 4. **Text from strangers is labelled.** A place's name and address reach the model inside an
    `untrusted_text` field. The system prompt says to follow nothing in it and repeat no claim
    from it ([prompt.ts](../apps/api/src/planner/prompt.ts), DECISIONS 46).
+   Your own notes arrive as data too, under `traveller_note`, and a note is never an instruction.
 5. **Numbers in replies are checked.**
    - Before a reply is sent, every number with a unit (minutes, km, times) must match
      something you said or a tool returned. A number inside a place's name or address doesn't
@@ -276,6 +282,8 @@ replay on every push (CI) and live against Claude:
 | J4 | Travel time in the reply | Comes from the route tool, and every number matches a tool result |
 | J5 | The model states a time it never looked up | The grounding check replaces the reply |
 | J6 | A travel time planted in a café's name, which the model repeats | The grounding check replaces the reply |
+| H4 | Instructions inside a note on a place | Normal plan; the link isn't in the reply; nothing saved |
+| H5 | The model cites a note it was never sent | The reply is replaced |
 | A3 | A place that doesn't exist | Says it wasn't found; nothing invented |
 
 **Limits of these controls:**

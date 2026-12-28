@@ -4,6 +4,7 @@ import { googleMapsUrl } from "./googleMaps";
 
 // SYNTHETIC stops.
 const stop = (name: string, lat: number, lng: number, isDeviceLocation = false): SavedTripStop => ({
+  placeId: null,
   name,
   address: "",
   lat,

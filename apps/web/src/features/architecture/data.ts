@@ -232,7 +232,7 @@ export const NODES: ArchNode[] = [
     ...API,
     y: 252,
     h: 286,
-    what: `One turn is up to ${SERVER.steps} model calls and their tool calls, ${SERVER.turnS} s in all, streamed to the browser as it goes. It starts by reading the traveller's saved preferences, which go to the model with the message and are checked against the plan afterwards. Claude proposes; the server checks every tool call and owns the data.`,
+    what: `One turn is up to ${SERVER.steps} model calls and their tool calls, ${SERVER.turnS} s in all, streamed to the browser as it goes. It starts by reading the traveller's saved preferences, which go to the model with the message and are checked against the plan afterwards. Their own notes on places come with the search results. Claude proposes; the server checks every tool call and owns the data.`,
     where: ["apps/api/src/planner"],
   },
   {
@@ -439,7 +439,7 @@ export const NODES: ArchNode[] = [
     y: 622,
     w: 216,
     h: 190,
-    what: "Accounts (users, auth_sessions), saved trips (trips, trip_stops, trip_revisions), preferences, idempotency_keys and agent_traces. The API connects as hariat_app, which can change rows but not the schema; migrations run as a separate role. The API deletes trips 90 days after their last use, traces after 14 days. 14 tables, some for later features (eval runs).",
+    what: "Accounts (users, auth_sessions), saved trips (trips, trip_stops, trip_revisions), preferences, place_notes, idempotency_keys and agent_traces. The API connects as hariat_app, which can change rows but not the schema; migrations run as a separate role. The API deletes trips 90 days after their last use, traces after 14 days. 15 tables, some for later features (eval runs).",
     where: ["apps/api/src/db/schema.ts", "apps/api/drizzle", "db/init"],
   },
 ];

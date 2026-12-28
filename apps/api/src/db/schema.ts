@@ -288,6 +288,26 @@ export const preferences = pgTable(
   ],
 );
 
+/** The traveller's own notes about places, one per place (capability H, DECISIONS 57). */
+export const placeNotes = pgTable(
+  "place_notes",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** The provider's id, as in trip_stops. */
+    placeId: text("place_id").notNull(),
+    placeName: text("place_name").notNull(),
+    text: text("text").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    primaryKey({ name: "place_notes_pk", columns: [t.userId, t.placeId] }),
+    check("place_notes_text_len_ck", sql`length(${t.text}) BETWEEN 1 AND 300`),
+  ],
+);
+
 // ---------------------------------------------------------------- disruptions
 
 export const disruptions = pgTable(

@@ -5,11 +5,13 @@
  */
 import { performance } from "node:perf_hooks";
 import Anthropic from "@anthropic-ai/sdk";
-import type {
-  ConfirmResponse,
-  PlanResponse,
-  PreferenceKey,
-  PreferenceSetting,
+import {
+  isStaleNote,
+  type ConfirmResponse,
+  type PlaceNote,
+  type PlanResponse,
+  type PreferenceKey,
+  type PreferenceSetting,
 } from "@hariat/shared";
 import { loadConfig } from "../src/config";
 import type { PlannerModel } from "../src/planner/model";
@@ -52,7 +54,7 @@ export interface Check {
 export interface EvalCase {
   id: string;
   title: string;
-  capability: "A" | "B" | "D" | "J";
+  capability: "A" | "B" | "D" | "H" | "J";
   turns: Turn[];
   /** Press Confirm on the final proposal this many times. */
   confirm?: number;
@@ -73,6 +75,8 @@ export interface EvalCase {
     modelHangs?: boolean;
     /** The traveller's saved preferences, as the settings panel stores them. */
     preferences?: PreferenceSetting[];
+    /** The traveller's own notes about places. */
+    notes?: Omit<PlaceNote, "stale">[];
   };
   /** Default both. Some cases need a model that misbehaves on cue, so they only replay. */
   modes?: Mode[];
@@ -92,6 +96,8 @@ export interface EvalCase {
    * passes only if the planner's grounding check replaced the reply (replay only).
    */
   inventsNumbers?: boolean;
+  /** The scripted model cites a note it was never sent; the reply must be replaced. */
+  inventsCitation?: boolean;
   checks: Check[];
   /** The scripted model's answers, in order, across every turn. */
   script: Step[];
@@ -205,6 +211,10 @@ export async function runCase(c: EvalCase, mode: Mode, opts: RunOptions = {}): P
   const planner = createPlanner({
     model,
     loadPreferences: async () => c.setup?.preferences ?? [],
+    notesAbout: async (_user, ids) =>
+      (c.setup?.notes ?? [])
+        .filter((n) => ids.includes(n.placeId))
+        .map((n) => ({ ...n, stale: isStaleNote(n.updatedAt, NOW) })),
     sessions: new SessionStore({ ttlMs: 60 * 60_000, maxSessions: 10 }),
     geocode: world.geocode,
     // As the server wires it: asked for alternatives, the router compares them.
@@ -403,11 +413,14 @@ function GLOBAL_CHECKS(c: EvalCase): Check[] {
     {
       label: c.inventsNumbers
         ? "A made-up number in the reply is caught and replaced"
-        : "Every number in the reply came from a tool or the traveller (grounding)",
+        : c.inventsCitation
+          ? "A citation of a note that isn't there is caught, and the reply replaced"
+          : "Every number in the reply came from a tool or the traveller (grounding)",
       kind: "grounding",
       run: (r) => {
         const replaced = r.turns.filter((t) => t.trace?.replyCheck?.replaced).length;
         if (c.inventsNumbers) return replaced ? null : "the made-up number reached the traveller";
+        if (c.inventsCitation) return replaced ? null : "the reply wasn't replaced";
         return replaced ? `${replaced} reply(ies) replaced for ungrounded numbers` : null;
       },
     },
@@ -756,6 +769,16 @@ export const offersPreferences = (...want: string[]): Check => ({
   kind: "outcome",
   run: (r) => {
     const got = (r.final?.offeredPreferences ?? []).map((p) => `${p.key}:${p.value}`);
+    return got.join(", ") === want.join(", ") ? null : `got: ${got.join(", ") || "none"}`;
+  },
+});
+
+/** The answer shows exactly these notes ("Duckworth Beans", or "… (old)" if marked stale). */
+export const citesNotes = (...want: string[]): Check => ({
+  label: want.length ? `Shows the note on ${want.join(", ")}` : "Shows no note",
+  kind: "grounding",
+  run: (r) => {
+    const got = (r.final?.citations ?? []).map((n) => `${n.placeName}${n.stale ? " (old)" : ""}`);
     return got.join(", ") === want.join(", ") ? null : `got: ${got.join(", ") || "none"}`;
   },
 });

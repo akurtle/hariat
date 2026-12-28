@@ -90,6 +90,7 @@ function stopsOf(plan: StoredPlan): SavedTrip["stops"] {
     // Rounded again on the way out, for trips saved before the save path rounded it.
     const at = isDeviceLocation ? roundLatLng(s) : { lat: s.lat, lng: s.lng };
     return {
+      placeId: isDeviceLocation ? null : s.providerId,
       name: s.name,
       address: s.address,
       ...at,

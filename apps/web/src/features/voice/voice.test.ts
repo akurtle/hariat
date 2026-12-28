@@ -60,6 +60,12 @@ describe("spoken replies", () => {
     expect(firstSentences("No full stop")).toBe("No full stop");
   });
 
+  it("doesn't read out the numbers of cited notes", () => {
+    expect(spokenReply(response({ reply: "Your note says it's quiet [1]. Enjoy [1] [2]." }))).toBe(
+      "Your note says it's quiet. Enjoy.",
+    );
+  });
+
   it("reads a trip with its time in words, then asks for a yes or no", () => {
     expect(spokenReply(response({ proposal: proposal() }))).toBe(
       "Here's the trip. About 1 hour 21 minutes in all. Say confirm or cancel.",

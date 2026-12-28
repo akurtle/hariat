@@ -6,7 +6,8 @@ most of J (security) and the core of D (saved preferences, DECISIONS 40). This n
 the others: C (voice), E (predictive ETA), F (disruptions), G (photos), H (local knowledge),
 and what's left of D.
 
-**Built since this was written:** a push-to-talk C (DECISIONS 54), D (40, 48, 53), E (50) and most of F (51). Their sections say so at
+**Built since this was written:** a push-to-talk C (DECISIONS 54), D (40, 48, 53), E (50), most of F (51) and H with the
+traveller's own notes (57). Their sections say so at
 the top. Nothing in the app claims the rest. Each section says what the
 brief asks, what already exists to build on, the design, how it stays safe and private, how
 it would be tested, and what it costs. Effort figures are estimates. The system as built is
@@ -476,6 +477,10 @@ input, so no new provider is needed.
 ---
 
 ## H. Retrieval-augmented local knowledge
+
+**Built for the traveller's own notes** (DECISIONS 57), more simply than below: one note per
+place, attached to search results by code instead of a tool, looked up by place id instead of
+full-text search. Not built: curated notes, which need someone to check them and keep them current.
 
 **The brief asks for:**
 - A small retrieval layer over curated local notes: accessibility, destination

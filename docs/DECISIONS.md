@@ -1905,12 +1905,13 @@ latest run of each mode, so runs couldn't be compared over time.
 
 **Decision.** `pnpm e2e` ([apps/e2e](../apps/e2e)) drives the built web app in Chromium with
 Playwright. The API, the database and everything between are real. One small local server plays
-Claude, Google Routes and Photon. Six tests, about 15 seconds, also in CI:
+Claude, Google Routes and Photon. About 15 seconds, also in CI:
 
 - an ambiguous place, picked, saved after signing up, driven and finished;
 - location refused, so the start is typed;
 - the model never answers, so the Directions form takes over;
 - a preference offered in the chat, saved, and deleted;
+- a note on a stop, cited in a later answer, and deleted;
 - typing locked at driving speed, and unlocked for a passenger;
 - a trip planned by voice, with an unclear "confirm" asked again (the speech service is a
   stand-in too).
@@ -1933,3 +1934,36 @@ work together on screen. Stand-ins make a run free and repeatable, and safe with
   covered. Neither are Firefox, Safari or a phone-sized screen.
 - _Playwright keeps its browsers in one folder for the whole computer,_ and installing one removes
   those it thinks nothing uses. Set `PLAYWRIGHT_SKIP_BROWSER_GC=1` to keep the others.
+
+## 57. The traveller's own notes answer what no tool can check
+
+**Decision.** A signed-in traveller can write a note of up to 300 characters on a stop of a saved
+trip ("quiet in the mornings"), one per place. When a planner search returns that place, code
+attaches the note to the result with an id (`n1`), its date, and whether it's more than a year
+old. The model cites the id and the app shows the note itself under the answer.
+
+- A reply that cites an id that was never sent is replaced, like one with a made-up number.
+- A number from a note counts as evidence only in a reply that cites the note.
+- A note about a proposed stop is shown even if the model didn't mention it.
+- Notes are listed in the Preferences tab, to delete one or all.
+
+**Why.** "A quiet café" was the one kind of request the planner could only say it couldn't check.
+The traveller often knows. Their own words, shown with their date, are a source they can judge.
+
+**Alternatives and trade-offs.**
+
+- _Curated notes_ (accessible entrances, where to park) are in the brief and in the first design.
+  They need someone to check each one and keep it current. Nobody does that here, and made-up
+  notes about real places would be worse than none, so there are none.
+- _A lookup tool_, as designed, costs a model call and only helps if the model thinks to call it.
+  Attaching notes in code costs one indexed query per search, and tokens only where there is one.
+- _Full-text or vector search_ would find "that quiet place I liked" across all notes. Looking up by place
+  is exact and has nothing to tune, but a note is only seen when a search happens to return its
+  place. If the café isn't among the results, its note doesn't help.
+- _Notes belong to one provider's place id._ A note on a trip planned with the free geocoder isn't
+  found when the planner uses Google Places, and the other way round.
+- _Code can't check the meaning._ It proves that the note exists and shows it. It doesn't prove
+  that the reply reads it correctly, or catch a claim that cites nothing.
+- _It's free text, the first the app keeps about a person._ They can write anything, including
+  health. The form can't stop that; the limits are the length, deletion, and sending a note only
+  when its place comes up.

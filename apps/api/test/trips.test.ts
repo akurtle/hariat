@@ -14,6 +14,7 @@ const TRIP: SavedTrip = {
   via: [],
   stops: [
     {
+      placeId: null,
       name: "Your location",
       address: "",
       lat: 47.562,
@@ -22,6 +23,7 @@ const TRIP: SavedTrip = {
       isDeviceLocation: true,
     },
     {
+      placeId: "g-1",
       name: "Jumping Bean",
       address: "Water Street",
       lat: 47.5658,
@@ -30,6 +32,7 @@ const TRIP: SavedTrip = {
       isDeviceLocation: false,
     },
     {
+      placeId: "g-2",
       name: "Avalon Mall",
       address: "Thorburn Road",
       lat: 47.5613,

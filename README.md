@@ -169,6 +169,10 @@ and that wins. Each answer lists the ones it used and any it didn't. Say a rule 
 every trip in the chat ("I always avoid tolls") and the answer offers to save it. Only what you set is
 saved, nothing is learned from your trips, and **Delete all preferences** removes them.
 
+On a saved trip, **Add a note** keeps what you know about a stop ("quiet in the mornings").
+When the planner's search finds that place again, it can use your note ("a quiet café"), and
+shows it under the answer with its date. Your notes are listed under Preferences.
+
 More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams, trust boundaries, data flow),
 [docs/AI_DESIGN.md](docs/AI_DESIGN.md) (the model, its settings, prompt, latency, cost and
 weaknesses) and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
@@ -176,8 +180,7 @@ To **talk instead of type**, tap the microphone next to the message box (Chrome,
 The answer is read out, and after a trip is read you can say "confirm" or "cancel". In trip mode,
 typing is locked above 10 km/h unless you say you're a passenger.
 
-The capabilities not built (G and H: photos, local
-knowledge) have design notes in [docs/CAPABILITY_DESIGNS.md](docs/CAPABILITY_DESIGNS.md).
+Photos (capability G) and curated local knowledge (part of H) aren't built; they have design notes in [docs/CAPABILITY_DESIGNS.md](docs/CAPABILITY_DESIGNS.md).
 
 ## Acceptance scenarios
 
@@ -224,10 +227,12 @@ is [docs/SECURITY_PRIVACY.md](docs/SECURITY_PRIVACY.md). In short:
 - The API connects to Postgres as a role that can't change the schema; Postgres listens on
   localhost only.
 - Requests are size-limited, schema-checked and rate-limited per IP (planner 20, chat 20,
-  place search 60, routes 30, and saved trips and preferences 120 each per minute).
+  place search 60, routes 30, saved trips 120, and preferences with notes 120 per minute).
 - Saved preferences are a fixed list of trip settings with set values: no free text, no
   places. They're sent with each planner message, and **Delete all preferences** removes them.
-- Saving a trip or a preference needs an account (email and password); planning doesn't. Each
+- Notes on places are your own text. One is sent to the model only when a search returns its
+  place.
+- Saving a trip, a preference or a note needs an account (email and password); planning doesn't. Each
   person sees only their own. `DEMO_USER=on` in `.env` shares one account with whoever isn't
   signed in, for local demos.
 - The Google key is sent in a request header, never in a URL, a log line or the browser
@@ -300,11 +305,11 @@ Idempotency-Key, a check that the reply's numbers came from the tools, fallback 
 Directions form), saved preferences the planner applies and reports (capability D: a
 settings tab, applied unless the message says otherwise, delete one or all), saved trips (list, live-traffic route, Start in Google Maps, trip mode,
 delete), accounts with sign-in, an arrival range (capability E: a prototype on simulated data),
-disruption alerts in trip mode with a way round (capability F: Google's traffic or simulated closures), push-to-talk voice with a typing lock while driving (capability C: a prototype), the manual Directions form with routes and ETAs on the map, Google Routes,
+disruption alerts in trip mode with a way round (capability F: Google's traffic or simulated closures), push-to-talk voice with a typing lock while driving (capability C: a prototype), the traveller's own notes on places, cited when used (part of capability H), the manual Directions form with routes and ETAs on the map, Google Routes,
 place search, location on request, Postgres with least-privilege roles, per-step traces,
-an evaluation of 47 planner cases (replay in CI; live with Claude, the last full run passed 20
+an evaluation of 52 planner cases (replay in CI; live with Claude, the last full run passed 20
 of 20 with every turn within 10 s, before the later cases were added; see
-[docs/TEST_CASES.md](docs/TEST_CASES.md)), 574 tests (544 unit, 24 against Postgres, 6 in a browser).
+[docs/TEST_CASES.md](docs/TEST_CASES.md)), 594 tests (562 unit, 25 against Postgres, 7 in a browser).
 
 Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the rest of the constraints (energy use,
 scenic), and the gaps listed
