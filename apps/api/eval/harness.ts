@@ -750,6 +750,16 @@ export const preferencesShown = (...want: [PreferenceKey, "used" | "not used"][]
   },
 });
 
+/** The answer offers to save exactly these preferences (none: []). */
+export const offersPreferences = (...want: string[]): Check => ({
+  label: want.length ? `Offers to save ${want.join(", ")}` : "Offers to save nothing",
+  kind: "outcome",
+  run: (r) => {
+    const got = (r.final?.offeredPreferences ?? []).map((p) => `${p.key}:${p.value}`);
+    return got.join(", ") === want.join(", ") ? null : `got: ${got.join(", ") || "none"}`;
+  },
+});
+
 /** The card shows this constraint check, with this result. */
 export const cardCheck = (
   label: RegExp,

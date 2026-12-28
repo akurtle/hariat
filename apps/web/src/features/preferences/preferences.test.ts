@@ -1,6 +1,7 @@
 import { preferenceLabel, PreferenceSetting } from "@hariat/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deleteAllPreferences, deletePreference, listPreferences, savePreference } from "./api";
+import { lastUsed } from "./lastUsed";
 
 function stubFetch(status = 200, body: unknown = {}) {
   const fetchMock = vi.fn(
@@ -20,6 +21,15 @@ const sent = (fetchMock: ReturnType<typeof stubFetch>) => {
 };
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe("lastUsed", () => {
+  it("says the day, with the year only when it isn't this one", () => {
+    const now = new Date();
+    expect(lastUsed(null)).toBe("Not used in a trip yet");
+    expect(lastUsed(now.toISOString())).not.toContain(String(now.getFullYear()));
+    expect(lastUsed("2019-06-15T12:00:00Z")).toContain("2019");
+  });
+});
 
 describe("preferences API client", () => {
   it("saves a setting with PUT to its key, sending only the value", async () => {

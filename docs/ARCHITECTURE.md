@@ -67,7 +67,7 @@ flowchart LR
 | Shared      | [packages/shared](../packages/shared/src)                           | Zod schemas and types used by both sides: `ChatRequest`, `ChatResponse`, `LatLng`, `roundLatLng`.                                                                         |
 | Database    | [apps/api/drizzle](../apps/api/drizzle), [db/init](../db/init)      | 14 tables: 13 from the plan, and `ai_usage` (daily token budget, DECISIONS 49). Two roles: `hariat_migrator` runs migrations; the API runs as `hariat_app` and cannot change the schema (proved by `pnpm db:verify` and DB tests). |
 | Trips       | [trips/](../apps/api/src/trips), [features/trips](../apps/web/src/features/trips) | `GET/PATCH/DELETE /api/trips…`: saved trips read back from their confirmed plan. The Trips tab lists them, shows one with a live-traffic route, starts it in Google Maps or in trip mode (follows the position, ticks off stops, re-routes every minute and as soon as it detects you've left the route), and deletes it. See DECISIONS 24, 25. |
-| Planner     | [planner/](../apps/api/src/planner)                                 | `POST /api/plan`: Claude writes a typed plan (`draft_plan`, with must/prefer constraints), then fills it with seven more allow-listed tools in a server-side loop; the server validates every call, retries transient failures once, and returns a question, a proposal, or a fallback. `save_trip` only proposes: `POST /api/plan/proposals/:id/confirm` saves. The model is warmed at start-up and the shared prompt is cached (DECISIONS 29). See [One planning turn](#one-planning-turn). |
+| Planner     | [planner/](../apps/api/src/planner)                                 | `POST /api/plan`: Claude writes a typed plan (`draft_plan`, with must/prefer constraints), then fills it with eight more allow-listed tools in a server-side loop; the server validates every call, retries transient failures once, and returns a question, a proposal, or a fallback. `save_trip` only proposes: `POST /api/plan/proposals/:id/confirm` saves. The model is warmed at start-up and the shared prompt is cached (DECISIONS 29). See [One planning turn](#one-planning-turn). |
 | Solver      | [solver/](../apps/api/src/solver), [routing/matrix.ts](../apps/api/src/routing/matrix.ts), [places/google.ts](../apps/api/src/places/google.ts) | `optimize_trip`: a deterministic solver picks the places, optional stops and order that meet the plan's musts at the least cost, on Google Route Matrix times and Google Places opening hours. It explains its choice, or says why nothing fits and what to relax. See DECISIONS 26. |
 | Evaluation  | [apps/api/eval](../apps/api/eval), [docs/TEST_CASES.md](TEST_CASES.md) | 43 planner cases run through the real planner on synthetic fixtures (St. John's places, made-up hours, formula travel times, a fixed clock). Replay uses a scripted model and runs in CI; live (`pnpm eval:live`) uses Claude. Deterministic checks grade both and the results become `docs/TEST_CASES.md`. See DECISIONS 28. |
 | AI parser   | [chat/parse.ts](../apps/api/src/chat/parse.ts)                      | Claude turns a message into at most 3 search strings and one sentence. Structured output (Zod) and server-side refusal fallback.                                          |
@@ -162,6 +162,8 @@ sequenceDiagram
   the route for exactly the proposed stops, so a proposal's numbers always match its stops.
   The reply text is checked too: a time, distance, price or percentage that matches nothing
   the traveller or a tool supplied gets the reply swapped for a safe one (DECISIONS 30).
+- **A standing rule is only offered.** `offer_preference` puts a Save button in the answer; the
+  tap sends the same `PUT /api/preferences/:key` as the Preferences tab (DECISIONS 53).
 - **Nothing is saved by the model.** `save_trip` creates a pending proposal (15 minutes). Only
   the user's Confirm writes to the database. Confirm needs an `Idempotency-Key`: a repeat
   with the same key returns the recorded trip, even after a restart, and never saves twice
@@ -349,8 +351,8 @@ Capabilities C, G and H, the feeds for F, and the rest of D, have design notes i
   scenic routes; avoiding ferries, and an avoid toggle in the Directions form; an
   accessible-entrance constraint (the entrance counts only toward the "accessible" objective),
   restrooms and seating; fuel litres from Google's eco-friendly routes; the destination's own opening hours; a "leave at" time instead of now.
-- **The rest of accounts** (DECISIONS 48): email verification, password reset, a second factor. Preferences can't yet be saved from the chat
-  ("always avoid tolls"), only in the Preferences tab. Trip-mode progress isn't saved (a reload loses
+- **The rest of accounts** (DECISIONS 48): email verification, password reset, a second factor. Trip-mode
+  progress isn't saved (a reload loses
   which stops were reached).
 - **Evaluation gaps:** the eval covers the planner only, not the web app (no Playwright yet),
   trip mode or the trips endpoints; live runs are one sample per case; reply checks are

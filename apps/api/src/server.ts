@@ -159,6 +159,7 @@ const planner = createPlanner({
         ? "Claude"
         : undefined,
   loadPreferences: async (userId) => (userId ? preferences(userId).list() : []),
+  preferencesUsed: (userId, keys) => preferences(userId).used(keys),
   sessions: new SessionStore({
     ttlMs: config.PLAN_SESSION_TTL_MS,
     maxSessions: config.PLAN_MAX_SESSIONS,

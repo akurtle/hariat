@@ -1,8 +1,16 @@
-import type { LatLng, PlanRequest, PlanResponse, TripProposal } from "@hariat/shared";
+import type {
+  LatLng,
+  PlanRequest,
+  PlanResponse,
+  PreferenceKey,
+  PreferenceSetting,
+  TripProposal,
+} from "@hariat/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { locationPermission, type LocationPermission } from "@/features/location/geolocate";
 import type { MapRoute } from "@/features/map/routeLine";
 import { placesToPins, type Pin } from "@/features/places/pins";
+import { savePreference } from "@/features/preferences/api";
 import { clampChoice, mapRoutesOf, proposalOptions } from "@/features/routes/options";
 import { isAbort } from "@/lib/http";
 import { confirmProposal, rejectProposal, sendPlan, type PlanProgress } from "./api";
@@ -14,6 +22,13 @@ export interface ProposalState {
   busy: boolean;
   error: string | null;
   tripId: string | null;
+}
+
+/** Where an offer to save a preference stands. */
+export interface OfferState {
+  busy: boolean;
+  error: string | null;
+  outcome: "saved" | "dismissed" | null;
 }
 
 export interface ChatState {
@@ -51,10 +66,16 @@ export interface ChatState {
   select: (turnId: string, pinKey: string) => void;
   confirm: (proposal: TripProposal) => Promise<void>;
   reject: (proposal: TripProposal) => Promise<void>;
+  offerState: (turnId: string, key: PreferenceKey) => OfferState;
+  /** Saves a preference the planner offered, exactly as the Preferences tab does. */
+  savePreference: (turnId: string, setting: PreferenceSetting) => Promise<void>;
+  dismissPreference: (turnId: string, key: PreferenceKey) => void;
   clear: () => void;
 }
 
 const IDLE: ProposalState = { busy: false, error: null, tripId: null };
+const OFFERED: OfferState = { busy: false, error: null, outcome: null };
+const offerId = (turnId: string, key: PreferenceKey) => `${turnId}:${key}`;
 
 /** Sent with the location when the traveller shares it to answer "where from?". */
 const START_HERE = "Start from my location.";
@@ -93,6 +114,7 @@ export function useChat(
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [proposals, setProposals] = useState<Record<string, ProposalState>>({});
   const [choices, setChoices] = useState<Record<string, number>>({});
+  const [offers, setOffers] = useState<Record<string, OfferState>>({});
   const sessionId = useRef<string | undefined>(undefined);
   /** One Idempotency-Key per proposal and route chosen, reused when a confirm is retried. */
   const confirmKeys = useRef(new Map<string, string>());
@@ -247,6 +269,19 @@ export function useChat(
     }
   }
 
+  const setOffer = (turnId: string, key: PreferenceKey, state: Partial<OfferState>) =>
+    setOffers((o) => ({ ...o, [offerId(turnId, key)]: { ...OFFERED, ...state } }));
+
+  async function saveOffered(turnId: string, setting: PreferenceSetting) {
+    setOffer(turnId, setting.key, { busy: true });
+    try {
+      await savePreference(setting);
+      setOffer(turnId, setting.key, { outcome: "saved" });
+    } catch (err) {
+      setOffer(turnId, setting.key, { error: (err as Error).message });
+    }
+  }
+
   const select = useCallback((turnId: string, pinKey: string) => {
     setActiveId(turnId);
     setSelectedKey(pinKey);
@@ -264,6 +299,7 @@ export function useChat(
     setSelectedKey(null);
     setProposals({});
     setChoices({});
+    setOffers({});
   }, []);
 
   return {
@@ -289,6 +325,9 @@ export function useChat(
     select,
     confirm: (p) => resolve(p, "confirm"),
     reject: (p) => resolve(p, "reject"),
+    offerState: (turnId, key) => offers[offerId(turnId, key)] ?? OFFERED,
+    savePreference: saveOffered,
+    dismissPreference: (turnId, key) => setOffer(turnId, key, { outcome: "dismissed" }),
     clear,
   };
 }

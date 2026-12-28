@@ -149,3 +149,5 @@ export const route = (stop_refs: string[], mode = "drive") =>
   toolUse("compute_route", { stop_refs, mode });
 export const estimate = (stop_ref: string, kind: string) =>
   toolUse("estimate_stop_duration", { stop_ref, kind });
+
+export const offerPreference = (preference: string) => toolUse("offer_preference", { preference });

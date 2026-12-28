@@ -37,7 +37,18 @@ export type PreferenceSetting = z.infer<typeof PreferenceSetting>;
 /** `PUT /api/preferences/:key` body; the value is checked against the key's own type. */
 export const PreferenceUpdate = z.object({ value: z.unknown() }).strict();
 
-export type Preference = PreferenceSetting & { updatedAt: string };
+/** Every setting there is, one per key and value: what the planner may offer to save. */
+export const PREFERENCE_SETTINGS: PreferenceSetting[] = PreferenceSetting.options.flatMap((o) => {
+  const { key, value } = o.shape;
+  const values: readonly unknown[] = "options" in value ? value.options : [value.value];
+  return values.map((v) => PreferenceSetting.parse({ key: key.value, value: v }));
+});
+
+export type Preference = PreferenceSetting & {
+  updatedAt: string;
+  /** The last time a proposed trip used it. Null when none has since it was set. */
+  lastUsedAt: string | null;
+};
 
 /** `GET /api/preferences`, in PREFERENCE_KEYS order. */
 export interface PreferenceList {

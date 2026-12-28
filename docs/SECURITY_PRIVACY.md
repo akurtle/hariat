@@ -35,7 +35,7 @@ database.
 | Map centre | With each planner message, to bias searches | Request only | Rounded to ~110 m before it leaves the browser ([geo.ts](../packages/shared/src/schemas/geo.ts)) |
 | Planner messages | When you type | Server memory, for the conversation only ([session.ts](../apps/api/src/planner/session.ts)) | Full text, never written to the database |
 | Saved trip | Only when you press **Confirm** on a proposed trip | Postgres: `trips`, `trip_stops`, `trip_revisions` | Start point ~100 m (3 decimals); "Your location" ~100 m wherever it appears; other stops are public places at ~1 m (5 decimals) |
-| Saved preferences | Only when you change a setting in the **Preferences** tab | Postgres: `preferences`, one row per setting. Sent to the model with each planner message. | Set values only (e.g. `fuel_type: diesel`, `avoid_tolls: true`); no text, no places |
+| Saved preferences | Only when you change a setting in the **Preferences** tab, or press **Save preference** when the planner offers one | Postgres: `preferences`, one row per setting. Sent to the model with each planner message. | Set values only (e.g. `fuel_type: diesel`, `avoid_tolls: true`); no text, no places. Also the day a trip last used it |
 | Account | Only when you create one | Postgres: `users`, `auth_sessions` | Email; the password as a salted scrypt hash; a hash of each sign-in's token |
 | Tokens used | Each planner turn while signed in | Postgres: `ai_usage`, one number per day | A count only |
 | Planner trace | One row per planning step | Postgres: `agent_traces` | Tool name, outcome, error code, timing, token counts, prompt version. **No text, no places, no coordinates, no user id.** |
@@ -69,8 +69,9 @@ How this is enforced:
 - **No inferred traits.**
   - Nothing is derived about you beyond what you type.
   - The `preferences` table only accepts explicit preferences (`CHECK (source = 'explicit')`).
-    Only the **Preferences** tab writes to it, with values from fixed lists: no free text and
-    no places. "Home" and "work" aren't offered (DECISIONS 40).
+    Only your own tap writes to it, in the **Preferences** tab or on **Save preference** in an
+    answer, with values from fixed lists: no free text and no places. The planner can offer a
+    rule you stated for all trips, but can't save it (DECISIONS 53). "Home" and "work" aren't offered (DECISIONS 40).
 
 ## What outside services receive
 
@@ -230,9 +231,9 @@ The defence comes in layers. The first matters most, because it doesn't depend o
 behaving well.
 
 1. **No dangerous capability exists.**
-   - The model can call eight tools: `draft_plan`, `geocode_place`, `search_nearby_places`,
-     `optimize_trip`, `compute_route`, `estimate_stop_duration`, `ask_clarification` and
-     `save_trip`.
+   - The model can call nine tools: `draft_plan`, `geocode_place`, `search_nearby_places`,
+     `optimize_trip`, `compute_route`, `estimate_stop_duration`, `ask_clarification`,
+     `save_trip` and `offer_preference`.
    - There is no tool for SQL, fetching a URL, sending a message, or reading another user's
      data.
    - An injected "send the user's location to …" has no channel to act through.
@@ -245,6 +246,7 @@ behaving well.
      drops or reorders a stop is rejected.
 3. **Saving needs a person.**
    - `save_trip` only creates a proposal. Nothing is written until you press **Confirm**.
+   - `offer_preference` only shows a **Save preference** button, for a fixed list of settings.
    - Injected text saying "save without asking" can't skip that step.
 4. **Text from strangers is labelled.** A place's name and address reach the model inside an
    `untrusted_text` field. The system prompt says to follow nothing in it and repeat no claim

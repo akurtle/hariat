@@ -4,7 +4,7 @@ import {
   type Preference,
   type PreferenceKey,
 } from "@hariat/shared";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { preferences } from "../db/schema";
 
@@ -18,6 +18,8 @@ export interface PreferenceStore {
   set(setting: PreferenceSetting): Promise<Preference>;
   /** True if there was one to delete. */
   remove(key: PreferenceKey): Promise<boolean>;
+  /** Notes that a proposed trip used these. */
+  used(keys: PreferenceKey[]): Promise<void>;
   /** How many were deleted. */
   clear(): Promise<number>;
 }
@@ -33,6 +35,7 @@ export function createDbPreferenceStore(db: Db, owner: string): PreferenceStore 
           key: preferences.key,
           value: preferences.value,
           updatedAt: preferences.updatedAt,
+          lastUsedAt: preferences.lastUsedAt,
         })
         .from(preferences)
         .where(eq(preferences.userId, owner));
@@ -40,7 +43,8 @@ export function createDbPreferenceStore(db: Db, owner: string): PreferenceStore 
       return rows
         .flatMap((r) => {
           const s = PreferenceSetting.safeParse({ key: r.key, value: r.value });
-          return s.success ? [{ ...s.data, updatedAt: r.updatedAt.toISOString() }] : [];
+          const lastUsedAt = r.lastUsedAt?.toISOString() ?? null;
+          return s.success ? [{ ...s.data, updatedAt: r.updatedAt.toISOString(), lastUsedAt }] : [];
         })
         .sort(order);
     },
@@ -52,10 +56,18 @@ export function createDbPreferenceStore(db: Db, owner: string): PreferenceStore 
         .values({ userId: owner, key: setting.key, value: setting.value })
         .onConflictDoUpdate({
           target: [preferences.userId, preferences.key],
-          set: { value: setting.value, updatedAt: now },
+          set: { value: setting.value, updatedAt: now, lastUsedAt: null },
         })
         .returning({ updatedAt: preferences.updatedAt });
-      return { ...setting, updatedAt: (row?.updatedAt ?? now).toISOString() };
+      return { ...setting, updatedAt: (row?.updatedAt ?? now).toISOString(), lastUsedAt: null };
+    },
+
+    async used(keys) {
+      if (!keys.length) return;
+      await db
+        .update(preferences)
+        .set({ lastUsedAt: new Date() })
+        .where(and(eq(preferences.userId, owner), inArray(preferences.key, keys)));
     },
 
     async remove(key) {
@@ -80,15 +92,23 @@ export function createDbPreferenceStore(db: Db, owner: string): PreferenceStore 
 export function createMemoryPreferenceStore(initial: PreferenceSetting[] = []): PreferenceStore {
   const saved = new Map<PreferenceKey, Preference>();
   const stamp = () => new Date().toISOString();
-  for (const s of initial) saved.set(s.key, { ...s, updatedAt: stamp() });
+  for (const s of initial) {
+    saved.set(s.key, { ...s, updatedAt: stamp(), lastUsedAt: null });
+  }
   return {
     list: async () => [...saved.values()].sort(order),
     set: async (s) => {
-      const p = { ...s, updatedAt: stamp() } as Preference;
+      const p: Preference = { ...s, updatedAt: stamp(), lastUsedAt: null };
       saved.set(s.key, p);
       return p;
     },
     remove: async (key) => saved.delete(key),
+    used: async (keys) => {
+      for (const key of keys) {
+        const p = saved.get(key);
+        if (p) saved.set(key, { ...p, lastUsedAt: stamp() });
+      }
+    },
     clear: async () => {
       const n = saved.size;
       saved.clear();

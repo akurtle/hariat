@@ -4,6 +4,7 @@ import {
   EV_CONNECTORS,
   FUEL_TYPES,
   PLAN_LIMITS,
+  PREFERENCE_SETTINGS,
   ROUTE_AVOIDS,
   SLOT_ROLES,
   SLOT_SOURCES,
@@ -21,6 +22,7 @@ import {
   type PlanClarification,
   type PlanInfeasible,
   type PlanPlace,
+  type PreferenceSetting,
   type ProposalAlternative,
   type ProposalRoute,
   type Route,
@@ -85,6 +87,8 @@ export interface ToolSuccess {
   note?: string;
   /** The plan's musts can't all be met: the traveller picks what to relax. */
   infeasible?: PlanInfeasible;
+  /** A saved preference to offer the traveller. Doesn't end the turn. */
+  offeredPreference?: PreferenceSetting;
 }
 
 export interface ToolContext {
@@ -97,6 +101,8 @@ export interface ToolContext {
   center?: LatLng;
   /** The traveller's clock, for "by 5 pm" and the times shown. */
   utcOffsetMinutes: number;
+  /** What the traveller has saved already, so it isn't offered again. */
+  preferences?: PreferenceSetting[];
   /** Longest wait for a stop to open that still counts as a plan. */
   maxWaitMinutes: number;
   /** Places compared per category stop. */
@@ -1347,6 +1353,39 @@ const saveTrip: ToolSpec<{
   },
 };
 
+/** One name per setting ("fuel_type:diesel"), so a key can't come with another key's value. */
+const settingName = (p: PreferenceSetting) => `${p.key}:${p.value}`;
+const SETTINGS = new Map(PREFERENCE_SETTINGS.map((p) => [settingName(p), p]));
+
+const offerPreference: ToolSpec<{ preference: string }> = {
+  definition: {
+    name: "offer_preference",
+    description:
+      "Offer to remember a standing rule the traveller has just stated for all their trips " +
+      '("always avoid tolls", "my car takes diesel"). The app shows a Save button; nothing is ' +
+      "saved unless they press it. Not for a wish about this trip only.",
+    strict: true,
+    input_schema: {
+      type: "object",
+      properties: { preference: { type: "string", enum: [...SETTINGS.keys()] } },
+      required: ["preference"],
+      additionalProperties: false,
+    },
+  },
+  args: z.object({ preference: z.enum([...SETTINGS.keys()]) }).strict(),
+  async run({ preference }, ctx) {
+    const setting = SETTINGS.get(preference)!;
+    if (ctx.preferences?.some((p) => settingName(p) === preference)) {
+      return { content: { status: "already_saved" }, detail: `${setting.key} already saved` };
+    }
+    return {
+      content: { status: "offered", note: "Not saved: the traveller has to press Save." },
+      detail: `${setting.key} offered`,
+      offeredPreference: setting,
+    };
+  },
+};
+
 /** A route as a proposal shows it: Google's numbers and line. */
 function proposalRoute(r: Route): ProposalRoute {
   return {
@@ -1418,6 +1457,7 @@ export const TOOLS: Record<string, AnyTool> = Object.fromEntries(
     optimizeTrip,
     askClarification,
     saveTrip,
+    offerPreference,
   ].map((t) => [t.definition.name, t as unknown as AnyTool]),
 );
 

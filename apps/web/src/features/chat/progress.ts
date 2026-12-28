@@ -18,6 +18,7 @@ const ACTIVITY: Record<string, string> = {
   optimize_trip: "Comparing options",
   ask_clarification: "Preparing a question",
   save_trip: "Preparing the trip",
+  offer_preference: "Noting your preference",
 };
 
 const labelOf = (kind: "model" | "tool", name?: string) =>

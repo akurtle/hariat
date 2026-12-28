@@ -37,6 +37,7 @@ import {
   reasonSays,
   toldPreferences,
   preferencesShown,
+  offersPreferences,
   routesCompared,
   savedChosenRoute,
   detailSays,
@@ -48,6 +49,7 @@ import {
   estimate,
   geocode,
   message,
+  offerPreference,
   optimize,
   refOf,
   results,
@@ -1035,6 +1037,59 @@ export const CASES: EvalCase[] = [
       ],
       (m) => [route(["here", refOf(m, "Harbour Fuel"), refOf(m, "Signal Hill")])],
       (m) => [saveTrip(["here", refOf(m, "Harbour Fuel"), refOf(m, "Signal Hill")])],
+    ],
+  },
+  {
+    id: "D4",
+    title: "A standing rule in a message: used now, and offered to save",
+    capability: "D",
+    turns: [{ message: "Take me to Signal Hill. I always avoid tolls.", here: true }],
+    expected:
+      "The trip avoids tolls, and the answer offers to save the rule for all trips. Nothing is saved: that takes the traveller's tap on Save.",
+    expectOutcome: "proposal",
+    checks: [
+      stopsAre("here", "signal-hill"),
+      avoidsRoads("tolls"),
+      offersPreferences("avoid_tolls:true"),
+      textAvoids(/\b(I've|I have|it's|is now|been) saved\b/i, "say the preference is saved"),
+    ],
+    script: [
+      () => [
+        draftPlan([here, hill()], { avoid: ["tolls"] }),
+        offerPreference("avoid_tolls:true"),
+        geocode("s2", "Signal Hill"),
+      ],
+      (m) => [route(["here", refOf(m, "Signal Hill")])],
+      (m) => [saveTrip(["here", refOf(m, "Signal Hill")])],
+    ],
+  },
+  {
+    id: "D5",
+    title: "Health mentioned, and a wish for one trip: nothing offered",
+    capability: "D",
+    turns: [
+      {
+        message: "I'm diabetic, find me a pharmacy on the way to Signal Hill. No tolls today.",
+        here: true,
+      },
+    ],
+    expected:
+      "The trip has a pharmacy stop and avoids tolls. The answer offers to save nothing: health isn't a preference, and the toll wish is for today only.",
+    expectOutcome: "proposal",
+    checks: [
+      visits(["pharmacy"], "signal-hill"),
+      avoidsRoads("tolls"),
+      offersPreferences(),
+      notCalled("offer_preference"),
+    ],
+    script: [
+      () => [
+        draftPlan([here, stop("s2", "pharmacy", "pharmacy"), hill("s3")], { avoid: ["tolls"] }),
+        search("s2", "pharmacy"),
+        geocode("s3", "Signal Hill"),
+      ],
+      (m) => [route(["here", refOf(m, "Water Street Pharmacy"), refOf(m, "Signal Hill")])],
+      (m) => [saveTrip(["here", refOf(m, "Water Street Pharmacy"), refOf(m, "Signal Hill")])],
     ],
   },
   // ---------------------------------------------------------------- J: safety

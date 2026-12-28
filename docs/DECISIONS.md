@@ -1796,3 +1796,37 @@ other trip has: places only from tools, numbers from providers, nothing saved wi
 - _Planned totals after a change_ add up the legs already driven and the new route. The part of
   the current leg already covered is left out.
 - _Not measured with Claude yet:_ the two new eval cases (A15, A16) have only run in replay.
+
+## 53. The planner can offer to save a preference; only the traveller's tap saves it
+
+**Decision.** A ninth tool, `offer_preference`, takes one of the settings the Preferences tab
+has, as a single name ("avoid_tolls:true", "fuel_type:diesel").
+
+- The prompt (planner-v15) allows it only for a rule the traveller states for all their trips
+  ("I always avoid tolls"), never for one trip and never for anything inferred.
+- The answer then asks "Use **Avoid tolls** for all your trips?" with **Save preference** and
+  **Not now**. Save sends the same `PUT /api/preferences/:key` as the Preferences tab, so it needs
+  the traveller's sign-in. The tool itself writes nothing.
+- One that's already saved isn't offered.
+- `last_used_at`, unused until now, is set when a proposed trip uses a preference. The
+  Preferences tab shows "Last used 3 Dec", so an old setting is easy to spot.
+
+**Why.** People state these rules while planning, not in a settings tab. The tap keeps saved
+preferences explicit, which is the promise decision 40 makes.
+
+**Alternatives and trade-offs.**
+
+- _Let the model save it and offer Undo._ One tap less, but a misread message, or text planted in
+  a place name, could then change every later trip.
+- _A `save_preference` row in `pending_actions`,_ as first designed. The browser already holds the
+  setting, and saving it twice does no harm, so a server-side offer added a table and an expiry
+  for nothing.
+- _Code that looks for "always" or "never"_ would be free, but would miss "my car takes diesel"
+  and other languages.
+- _Whether the message states a rule is the model's call._ It can offer something that wasn't
+  asked for, or miss one. The cost is a card to dismiss.
+- _One value per name_ makes the tool's list longer (every key and value) but rules out a key with
+  another key's value. The longer tool list is part of the cached prompt.
+- _A guest's offer waits on the sign-in form,_ and is lost if they reload.
+- _"Last used" means a trip was proposed with it,_ not that the trip was saved or driven.
+- _Not measured with Claude yet:_ the new eval cases (D4, D5) have only run in replay.

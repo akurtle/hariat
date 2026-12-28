@@ -105,7 +105,7 @@ The **Ask** tab is the planner. The model proposes; the server validates and exe
    drops, adds or reorders a planned stop is rejected. Changing the trip means a new plan
    version, shown under "What I understood".
 3. Claude then fills the plan with `geocode_place`, `search_nearby_places`, `optimize_trip`,
-   `compute_route`, `estimate_stop_duration`, `ask_clarification` and `save_trip`. With any
+   `compute_route`, `estimate_stop_duration`, `ask_clarification`, `save_trip` and `offer_preference`. With any
    constraint, `optimize_trip` hands the arithmetic to a solver: it picks the café, which
    optional stops fit and the order, checks the deadline and opening hours, and explains why. If
    the musts can't all be met, it says why and offers what to relax ("arrive by 9:45 pm instead",
@@ -162,14 +162,15 @@ The **Preferences** tab holds the settings the planner applies to every trip: tr
 what to plan for (fastest, fewest stops, …), wheelchair-accessible parking, the fuel your car
 takes, your charger plug, and avoiding tolls or highways. Each change saves at once and
 applies from your next message; say otherwise in a message ("take the highway this time")
-and that wins. Each answer lists the ones it used and any it didn't. Only what you set is
+and that wins. Each answer lists the ones it used and any it didn't. Say a rule for
+every trip in the chat ("I always avoid tolls") and the answer offers to save it. Only what you set is
 saved, nothing is learned from your trips, and **Delete all preferences** removes them.
 
 More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams, trust boundaries, data flow),
 [docs/AI_DESIGN.md](docs/AI_DESIGN.md) (the model, its settings, prompt, latency, cost and
 weaknesses) and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
 The capabilities not built (C, G and H: voice, photos, local
-knowledge), and what's left of D (preferences), have design notes in [docs/CAPABILITY_DESIGNS.md](docs/CAPABILITY_DESIGNS.md).
+knowledge) have design notes in [docs/CAPABILITY_DESIGNS.md](docs/CAPABILITY_DESIGNS.md).
 
 ## Acceptance scenarios
 
@@ -241,7 +242,7 @@ the running app.
   <!-- TODO: confirm these were your calls, or reword -->
 - Running the planner on a local model (Ollama) as well as Claude, so it works with no API key
   and the conversation stays on the machine.
-- Saved preferences set only in a settings tab, never inferred from trips, with "home" and
+- Saved preferences set only by the traveller's own tap, never inferred from trips, with "home" and
   "work" left out because they're exact locations.
 - A rule for the work itself: every architecture change gets an entry in
   [docs/DECISIONS.md](docs/DECISIONS.md) with the reasons and the trade-offs.
@@ -292,9 +293,9 @@ settings tab, applied unless the message says otherwise, delete one or all), sav
 delete), accounts with sign-in, an arrival range (capability E: a prototype on simulated data),
 disruption alerts in trip mode with a way round (capability F: Google's traffic or simulated closures), the manual Directions form with routes and ETAs on the map, Google Routes,
 place search, location on request, Postgres with least-privilege roles, per-step traces,
-an evaluation of 45 planner cases (replay in CI; live with Claude, the last full run passed 20
+an evaluation of 47 planner cases (replay in CI; live with Claude, the last full run passed 20
 of 20 with every turn within 10 s, before the later cases were added; see
-[docs/TEST_CASES.md](docs/TEST_CASES.md)), 539 tests (517 unit, 22 against Postgres).
+[docs/TEST_CASES.md](docs/TEST_CASES.md)), 545 tests (523 unit, 22 against Postgres).
 
 Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the rest of the constraints (energy use,
 scenic), Playwright tests of the web app, and the gaps listed
