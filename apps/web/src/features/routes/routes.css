@@ -23,7 +23,9 @@
   font-size: 12.5px;
 }
 
+/* Positioned, so the hidden radio stays in its row: focusing it used to scroll the whole panel. */
 .route-choice {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
