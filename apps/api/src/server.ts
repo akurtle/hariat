@@ -159,10 +159,11 @@ const app = createApp({
     windowMs: config.PREFERENCES_RATE_WINDOW_MS,
     limit: config.PREFERENCES_RATE_LIMIT,
   },
+  webOrigin: config.WEB_ORIGIN,
   trustProxy: config.TRUST_PROXY_HOPS,
 });
 
-const server = app.listen(config.API_PORT, () => {
+const server = app.listen(config.API_PORT, config.API_HOST, () => {
   const parser = config.MODEL_PROVIDER === "anthropic" ? config.AI_MODEL : "basic";
   const plannerModel =
     config.MODEL_PROVIDER === "anthropic"
@@ -171,7 +172,7 @@ const server = app.listen(config.API_PORT, () => {
         ? `ollama ${config.OLLAMA_MODEL}`
         : "none";
   console.log(
-    `api listening on port ${config.API_PORT} (${config.NODE_ENV}, parser: ${parser}, planner: ${plannerModel}, routing: ${config.ROUTING_PROVIDER}, planner places: ${config.PLACES_PROVIDER})`,
+    `api listening on ${config.API_HOST}:${config.API_PORT} (${config.NODE_ENV}, parser: ${parser}, planner: ${plannerModel}, routing: ${config.ROUTING_PROVIDER}, planner places: ${config.PLACES_PROVIDER})`,
   );
 });
 

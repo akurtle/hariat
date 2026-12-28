@@ -165,6 +165,8 @@ saved, nothing is learned from your trips, and **Delete all preferences** remove
 More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams, trust boundaries, data flow),
 [docs/AI_DESIGN.md](docs/AI_DESIGN.md) (the model, its settings, prompt, latency, cost and
 weaknesses) and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
+The capabilities not built (C and E to H: voice, ETA ranges, disruptions, photos, local
+knowledge), and what's left of D (preferences), have design notes in [docs/CAPABILITY_DESIGNS.md](docs/CAPABILITY_DESIGNS.md).
 
 ## Acceptance scenarios
 
@@ -204,6 +206,8 @@ is [docs/SECURITY_PRIVACY.md](docs/SECURITY_PRIVACY.md). In short:
 - Planner conversations live in server memory for up to an hour of inactivity and are never
   written to the database. Each planning step leaves one trace row (tool name, outcome,
   timing, tokens): no text, no coordinates, no places.
+- The API listens on this machine only (`API_HOST`), sends security headers, and refuses
+  writes sent by a page on any site but `WEB_ORIGIN`.
 - The API connects to Postgres as a role that can't change the schema; Postgres listens on
   localhost only.
 - Requests are size-limited, schema-checked and rate-limited per IP (planner 20, chat 20,
@@ -285,7 +289,7 @@ delete), the manual Directions form with routes and ETAs on the map, Google Rout
 place search, location on request, Postgres with least-privilege roles, per-step traces,
 an evaluation of 42 planner cases (replay in CI; live with Claude, the last full run passed 20
 of 20 with every turn within 10 s, before the on-the-way case was added; see
-[docs/TEST_CASES.md](docs/TEST_CASES.md)), 440 tests (426 unit, 14 against Postgres).
+[docs/TEST_CASES.md](docs/TEST_CASES.md)), 446 tests (432 unit, 14 against Postgres).
 
 Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the rest of the constraints (energy use,
 scenic), re-planning a trip in progress, Playwright tests of the web app, and the gaps listed

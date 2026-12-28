@@ -19,6 +19,10 @@ const EnvSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
     API_PORT: z.coerce.number().int().min(1).max(65535).default(3001),
+    // The address the API listens on: this machine only, unless widened on purpose ("0.0.0.0").
+    API_HOST: z.string().min(1).default("127.0.0.1"),
+    // The web app's address: the only site whose pages may send writes to the API.
+    WEB_ORIGIN: z.url({ protocol: /^https?$/ }).default("http://localhost:5173"),
     DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
     DB_POOL_MAX: positiveInt.default(10),
     DB_CONNECT_TIMEOUT_MS: positiveInt.default(3_000),

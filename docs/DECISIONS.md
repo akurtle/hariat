@@ -1534,3 +1534,33 @@ explanation. Writing it in code keeps it true: the model can't invent a traffic 
 - _The prompt and tools are unchanged_ (still planner-v13). The eval's fixture router now
   offers two bowed-out routes for two-stop requests, and cases B18 to B20 check the labels,
   choosing a route and a trip with a stop. Replay eval: 42 of 42. Not measured live.
+
+## 44. Security headers, a same-site check on writes, and an API that listens on this machine only
+
+**Decision.** Four changes to the edge of the system:
+
+- **API headers** (`helmet`). The API only answers JSON, so its content policy is
+  `default-src 'none'` with no framing: a response opened as a page can do nothing.
+- **Page headers.** `vite preview` sends the built app with a policy that allows itself, the
+  map's own host, and Google Fonts. No inline script or style is allowed.
+- **Writes from another site are refused** with a 403. The check reads `Origin`, and
+  `Sec-Fetch-Site` when there's no `Origin`, against `WEB_ORIGIN`.
+- **The API listens on 127.0.0.1** (`API_HOST`), and an unexpected error is logged by class,
+  code and place in the code, never by message.
+
+**Why.** Until now, the only thing stopping another website from using the API through a
+visitor's browser was the absence of CORS headers. That protects reads, and writes only by
+accident (they happen to need a preflight). Sign-in will add a cookie, which makes the check
+necessary. A failed query's message holds its values, which here are place names.
+
+**Alternatives and trade-offs.**
+
+- _A CSRF token_ would work without `Origin`, but needs a place to keep it and a round trip.
+  Every current browser sends `Origin` on these requests.
+- _A request with neither header is let through._ It doesn't come from a web page, so it holds
+  nobody's cookie. Refusing it would only break curl and the tests.
+- _The dev server doesn't send the page policy:_ its hot reload needs inline scripts. So a
+  violation shows up in `vite preview`, not in `pnpm dev`.
+- _`WEB_ORIGIN` must match the address in the browser exactly._ Opening the app as
+  `127.0.0.1:5173` instead of `localhost:5173` makes saving fail with the 403 message.
+- _A deployment has to send the page headers itself_ from whatever serves the build.

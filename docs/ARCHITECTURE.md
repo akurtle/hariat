@@ -22,6 +22,7 @@ flowchart LR
   end
 
   subgraph API["Express 5 API (trusted)"]
+    SEC["Security headers<br/>same-site check on writes"]
     RL["Rate limit<br/>per client IP"]
     VAL["Zod validation<br/>size + shape limits"]
     PLAN["Trip planner<br/>tool loop · place registry<br/>proposals"]
@@ -40,7 +41,7 @@ flowchart LR
   OFM[("OpenFreeMap<br/>map tiles")]
   GR[("Google Routes API<br/>computeRoutes")]
 
-  UI -- "POST /api/plan, /api/plan/proposals/:id/confirm<br/>(Vite proxy in dev)" --> RL --> VAL --> PLAN
+  UI -- "POST /api/plan, /api/plan/proposals/:id/confirm<br/>(Vite proxy in dev)" --> SEC --> RL --> VAL --> PLAN
   PLAN -- "conversation + tool results<br/>(refs, never coordinates)" --> ANT
   PLAN --> GC
   PLAN --> RT
@@ -54,7 +55,7 @@ flowchart LR
   AIP -- "message + recent messages" --> ANT
   CHAT --> GC -- "query + rounded centre" --> PH
   CHAT --> TR --> DB
-  UI -- "POST /api/route, /api/places/search<br/>(Directions form)" --> RL
+  UI -- "POST /api/route, /api/places/search<br/>(Directions form)" --> SEC
   VAL --> RT -- "stops + mode<br/>key in header" --> GR
   HEALTH --> DB
 ```
@@ -216,6 +217,7 @@ the places come from OpenStreetMap.
 
 | Input                                  | Trust                                       | Handling                                                                                                                                  |
 | -------------------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Any request                            | Untrusted                                   | Writes from another site's page are refused (`Origin` / `Sec-Fetch-Site` against `WEB_ORIGIN`); every answer carries security headers; the API listens on this machine only (`API_HOST`). DECISIONS 44. |
 | Request body from the browser          | Untrusted                                   | Body capped at 16 KB; strict Zod schema (unknown keys rejected); message ≤ 500 chars; history ≤ 6 items. Rate limit before parsing.        |
 | Planner tool calls                     | Untrusted                                   | Only the seven allow-listed tools run. Arguments are checked twice: by the API (`strict` schemas) and by Zod on the server (lengths, ref format, 2–10 stops, no repeats, plan rules). Routes and proposals must match the plan slot for slot. Unknown refs, unknown tools, bad arguments and plan mismatches return typed errors and touch no service. |
 | Claude output                          | Untrusted                                   | Parsed against a Zod schema; searches trimmed and capped at `MAX_SEARCHES`. Anything else (refusal, bad output, timeout) uses the basic parser. |
@@ -260,6 +262,7 @@ would remove the second.
 ## Not built yet
 
 These are in the plan but not in the code. Nothing in the app claims them.
+Capabilities C and E to H, and the rest of D, have design notes in [CAPABILITY_DESIGNS.md](CAPABILITY_DESIGNS.md).
 
 - **Planner gaps:** no plan diff for changing a saved trip. The reply's numeric check matches
   numbers, not meaning (DECISIONS 30). Steps are streamed, but the reply text isn't streamed

@@ -189,14 +189,14 @@ export const NODES: ArchNode[] = [
   {
     id: "gate",
     label: "Gatekeeper",
-    sub: "rate limit · size cap · strict Zod",
+    sub: "same site · rate limit · strict Zod",
     lane: "api",
     actor: "api",
     x: 270,
     y: 84,
     w: 38,
     h: 732,
-    what: "Every request passes here first: a per-IP rate limit, a body size cap and a strict Zod schema that rejects unknown fields. Nothing reaches the planner, the database or a paid API without passing.",
+    what: "Every request passes here first: a check that a write didn't come from another site's page, a per-IP rate limit, a body size cap and a strict Zod schema that rejects unknown fields. Nothing reaches the planner, the database or a paid API without passing.",
     where: ["apps/api/src/app.ts", "packages/shared/src/schemas"],
   },
   {
