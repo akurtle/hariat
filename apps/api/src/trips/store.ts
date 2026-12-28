@@ -5,6 +5,7 @@ import {
   ViaPoint,
   type SavedTrip,
   type SavedTripSummary,
+  type LatLng,
   type TripStatus,
 } from "@hariat/shared";
 import { and, desc, eq, gt, sql } from "drizzle-orm";
@@ -12,12 +13,29 @@ import { z } from "zod";
 import type { Db } from "../db/client";
 import { idempotencyKeys, TRIP_RETENTION, tripRevisions, trips } from "../db/schema";
 
+/** Another way for the rest of a running trip, as offered by the disruption watch. */
+export interface RerouteChange {
+  stopsAhead: LatLng[];
+  /** Legs counted from the traveller: 0 ends at the next stop. */
+  via: ViaPoint[];
+  extraSeconds: number;
+  extraMeters: number;
+  /** Kept with the revision. Codes only, no text from a report. */
+  reason: string;
+}
+
 /** One user's saved trips, for the Trips tab. Postgres in the app; a fake in tests. */
 export interface TripStore {
   list(): Promise<SavedTripSummary[]>;
   get(id: string): Promise<SavedTrip | null>;
   /** Start (active) or finish (completed) a trip. Null if there's no such trip. */
   setStatus(id: string, status: "active" | "completed"): Promise<SavedTrip | null>;
+  /**
+   * Makes the rest of a running trip follow another route, as its next revision. Taking the
+   * same offer twice changes nothing more. Null if there's no such trip; "mismatch" if it
+   * isn't running or its stops aren't the ones the offer was for.
+   */
+  reroute(id: string, change: RerouteChange): Promise<SavedTrip | null | "mismatch">;
   /** True if a trip was deleted. */
   remove(id: string): Promise<boolean>;
   /** Deletes them all; how many there were. */
@@ -162,6 +180,58 @@ export function createDbTripStore(
         .where(and(kept, eq(trips.id, id)))
         .returning({ id: trips.id });
       return updated.length ? get(id) : null;
+    },
+
+    async reroute(id, change) {
+      const done = await db.transaction(async (tx) => {
+        // Locked, so two taps can't write the same version.
+        const [trip] = await tx
+          .select({ version: trips.currentVersion, status: trips.status })
+          .from(trips)
+          .where(and(kept, eq(trips.id, id)))
+          .for("update");
+        if (!trip) return null;
+        const [revision] = await tx
+          .select({ plan: tripRevisions.plan })
+          .from(tripRevisions)
+          .where(and(eq(tripRevisions.tripId, id), eq(tripRevisions.version, trip.version)));
+        const plan = StoredPlan.safeParse(revision?.plan);
+        if (!plan.success || trip.status !== "active") return "mismatch";
+
+        const stops = stopsOf(plan.data);
+        const next = stops.length - change.stopsAhead.length;
+        const same = change.stopsAhead.every(
+          (s, i) => s.lat === stops[next + i]?.lat && s.lng === stops[next + i]?.lng,
+        );
+        if (next < 1 || !same) return "mismatch";
+
+        const { route } = plan.data;
+        const via = [
+          ...route.via.filter((v) => v.leg < next - 1),
+          ...change.via.map((v) => ({ ...v, leg: v.leg + next - 1 })),
+        ];
+        if (JSON.stringify(via) === JSON.stringify(route.via)) return "done";
+        const version = trip.version + 1;
+        const before = revision!.plan as { route: object };
+        await tx.insert(tripRevisions).values({
+          tripId: id,
+          version,
+          reason: change.reason,
+          plan: {
+            ...before,
+            route: {
+              ...before.route,
+              via,
+              // The whole trip as planned, plus what the change adds.
+              durationSeconds: Math.max(0, route.durationSeconds + change.extraSeconds),
+              distanceMeters: Math.max(0, route.distanceMeters + change.extraMeters),
+            },
+          },
+        });
+        await tx.update(trips).set({ currentVersion: version }).where(eq(trips.id, id));
+        return "done";
+      });
+      return done === "done" ? get(id) : done;
     },
 
     async remove(id) {

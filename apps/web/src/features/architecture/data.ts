@@ -340,7 +340,7 @@ export const NODES: ArchNode[] = [
     ...API,
     y: 654,
     h: 60,
-    what: "The path with no AI: place suggestions from Photon and routes from Google Routes. Trip mode uses /api/route too, to re-route from where you are.",
+    what: "The path with no AI: place suggestions from Photon and routes from Google Routes. Trip mode uses /api/route/watch, which also looks for closures and traffic build-up ahead and for a way round them.",
     where: [
       "apps/api/src/app.ts",
       "apps/api/src/chat/geocode.ts",
@@ -439,14 +439,14 @@ export const NODES: ArchNode[] = [
     y: 622,
     w: 216,
     h: 190,
-    what: "Accounts (users, auth_sessions), saved trips (trips, trip_stops, trip_revisions), preferences, idempotency_keys and agent_traces. The API connects as hariat_app, which can change rows but not the schema; migrations run as a separate role. The API deletes trips 90 days after their last use, traces after 14 days. 14 tables, some for later features (disruptions, eval runs).",
+    what: "Accounts (users, auth_sessions), saved trips (trips, trip_stops, trip_revisions), preferences, idempotency_keys and agent_traces. The API connects as hariat_app, which can change rows but not the schema; migrations run as a separate role. The API deletes trips 90 days after their last use, traces after 14 days. 14 tables, some for later features (eval runs).",
     where: ["apps/api/src/db/schema.ts", "apps/api/drizzle", "db/init"],
   },
 ];
 
 export const EDGES: ArchEdge[] = [
   { id: "ui-gate", from: "ui", to: "gate", label: "fetch /api/… (same origin)" },
-  { id: "run-gate", from: "run", to: "gate", label: "POST /api/route from where you are" },
+  { id: "run-gate", from: "run", to: "gate", label: "POST /api/route/watch from where you are" },
   { id: "gate-planner", from: "gate", to: "planner", label: "POST /api/plan, streamed back" },
   {
     id: "gate-confirm",
@@ -739,12 +739,18 @@ export const FLOWS: Flow[] = [
       {
         from: "run",
         to: "gate",
-        text: "POST /api/route: from here through the stops left",
+        text: "POST /api/route/watch: from here through the stops left",
         detail: `Every ${TRIP.rerouteS} s, at each stop, and at once when off route (at least ${TRIP.minGapS} s after the last one).`,
       },
       { from: "gate", to: "directions", text: "Route" },
       { from: "directions", to: "routes", text: "computeRoutes" },
-      { from: "directions", to: "run", text: "New route" },
+      {
+        from: "directions",
+        to: "run",
+        text: "New route, and an alert if something ahead needs one",
+        detail:
+          "A closure on the line or a jump in traffic. If another route stays clear, the card offers it; the trip changes only when you tap Use this route.",
+      },
       { from: "ui", to: "map", text: "New line; the camera follows you" },
     ],
   },

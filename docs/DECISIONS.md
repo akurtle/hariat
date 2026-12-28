@@ -1727,3 +1727,41 @@ real trip history to learn from, and the brief asks for a reproducible simulated
 - _Waiting for a stop to open is taken as fixed,_ though arriving late would shorten it.
 - _The deadline is a word, not a percentage,_ since the model isn't that precise.
 - _The planner isn't told the range,_ so it can't quote it; the card shows it.
+
+## 51. Disruptions are found and handled by code, on trip mode's own refresh
+
+**Decision.** Trip mode refreshes through `POST /api/route/watch`, which returns the route from
+here and at most one alert.
+
+- **Found by geometry and by Google's own times.** A stored disruption counts if the rest of the
+  route comes within 30 m of it, it's in force when the traveller gets there, and it isn't behind
+  them. Congestion is a leg's traffic delay growing by 5 minutes or 10% of the trip.
+- **A way round is checked, not assumed.** The affected leg is asked for Google's other routes.
+  One that stays clear is pinned with a pass-through point, the whole route is asked for again,
+  and it's offered only if that route is clear too. If none is, the card says so, with no guess at
+  how long the hold-up will last.
+- **The source comes from the stored record:** verified provider, simulated, or user-reported.
+  An unconfirmed report is shown, but never gets a new route recommended.
+- **Nothing changes until "Use this route" is tapped.** The server keeps the offer for 10 minutes
+  and writes it as the trip's next revision. Tapping twice writes one revision.
+- **Simulated closures** need `SIM_DISRUPTIONS=on` and a sign-in, and the API won't start with it
+  in production.
+
+**Why.** An alert that moves a driver to another road has to be right and repeatable, so no model
+decides or words it. A planted instruction in a description is only ever text on a card.
+
+**Alternatives and trade-offs.**
+
+- _Pushing alerts_ (WebSocket) would be faster, but the refresh already runs every minute and has
+  the route. An alert can be up to a minute late.
+- _Offers live in server memory,_ not in `pending_actions`. They go stale with the traffic anyway,
+  but a restart loses them: the card then says the route is out of date and checks again.
+- _Up to four Google calls_ for a refresh that finds something new, instead of one.
+- _Only Google's other routes are tried,_ since it can't be told to avoid an area. Some ways round
+  will be missed, and the card then says none was found.
+- _A road that only crosses the route counts too._ The line can't tell a closed side street at a
+  junction from the road being driven.
+- _No live closure or weather feed is connected yet._ Today the only verified source is Google's
+  traffic times, and nothing in the app creates user reports.
+- _A stop without fuel is only pointed out._ Picking another station needs changes to a trip in
+  progress.

@@ -3,6 +3,7 @@ import {
   PREFERENCE_LIMITS,
   TRIP_LIMITS,
   ChatRequest,
+  DISRUPTION_LIMITS,
   PLACE_SEARCH_LIMITS,
   PLAN_LIMITS,
   PlaceSearchRequest,
@@ -12,7 +13,10 @@ import {
   PreferenceUpdate,
   ProposalAction,
   ROUTE_LIMITS,
+  RerouteRequest,
   RouteRequest,
+  RouteWatchRequest,
+  SimDisruptionRequest,
   TripStatusUpdate,
   type PlaceSearchResponse,
   type PlanStreamEvent,
@@ -25,6 +29,8 @@ import { authRoutes, sessionToken } from "./auth/routes";
 import type { Auth, User } from "./auth/service";
 import type { Geocoder } from "./chat/geocode";
 import type { ChatHandler } from "./chat/service";
+import type { DisruptionStore } from "./disruptions/store";
+import type { RouteWatch } from "./disruptions/watch";
 import { apiHeaders, errorForLog, sameOriginWrites } from "./http/security";
 import { PlannerError, type Planner, type PlannerErrorKind } from "./planner/service";
 import { RoutingError, type RoutingErrorKind, type Router } from "./routing/types";
@@ -58,6 +64,10 @@ export interface AppDeps {
   route?: Router;
   /** Caps /api/route per client: each request is a billed Routes API call. */
   routeRateLimit?: RateLimitOptions;
+  /** The route for a running trip, checked for disruptions. Same limit as /api/route. */
+  watch?: RouteWatch;
+  /** Simulated disruptions (SIM_DISRUPTIONS=on). Left out, the endpoints don't exist. */
+  simulate?: Pick<DisruptionStore, "addSimulated" | "clearSimulated">;
   /** Accounts and sign-in. */
   auth?: Auth;
   /** Caps sign-in, sign-up and account deletion per client: password guesses. */
@@ -133,6 +143,8 @@ export function createApp({
   demoUser,
   route,
   routeRateLimit,
+  watch,
+  simulate,
   trips,
   tripsRateLimit,
   preferences,
@@ -328,8 +340,14 @@ export function createApp({
     res.json({ places } satisfies PlaceSearchResponse);
   });
 
+  const routingError = (err: unknown, res: express.Response) => {
+    if (!(err instanceof RoutingError)) throw err;
+    const { status, error } = ROUTING_ERRORS[err.kind];
+    res.status(status).json({ error });
+  };
   const parseRouteBody = express.json({ limit: ROUTE_LIMITS.bodyMaxBytes });
-  app.post("/api/route", limiter(routeRateLimit), parseRouteBody, async (req, res) => {
+  const routeLimiter = limiter(routeRateLimit);
+  app.post("/api/route", routeLimiter, parseRouteBody, async (req, res) => {
     const input = RouteRequest.safeParse(req.body);
     if (!input.success) {
       res.status(400).json({
@@ -344,11 +362,46 @@ export function createApp({
     try {
       res.json(await route(input.data));
     } catch (err) {
-      if (!(err instanceof RoutingError)) throw err;
-      const { status, error } = ROUTING_ERRORS[err.kind];
-      res.status(status).json({ error });
+      routingError(err, res);
     }
   });
+
+  // Trip mode's refresh: the route from here, and one alert if something ahead needs it.
+  const parseWatchBody = express.json({ limit: DISRUPTION_LIMITS.bodyMaxBytes });
+  app.post("/api/route/watch", routeLimiter, parseWatchBody, async (req, res) => {
+    const input = RouteWatchRequest.safeParse(req.body);
+    if (!input.success) {
+      res.status(400).json({ error: "Send the route to watch, and the alerts already shown." });
+      return;
+    }
+    if (!watch) {
+      res.status(503).json({ error: "Routing is not configured." });
+      return;
+    }
+    try {
+      res.json(await watch.check(input.data));
+    } catch (err) {
+      routingError(err, res);
+    }
+  });
+
+  if (simulate) {
+    const simLimiter = limiter(tripsRateLimit);
+    const parseSimBody = express.json({ limit: DISRUPTION_LIMITS.bodyMaxBytes });
+    app.post("/api/sim/disruptions", simLimiter, parseSimBody, async (req, res) => {
+      if (!(await signedIn(req, res, "simulate a disruption"))) return;
+      const input = SimDisruptionRequest.safeParse(req.body);
+      if (!input.success) {
+        res.status(400).json({ error: "Send a kind and a GeoJSON LineString or Polygon." });
+        return;
+      }
+      res.status(201).json({ id: await simulate.addSimulated(input.data) });
+    });
+    app.delete("/api/sim/disruptions", simLimiter, async (req, res) => {
+      if (!(await signedIn(req, res, "clear simulated disruptions"))) return;
+      res.json({ deleted: await simulate.clearSimulated() });
+    });
+  }
 
   // Saved trips, each user's own (DECISIONS 24, 48).
   const tripsLimiter = limiter(tripsRateLimit);
@@ -410,6 +463,27 @@ export function createApp({
       }
       const trip = await store.setStatus(id, input.data.status);
       if (trip) res.json(trip);
+      else res.status(404).json(NOT_FOUND);
+    }),
+  );
+
+  // "Use this route" on a disruption card: the one way a running trip's route is changed.
+  app.post("/api/trips/:id/reroute", tripsLimiter, parseTripBody, (req, res) =>
+    withTrips(req, res, async (store, id) => {
+      const input = RerouteRequest.safeParse(req.body);
+      if (!input.success) {
+        res.status(400).json({ error: "Send the id of the route you were offered." });
+        return;
+      }
+      const offer = watch?.offered(input.data.rerouteId);
+      if (!offer) {
+        res.status(410).json({ error: "That route is out of date. A new check is on its way." });
+        return;
+      }
+      const trip = await store.reroute(id, offer);
+      if (trip === "mismatch") {
+        res.status(409).json({ error: "The trip has changed since that route was offered." });
+      } else if (trip) res.json(trip);
       else res.status(404).json(NOT_FOUND);
     }),
   );

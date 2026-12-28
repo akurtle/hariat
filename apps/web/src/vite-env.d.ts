@@ -20,6 +20,8 @@ interface ImportMetaEnv {
   readonly VITE_SEARCH_TIMEOUT_MS?: string;
   readonly VITE_ROUTE_TIMEOUT_MS?: string;
   readonly VITE_TRIPS_TIMEOUT_MS?: string;
+  readonly VITE_WATCH_TIMEOUT_MS?: string;
+  readonly VITE_DEMO_TOOLS?: string;
   readonly VITE_CONFIRM_TIMEOUT_MS?: string;
 }
 

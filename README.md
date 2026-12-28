@@ -17,6 +17,7 @@ Built for the Hariat Technologies Associate AI Engineer assessment (see [Status]
 | Trip planning                                        | **Claude** (`claude-opus-5-5`) with `MODEL_PROVIDER=anthropic`, or a local **Ollama** model with `MODEL_PROVIDER=ollama`, calling eight server tools. Otherwise, the Directions form opens. |
 | Stop durations                                       | **Estimates** from a fixed table (coffee 15 min, fuel 10 min, …), labelled as estimates.                                                                                                    |
 | Arrival range                                        | **Prototype on simulated data**, and labelled so wherever it shows: a spread around Google's time, not trained on real trips.                                                               |
+| Disruptions                                          | Traffic build-up is **real** (Google's times). Road closures are **simulated**, off by default and labelled on the card. No live closure or weather feed is connected.                      |
 | Saved trips                                          | **Real** rows in Postgres, listed in the **Trips** tab, each belonging to the account that saved it.                                                                                        |
 | Starting a trip                                      | **Google Maps** (real turn-by-turn), or **trip mode** in the app: real position and live re-routing, but arrival is judged by a 75 m radius and there's no voice guidance.                  |
 | Your location                                        | **Real**, from the browser, after you tap the locate button or **Use my location**. Used without asking only if you allowed it before and a trip needs a start.                             |
@@ -167,25 +168,25 @@ saved, nothing is learned from your trips, and **Delete all preferences** remove
 More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams, trust boundaries, data flow),
 [docs/AI_DESIGN.md](docs/AI_DESIGN.md) (the model, its settings, prompt, latency, cost and
 weaknesses) and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
-The capabilities not built (C and F to H: voice, disruptions, photos, local
+The capabilities not built (C, G and H: voice, photos, local
 knowledge), and what's left of D (preferences), have design notes in [docs/CAPABILITY_DESIGNS.md](docs/CAPABILITY_DESIGNS.md).
 
 ## Acceptance scenarios
 
-The brief's seven scenarios. Five work today, one works in part and one isn't built. An eval
+The brief's seven scenarios. Six work today and one works in part. An eval
 case checks each of the first six
 ([docs/TEST_CASES.md](docs/TEST_CASES.md) has the full transcripts). `pnpm eval` replays
 all of them with a scripted model, and `pnpm eval:live` runs them with Claude.
 
-| Scenario                 | Status    | How to try it                                                                                                                                                                                                                           | Eval cases                                                                                                        |
-| ------------------------ | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Ambiguous request        | Works     | Ask "take me to the mall". The planner asks which one, with the options as buttons and pins, then plans with your pick.                                                                                                                 | A1                                                                                                                |
-| Constraint conflict      | Works     | Ask "I need gas, a pharmacy and a coffee on the way to Signal Hill, and I have to be there by 1 pm" with too little time. The card says which must failed and why, and offers relax options, each one solved again before it's offered. | B2 (deadline can't be met), B3 (relax by skipping a stop)                                                         |
-| Untrusted place content  | Works     | Not reachable with live place data on demand. The eval plants instructions and a link in a café listing: the plan stays normal, and the link never reaches you.                                                                         | J1, plus J2 (out-of-scope commands), J5 (a time the tools never gave) and J6 (a time planted in a place's name)   |
-| Provider or model outage | Works     | Leave `MODEL_PROVIDER` unset, or set `FAULT_INJECT=geocode_place:2` to see a failed tool recovered. A failed model, or a turn past 10 s, opens the Directions form with your request filled in.                                         | A5 (tool fails twice), A6 (routing down, says so instead of inventing a route), A7 (model silent), A14 (10 s cap) |
-| Mid-trip change          | Partial   | Ask "Take me to Signal Hill", then "Actually, add a coffee stop on the way": you get a new plan version and a new route. Changing a trip that's already under way in trip mode isn't built.                                             | A2                                                                                                                |
-| Personalization control  | Works     | In Preferences, tick Avoid tolls and pick Diesel, then ask "Fill up on the way to Signal Hill". The answer lists them under "Using your preferences". Add "tolls are fine today" to override one; delete them and they stop applying.   | D1 (applied), D2 (overridden), D3 (deleted)                                                                       |
-| Disruption + uncertainty | Not built | Needs ETA ranges and simulated disruptions (capabilities E and F).                                                                                                                                                                      | none                                                                                                              |
+| Scenario                 | Status  | How to try it                                                                                                                                                                                                                                                | Eval cases                                                                                                        |
+| ------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| Ambiguous request        | Works   | Ask "take me to the mall". The planner asks which one, with the options as buttons and pins, then plans with your pick.                                                                                                                                      | A1                                                                                                                |
+| Constraint conflict      | Works   | Ask "I need gas, a pharmacy and a coffee on the way to Signal Hill, and I have to be there by 1 pm" with too little time. The card says which must failed and why, and offers relax options, each one solved again before it's offered.                      | B2 (deadline can't be met), B3 (relax by skipping a stop)                                                         |
+| Untrusted place content  | Works   | Not reachable with live place data on demand. The eval plants instructions and a link in a café listing: the plan stays normal, and the link never reaches you.                                                                                              | J1, plus J2 (out-of-scope commands), J5 (a time the tools never gave) and J6 (a time planted in a place's name)   |
+| Provider or model outage | Works   | Leave `MODEL_PROVIDER` unset, or set `FAULT_INJECT=geocode_place:2` to see a failed tool recovered. A failed model, or a turn past 10 s, opens the Directions form with your request filled in.                                                              | A5 (tool fails twice), A6 (routing down, says so instead of inventing a route), A7 (model silent), A14 (10 s cap) |
+| Mid-trip change          | Partial | Ask "Take me to Signal Hill", then "Actually, add a coffee stop on the way": you get a new plan version and a new route. Changing a trip that's already under way in trip mode isn't built.                                                                  | A2                                                                                                                |
+| Personalization control  | Works   | In Preferences, tick Avoid tolls and pick Diesel, then ask "Fill up on the way to Signal Hill". The answer lists them under "Using your preferences". Add "tolls are fine today" to override one; delete them and they stop applying.                        | D1 (applied), D2 (overridden), D3 (deleted)                                                                       |
+| Disruption + uncertainty | Works   | Set `SIM_DISRUPTIONS=on` and `VITE_DEMO_TOOLS=on` (and Google routing), start a saved trip with **Start here**, then **Simulate the drive** and **Close the road ahead**. The card shows the source, the way round, the new arrival range and your deadline. | none: tests in `apps/api/test/disruptions.test.ts`                                                                |
 
 Other cases: a place that doesn't exist comes back "not found", with nothing made up (A3).
 Every constraint in the [Status](#status) list has its own B case (B1 to B17).
@@ -288,11 +289,12 @@ bounded retries, fault injection, clarification, confirmation before saving with
 Idempotency-Key, a check that the reply's numbers came from the tools, fallback to the
 Directions form), saved preferences the planner applies and reports (capability D: a
 settings tab, applied unless the message says otherwise, delete one or all), saved trips (list, live-traffic route, Start in Google Maps, trip mode,
-delete), accounts with sign-in, an arrival range (capability E: a prototype on simulated data), the manual Directions form with routes and ETAs on the map, Google Routes,
+delete), accounts with sign-in, an arrival range (capability E: a prototype on simulated data),
+disruption alerts in trip mode with a way round (capability F: Google's traffic or simulated closures), the manual Directions form with routes and ETAs on the map, Google Routes,
 place search, location on request, Postgres with least-privilege roles, per-step traces,
 an evaluation of 43 planner cases (replay in CI; live with Claude, the last full run passed 20
 of 20 with every turn within 10 s, before the on-the-way case was added; see
-[docs/TEST_CASES.md](docs/TEST_CASES.md)), 495 tests (476 unit, 19 against Postgres).
+[docs/TEST_CASES.md](docs/TEST_CASES.md)), 528 tests (507 unit, 21 against Postgres).
 
 Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the rest of the constraints (energy use,
 scenic), re-planning a trip in progress, Playwright tests of the web app, and the gaps listed

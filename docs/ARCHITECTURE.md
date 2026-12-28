@@ -272,6 +272,39 @@ checks that the committed file is what the generator and seed produce).
   also compares the drive so far with what was predicted
   ([pace.ts](../apps/web/src/features/trips/pace.ts)).
 
+## Disruptions
+
+[disruptions/](../apps/api/src/disruptions) (DECISIONS 51). Trip mode refreshes through
+`POST /api/route/watch`: the route from here, what's known to be ahead, and at most one new alert.
+
+```mermaid
+sequenceDiagram
+  participant T as Trip mode
+  participant W as disruptions/watch.ts
+  participant D as disruptions table
+  participant G as Google Routes
+  T->>W: Position, stops left, alerts already shown, usual traffic delay
+  par
+    W->>G: Route from here
+  and
+    W->>D: What's in force
+  end
+  W->>W: On the route? Still in force by then? Traffic delay up?
+  opt Something new, and not just a user's report
+    W->>G: Other routes for that leg
+    W->>G: The whole route by one that stays clear
+  end
+  W-->>T: Route, and a card if needed
+  T->>W: "Use this route" (POST /api/trips/:id/reroute)
+  W->>D: The trip's next revision
+```
+
+- The card's words come from templates ([disruptions.ts](../apps/web/src/features/trips/disruptions.ts)).
+  Its arrival range and deadline use the same code as the rest of trip mode.
+- If the table can't be read, the route still comes back and trip mode says it couldn't check.
+- For a demo: `SIM_DISRUPTIONS=on` and `VITE_DEMO_TOOLS=on` add buttons to trip mode that pretend
+  to drive the route, leave it, and close a road on it.
+
 ## Accounts
 
 [auth/](../apps/api/src/auth) and [features/auth](../apps/web/src/features/auth) (DECISIONS 48).

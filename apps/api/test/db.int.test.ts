@@ -16,6 +16,7 @@ import { DEMO_USER_EMAIL, ensureDemoUserId } from "../src/db/demoUser";
 import {
   agentTraces,
   authSessions,
+  disruptions,
   idempotencyKeys,
   preferences,
   tripRevisions,
@@ -30,6 +31,7 @@ import {
   createDbTripSaver,
 } from "../src/planner/store";
 import { createDbPreferenceStore } from "../src/preferences/store";
+import { createDbDisruptionStore } from "../src/disruptions/store";
 import { purgeExpired } from "../src/jobs/purge";
 import { createDbTripStore } from "../src/trips/store";
 
@@ -500,6 +502,142 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
     const left = await database.db.select().from(tripStops).where(eq(tripStops.tripId, tripId));
     expect(left).toHaveLength(0);
     expect(await store.get(randomUUID())).toBeNull();
+  });
+
+  it("reroutes a running trip as its next revision, once", async () => {
+    const userId = await newUser();
+    const save = createDbTripSaver(database.db);
+    const store = createDbTripStore(database.db, userId, { listLimit: 50 });
+    // SYNTHETIC proposal: three places in a row.
+    const place = (id: string, lng: number) => ({
+      ref: id,
+      providerId: id,
+      provider: "photon" as const,
+      name: id,
+      address: "",
+      lat: 47.56,
+      lng,
+      dwellMinutes: null,
+    });
+    const tripId = await save(userId, {
+      id: randomUUID(),
+      title: `Test reroute ${randomUUID()}`,
+      mode: "drive",
+      stops: [place("A", -52.74), place("B", -52.72), place("C", -52.7)],
+      route: {
+        distanceMeters: 3000,
+        durationSeconds: 600,
+        trafficAware: true,
+        legs: [],
+        path: [],
+        warnings: [],
+        via: [
+          { leg: 0, lat: 47.561, lng: -52.73 },
+          { leg: 1, lat: 47.561, lng: -52.71 },
+        ],
+      },
+      dwellMinutes: 0,
+      status: "pending",
+      expiresAt: new Date().toISOString(),
+      avoid: [],
+      avoidChecks: [],
+      objective: "fastest" as const,
+      deadlineAt: null,
+    });
+    createdTrips.push(tripId);
+    // On the way from B to C.
+    const change = {
+      stopsAhead: [{ lat: 47.56, lng: -52.7 }],
+      via: [{ leg: 0, lat: 47.565, lng: -52.71 }],
+      extraSeconds: 120,
+      extraMeters: 400,
+      reason: "rerouted: SIMULATED closure",
+    };
+    expect(await store.reroute(tripId, change)).toBe("mismatch"); // not started
+    await store.setStatus(tripId, "active");
+    expect(
+      await store.reroute(tripId, { ...change, stopsAhead: [{ lat: 47.5, lng: -52.7 }] }),
+    ).toBe("mismatch");
+    const other = createDbTripStore(database.db, await newUser(), { listLimit: 50 });
+    expect(await other.reroute(tripId, change)).toBeNull();
+
+    // Tapped twice at once.
+    const [trip] = await Promise.all([
+      store.reroute(tripId, change),
+      store.reroute(tripId, change),
+    ]);
+    expect(trip).toMatchObject({
+      status: "active",
+      via: [
+        { leg: 0, lat: 47.561, lng: -52.73 },
+        { leg: 1, lat: 47.565, lng: -52.71 },
+      ],
+      planned: { durationSeconds: 720, distanceMeters: 3400 },
+    });
+    const revisions = await database.db
+      .select({ version: tripRevisions.version, reason: tripRevisions.reason })
+      .from(tripRevisions)
+      .where(eq(tripRevisions.tripId, tripId))
+      .orderBy(tripRevisions.version);
+    expect(revisions).toEqual([
+      { version: 1, reason: "confirmed planner proposal" },
+      { version: 2, reason: "rerouted: SIMULATED closure" },
+    ]);
+  });
+
+  it("reads the disruptions in force, skips a broken one, and clears only simulated ones", async () => {
+    const store = createDbDisruptionStore(database.db);
+    const geometry = {
+      type: "LineString" as const,
+      coordinates: [
+        [-52.71, 47.56],
+        [-52.7, 47.56],
+      ] as [number, number][],
+    };
+    const id = await store.addSimulated({
+      kind: "closure",
+      severity: "high",
+      geometry,
+      minutes: 30,
+    });
+    const now = new Date();
+    const hour = 3_600_000;
+    const rows = await database.db
+      .insert(disruptions)
+      .values([
+        { kind: "closure", source: "PROVIDER", geometry, activeTo: new Date(+now + hour) },
+        { kind: "closure", source: "PROVIDER", geometry: { type: "Point" } },
+        {
+          kind: "closure",
+          source: "PROVIDER",
+          geometry,
+          activeFrom: new Date(+now - 72 * hour),
+          activeTo: new Date(+now - 48 * hour),
+        },
+      ])
+      .returning({ id: disruptions.id });
+    const [inForce, broken, over] = rows.map((r) => r.id);
+    try {
+      const found = await store.current(now);
+      expect(found.find((d) => d.id === id)).toMatchObject({ source: "SIMULATED", geometry });
+      const ids = found.map((d) => d.id);
+      expect(ids).toContain(inForce);
+      expect(ids).not.toContain(broken);
+      expect(ids).not.toContain(over);
+
+      await purgeExpired(database.db, { traceDays: 14, idempotencyDays: 2 }, now);
+      expect(await store.clearSimulated()).toBeGreaterThanOrEqual(1);
+      const left = (await database.db.select({ id: disruptions.id }).from(disruptions)).map(
+        (r) => r.id,
+      );
+      expect(left).toContain(inForce);
+      expect(left).not.toContain(over);
+      expect(left).not.toContain(id);
+    } finally {
+      for (const r of rows) {
+        await database.db.delete(disruptions).where(eq(disruptions.id, r.id));
+      }
+    }
   });
 
   it("purges what is past its date and nothing else", async () => {

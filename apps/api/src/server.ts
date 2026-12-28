@@ -9,6 +9,8 @@ import { createDbTraceSink } from "./chat/trace";
 import { loadConfig, loadDotEnv } from "./config";
 import { createDb } from "./db/client";
 import { DEMO_USER_EMAIL, ensureDemoUserId } from "./db/demoUser";
+import { createDbDisruptionStore } from "./disruptions/store";
+import { createRouteWatch } from "./disruptions/watch";
 import { purgeExpired, schedulePurge } from "./jobs/purge";
 import { createAnthropicModel, warmUpModel } from "./planner/model";
 import { createDbPreferenceStore } from "./preferences/store";
@@ -63,19 +65,23 @@ const geocode = createGeocoder({
 });
 
 // Asked for alternatives, the router compares them with the recommended route (DECISIONS 43).
-const route =
+const googleRouter =
   config.ROUTING_PROVIDER === "google"
-    ? withAlternatives(
-        createGoogleRouter({
-          url: config.ROUTES_URL,
-          apiKey: config.GOOGLE_ROUTES_API_KEY!,
-          timeoutMs: config.ROUTES_TIMEOUT_MS,
-          preference: config.ROUTES_PREFERENCE,
-          languageCode: config.ROUTES_LANGUAGE,
-          units: config.ROUTES_UNITS,
-        }),
-      )
+    ? createGoogleRouter({
+        url: config.ROUTES_URL,
+        apiKey: config.GOOGLE_ROUTES_API_KEY!,
+        timeoutMs: config.ROUTES_TIMEOUT_MS,
+        preference: config.ROUTES_PREFERENCE,
+        languageCode: config.ROUTES_LANGUAGE,
+        units: config.ROUTES_UNITS,
+      })
     : undefined;
+const route = googleRouter && withAlternatives(googleRouter);
+
+const disruptions = createDbDisruptionStore(database.db);
+if (config.SIM_DISRUPTIONS === "on") {
+  console.warn("SIM_DISRUPTIONS is on: signed-in users can put simulated closures on every trip");
+}
 
 // Matrix calls use the Routes key: same API, same Google Cloud project.
 const matrix =
@@ -183,6 +189,8 @@ const app = createApp({
   placesRateLimit: { windowMs: config.PLACES_RATE_WINDOW_MS, limit: config.PLACES_RATE_LIMIT },
   route,
   routeRateLimit: { windowMs: config.ROUTE_RATE_WINDOW_MS, limit: config.ROUTE_RATE_LIMIT },
+  ...(googleRouter && { watch: createRouteWatch({ router: googleRouter, store: disruptions }) }),
+  ...(config.SIM_DISRUPTIONS === "on" && { simulate: disruptions }),
   auth: createAuth(createDbAuthStore(database.db), { sessionMs }),
   authRateLimit: { windowMs: config.AUTH_RATE_WINDOW_MS, limit: config.AUTH_RATE_LIMIT },
   sessionMs,
