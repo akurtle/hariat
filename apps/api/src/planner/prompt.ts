@@ -1,5 +1,5 @@
 /** Bump when the prompt or a tool definition changes, so traces and evals can be compared. */
-export const PLANNER_PROMPT_VERSION = "planner-v16";
+export const PLANNER_PROMPT_VERSION = "planner-v17";
 
 /**
  * Kept stable byte-for-byte (no dates, ids or per-request values) so it can be

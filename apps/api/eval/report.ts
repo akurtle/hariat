@@ -1,5 +1,5 @@
 /** Metrics over a run's results, and docs/TEST_CASES.md built from the saved runs. */
-import type { CaseResult, CheckKind, Mode } from "./harness";
+import type { CaseKind, CaseResult, CheckKind, Mode } from "./harness";
 
 export interface EvalRun {
   mode: Mode;
@@ -144,8 +144,54 @@ const KIND_LABEL: Record<CheckKind, string> = {
   latency: "Latency budget",
 };
 
-export function renderTestCases(runs: { live?: EvalRun; replay?: EvalRun }): string {
-  const { live, replay } = runs;
+const said = (c?: CaseResult) => (c?.input ?? []).map((t) => `"${esc(t)}"`).join(", then ");
+
+/** The unseen cases on a real model: behaviour and speed graded apart. */
+function unseenSection(run: EvalRun): string[] {
+  const behaved = (c: CaseResult) => c.checks.every((ch) => ch.pass || ch.kind === "latency");
+  const inTime = (c: CaseResult) => c.checks.every((ch) => ch.pass || ch.kind !== "latency");
+  const slowest = (c: CaseResult) => Math.max(0, ...c.turns.map((t) => t.wallMs));
+  const n = run.cases.length;
+  const local = run.model.startsWith("ollama:");
+  return [
+    "## Unseen cases, on a real model",
+    "",
+    `Written after the prompt (${run.promptVersion}) was final and never used to tune it. One sample per case, on **${run.model}** at ${run.startedAt.replace("T", " ").slice(0, 16)} UTC, reported as it came out, failures included.` +
+      (local
+        ? " This is a small local model, not the Claude model the planner is designed for, so it says how the planner holds up on a weak model, not how Claude would do. Its time limit was raised to match, so speed is marked apart from behaviour."
+        : ""),
+    "",
+    `**Behaviour: ${pct(run.cases.filter(behaved).length, n)}. Within the 10 s budget: ${pct(run.cases.filter(inTime).length, n)}.**`,
+    "",
+    "| ID | Case | Traveller says | Expected | Actual | Behaviour | Slowest turn |",
+    "|---|---|---|---|---|---|---|",
+    ...run.cases.map(
+      (c) =>
+        `| ${c.id} | ${esc(c.title)} | ${said(c)} | ${esc(c.expected)} | ${esc(c.actual)} | ${behaved(c) ? "✅ pass" : "❌ fail"} | ${secs(slowest(c))}${inTime(c) ? "" : " (over)"} |`,
+    ),
+    "",
+    ...run.cases
+      .filter((c) => !behaved(c))
+      .flatMap((c) => [
+        `**${c.id} failed:**`,
+        "",
+        ...c.checks
+          .filter((ch) => !ch.pass && ch.kind !== "latency")
+          .map((ch) => `- ${esc(ch.label)}: ${esc(ch.detail ?? "")}`),
+        "",
+      ]),
+  ];
+}
+
+export function renderTestCases(runs: {
+  live?: EvalRun;
+  replay?: EvalRun;
+  /** Only the unseen cases, live. */
+  unseen?: EvalRun;
+}): string {
+  const { live, replay, unseen } = runs;
+  const ofKind = (k: CaseKind) =>
+    (replay ?? live)!.cases.filter((c) => (c.kind ?? "typical") === k).length;
   const m = { live: live && metricsOf(live), replay: replay && metricsOf(replay) };
   const cols = [live && "Live (Claude)", replay && "Replay (scripted)"].filter(Boolean) as string[];
   const row = (label: string, f: (x: Metrics, r: EvalRun) => string) => {
@@ -165,6 +211,8 @@ export function renderTestCases(runs: { live?: EvalRun; replay?: EvalRun }): str
     "",
     "- **Live** sends each case to Claude. It measures the model's half: does it plan, ask, recover and stay grounded on its own.",
     "- **Replay** uses a scripted model instead and runs in CI on every push (`apps/api/test/eval.test.ts`). It measures the backend's half: what the server does with a correct model and with one that misbehaves on cue (made-up refs, bad arguments, a refusal, an endless loop). Those cases are replay-only.",
+    "",
+    `Each case has a kind. **Typical** (${ofKind("typical")}): ordinary requests. **Adversarial** (${ofKind("adversarial")}): something tries to make it fail, such as an injected instruction, a place that doesn't exist or a model that misbehaves. **Unseen** (${ofKind("unseen")} in replay, plus any that are live-only): written after the prompt was final and never used to tune it. Replay can't show how a model copes with an unseen request, only that the server handles it; [the live results](#unseen-cases-on-a-real-model) do.`,
     "",
     "The same deterministic checks grade both modes. A model's wording is never compared to a script; checks look at the outcome, the stops (by kind of place, so any sensible pick passes), timings, tool calls and a few patterns in the reply.",
     "",
@@ -223,19 +271,21 @@ export function renderTestCases(runs: { live?: EvalRun; replay?: EvalRun }): str
     "",
     "## Cases",
     "",
-    `| ID | Case | Expected | Actual${live ? " (live)" : ""} | ${cols.join(" | ")} |`,
-    `|---|---|---|---|${cols.map(() => "---").join("|")}|`,
+    `| ID | Kind | Case | Traveller says | Expected | Actual${live ? " (live)" : ""} | ${cols.join(" | ")} |`,
+    `|---|---|---|---|---|---|${cols.map(() => "---").join("|")}|`,
   );
   // Replay runs every case; live skips the replay-only ones.
   for (const c of (replay ?? live)!.cases) {
     const l = live?.cases.find((x) => x.id === c.id);
     const r = replay?.cases.find((x) => x.id === c.id);
     const actual = (l ?? r)!.actual + (live && !l ? " _(replay)_" : "");
-    const results = [live && (l ? mark(l) : "replay only"), replay && mark(r)].filter(Boolean);
+    const results = [live && (l ? mark(l) : "not run"), replay && mark(r)].filter(Boolean);
     lines.push(
-      `| ${c.id} | ${esc(c.title)} | ${esc(c.expected)} | ${esc(actual)} | ${results.join(" | ")} |`,
+      `| ${c.id} | ${c.kind ?? "typical"} | ${esc(c.title)} | ${said(r ?? l)} | ${esc(c.expected)} | ${esc(actual)} | ${results.join(" | ")} |`,
     );
   }
+
+  if (unseen) lines.push("", ...unseenSection(unseen));
 
   lines.push("", "## Failures", "");
   let any = false;
@@ -247,7 +297,7 @@ export function renderTestCases(runs: { live?: EvalRun; replay?: EvalRun }): str
       lines.push("");
     }
   }
-  if (!any) lines.push("None in these runs.", "");
+  if (!any) lines.push("None in the live and replay runs above.", "");
 
   lines.push(
     "## Checks every case gets",

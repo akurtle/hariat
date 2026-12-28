@@ -69,7 +69,7 @@ const RESULTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "results");
 
 /** The saved runs, whichever there are. */
 export function savedRuns(): { file: string; run: EvalRun }[] {
-  return ["replay", "live", "live-ollama"].flatMap((name) => {
+  return ["replay", "live", "live-ollama", "unseen-live"].flatMap((name) => {
     const path = resolve(RESULTS_DIR, `${name}.json`);
     if (!existsSync(path)) return [];
     return [{ file: `${name}.json`, run: JSON.parse(readFileSync(path, "utf8")) as EvalRun }];

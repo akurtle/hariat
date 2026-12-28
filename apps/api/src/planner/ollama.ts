@@ -81,12 +81,25 @@ export class OllamaError extends Error {
   override name = "OllamaError";
   constructor(
     message: string,
-    readonly code: "unreachable" | "http" | "bad_reply" | "timeout",
+    readonly code: "unreachable" | "http" | "bad_reply" | "bad_tool_call" | "timeout",
     readonly status?: number,
   ) {
     super(message);
   }
 }
+
+/** Ollama's own words when its parser can't read the tool call a model wrote. */
+const UNREADABLE_CALL = /expected element type|XML syntax error|tool call/i;
+
+/**
+ * Sent with the one retry after an unreadable tool call. It names the slip seen on qwen3.5:9b
+ * ("=draft_plan>" for "<function=draft_plan>"); the same request without it, or with a vaguer
+ * note, mostly fails the same way again (DECISIONS 58).
+ */
+export const BAD_TOOL_CALL_NOTE =
+  "[Your last tool call could not be read, so nothing ran: its opening tag was incomplete. " +
+  "Write the call again, with the full opening tag <function=NAME> on the line after " +
+  "<tool_call>, for example <function=draft_plan>.]";
 
 /** The tools as Ollama function definitions: the same names, descriptions and schemas. */
 export function toOllamaTools(tools: Anthropic.Beta.BetaTool[]): OllamaTool[] {
@@ -244,7 +257,11 @@ async function post(
       (t) => t.slice(0, 200),
       () => "",
     );
-    throw new OllamaError(`Ollama answered ${res.status}: ${detail}`, "http", res.status);
+    throw new OllamaError(
+      `Ollama answered ${res.status}: ${detail}`,
+      res.status === 500 && UNREADABLE_CALL.test(detail) ? "bad_tool_call" : "http",
+      res.status,
+    );
   }
   try {
     return (await res.json()) as unknown;

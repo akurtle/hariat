@@ -23,6 +23,7 @@ import type { Router } from "../routing/types";
 import { isStale, openTrip, type RunningTrip } from "./change";
 import { addData, addText, checkGrounding, emptyEvidence, type Evidence } from "./grounding";
 import { isModelTimeout, type PlannerModel } from "./model";
+import { BAD_TOOL_CALL_NOTE, OllamaError } from "./ollama";
 import { citationsOf, readCitations, withoutMarkers, type SeenNote } from "./notes";
 import { preferencesContext, preferenceUses } from "./preferences";
 import { PLANNER_PROMPT_VERSION, PLANNER_SYSTEM } from "./prompt";
@@ -185,6 +186,11 @@ export interface PlannerDeps {
   trace?: PlannerTraceSink;
   /** Model tokens per person per day. Absent: no limit. */
   budget?: TokenBudget;
+  /**
+   * Prompt the model once a turn when it stops partway through a plan. For small local
+   * models, which announce the next tool call and then end the turn without making it.
+   */
+  nudgeUnfinished?: boolean;
   options: PlannerOptions;
   now?: () => Date;
 }
@@ -231,6 +237,25 @@ const TRUNCATED: ReadonlySet<Anthropic.Beta.BetaMessage["stop_reason"]> = new Se
   "max_tokens",
   "model_context_window_exceeded",
 ]);
+
+/** Sent once when the model ends its turn partway through a plan (`nudgeUnfinished`). */
+const UNFINISHED_NOTE =
+  "[You stopped before proposing the trip. If you can go on, make the next tool call now instead " +
+  "of describing it. If you can't, tell the traveller why, or ask what you need to know.]";
+
+/** The conversation with a note added to its last message; the original is left as it was. */
+function withNote(
+  messages: Anthropic.Beta.BetaMessageParam[],
+  note: string,
+): Anthropic.Beta.BetaMessageParam[] {
+  // The loop only calls the model after a user message (the traveller's, or tool results).
+  const { content } = messages.at(-1) as Anthropic.Beta.BetaUserMessageParam;
+  const noted =
+    typeof content === "string"
+      ? `${content}\n\n${note}`
+      : [...content, { type: "text" as const, text: note }];
+  return [...messages.slice(0, -1), { role: "user", content: noted }];
+}
 
 /** Waits for `work`, but no longer than `ms` or until `signal` aborts. */
 async function within<T>(
@@ -600,6 +625,9 @@ export function createPlanner(deps: PlannerDeps): Planner {
       };
 
       const offset = ctx.utcOffsetMinutes;
+      /** The last model call came back as an unreadable tool call: this one is its retry. */
+      let retrying = false;
+      let nudged = false;
       for (let step = 0; step < options.maxSteps; step++) {
         if (signal?.aborted) throw cancelled();
         const remaining = options.turnDeadlineMs - elapsed();
@@ -615,7 +643,8 @@ export function createPlanner(deps: PlannerDeps): Planner {
           response = await deps.model({
             system: PLANNER_SYSTEM,
             tools: TOOL_DEFINITIONS,
-            messages: session.messages,
+            // The note goes with this call only; it isn't kept in the conversation.
+            messages: retrying ? withNote(session.messages, BAD_TOOL_CALL_NOTE) : session.messages,
             // Whole milliseconds: the SDK rejects a fractional timeout.
             timeoutMs: Math.floor(Math.min(options.modelTimeoutMs, remaining)),
             ...(signal && { signal }),
@@ -623,18 +652,24 @@ export function createPlanner(deps: PlannerDeps): Planner {
         } catch (err) {
           if (signal?.aborted) throw cancelled();
           const timedOut = isModelTimeout(err);
+          const unreadable = err instanceof OllamaError && err.code === "bad_tool_call";
           // Log the failure kind only, never the conversation.
           console.warn(`planner model call failed (${timedOut ? "timeout" : (err as Error).name})`);
           pushStep({
             kind: "model",
             ok: false,
-            detail: timedOut ? "timeout" : "error",
+            detail: timedOut ? "timeout" : unreadable ? "bad_tool_call" : "error",
             latencyMs: Math.round(performance.now() - callStarted),
           });
+          if (unreadable && !retrying) {
+            retrying = true;
+            continue;
+          }
           session.messages.length = checkpoint;
           return fallback(session, req.message, timedOut ? "timeout" : "error", steps, traceId);
         }
 
+        retrying = false;
         pushStep({
           kind: "model",
           ok: true,
@@ -674,6 +709,25 @@ export function createPlanner(deps: PlannerDeps): Planner {
         const askLocation = (asked = false) =>
           !session.registry.has("here") &&
           (asked || steps.some((s) => s.errorCode === "needs_location"));
+
+        // Worked on a plan this turn, then stopped with neither a proposal nor a question.
+        const unfinished =
+          toolUses.length === 0 &&
+          !!session.plan &&
+          steps.some((s) => s.kind === "tool" && s.ok && s.name !== "offer_preference") &&
+          !steps.some((s) => s.errorCode === "unavailable") &&
+          !text.endsWith("?");
+        if (
+          deps.nudgeUnfinished &&
+          unfinished &&
+          !nudged &&
+          step + 1 < options.maxSteps &&
+          options.turnDeadlineMs - elapsed() >= options.minModelCallMs
+        ) {
+          nudged = true;
+          session.messages.push({ role: "user", content: UNFINISHED_NOTE });
+          continue;
+        }
 
         if (toolUses.length === 0) {
           session.notes = [];

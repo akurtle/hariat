@@ -5,6 +5,7 @@ import { isModelTimeout } from "../src/planner/model";
 import {
   createOllamaModel,
   OllamaError,
+  BAD_TOOL_CALL_NOTE,
   toOllamaMessages,
   toOllamaTools,
   warmUpOllama,
@@ -229,6 +230,24 @@ describe("Ollama adapter: failures", () => {
   });
 });
 
+const unreadable = () =>
+  Response.json(
+    { error: "expected element type <function> but have <parameter>" },
+    { status: 500 },
+  );
+
+describe("Ollama adapter: an unreadable tool call", () => {
+  it("is told apart from other server errors", async () => {
+    const o = fakeOllama(unreadable, () =>
+      Response.json({ error: "out of memory" }, { status: 500 }),
+    );
+    const model = createOllamaModel({ ...OPTS, fetch: o.fetch });
+    const fail = () => call(model, [{ role: "user", content: "Hi" }]).catch((e: unknown) => e);
+    expect(await fail()).toMatchObject({ code: "bad_tool_call", status: 500 });
+    expect(await fail()).toMatchObject({ code: "http", status: 500 });
+  });
+});
+
 describe("Ollama adapter: warm-up", () => {
   it("loads the model with an empty chat, at the turns' context size", async () => {
     const o = fakeOllama(() => ({ model: "qwen3:8b", done: true, done_reason: "load" }));
@@ -414,5 +433,117 @@ describe("a plan from a model without strict tools", () => {
 
   it("still refuses a plan without a summary", () => {
     expect(TripDraft.safeParse({ ...draft, summary: undefined }).success).toBe(false);
+  });
+});
+
+describe("recovering from a small model's slips", () => {
+  const plan = {
+    name: "draft_plan",
+    arguments: {
+      summary: "To Signal Hill",
+      mode: "drive",
+      slots: [slot("s1", "origin", "here"), slot("s2", "destination", "named", "Signal Hill")],
+      order: "fixed",
+      order_rules: [],
+      constraints: { arrive_by: null, max_detour_minutes: null, open_on_arrival: "ignore" },
+      objective: "fastest",
+    },
+  };
+  const find = { name: "geocode_place", arguments: { slot: "s2", query: "Signal Hill" } };
+  const trip = (req: OllamaRequest) => ({ stop_refs: ["here", hillRef(req)], mode: "drive" });
+  const route = (req: OllamaRequest) => chat("", [{ name: "compute_route", arguments: trip(req) }]);
+  const save = (req: OllamaRequest) =>
+    chat("", [{ name: "save_trip", arguments: { title: "To Signal Hill", ...trip(req) } }]);
+
+  function run(replies: ((req: OllamaRequest) => unknown)[], nudgeUnfinished = true, maxSteps = 8) {
+    const o = fakeOllama(...replies);
+    const planner = createPlanner({
+      model: createOllamaModel({ ...OPTS, fetch: o.fetch }),
+      nudgeUnfinished,
+      sessions: new SessionStore({ ttlMs: 60_000, maxSessions: 10 }),
+      geocode: async (q: string) => (q.toLowerCase() === "signal hill" ? [HILL] : []),
+      route: async (req: RouteRequest) => fakeRoute(req),
+      options: {
+        maxSteps,
+        modelTimeoutMs: 10_000,
+        turnDeadlineMs: 30_000,
+        toolAttempts: 1,
+        toolRetryDelayMs: 0,
+        proposalTtlMs: 60_000,
+        faults: {},
+        maxSearches: 3,
+        maxWaitMinutes: 30,
+        maxCandidates: 4,
+        minModelCallMs: 1_000,
+        routeMaxAgeMs: 5 * 60_000,
+        minMoveM: 50,
+      },
+    });
+    const turn = planner.turn({
+      message: "Take me to Signal Hill",
+      here: { lat: 47.5615, lng: -52.7126 },
+    });
+    return { turn, requests: o.requests };
+  }
+  const sent = (req: OllamaRequest) => JSON.stringify(req.messages);
+  const NUDGE = "You stopped before proposing the trip";
+
+  it("retries an unreadable tool call once, with a note that isn't kept", async () => {
+    const { turn, requests } = run([unreadable, () => chat("", [plan, find]), route, save]);
+    const res = await turn;
+    expect(res.proposal?.stops).toHaveLength(2);
+    expect(res.steps[0]).toMatchObject({ kind: "model", ok: false, detail: "bad_tool_call" });
+    expect(requests[0]!.messages.at(-1)!.content).not.toContain(BAD_TOOL_CALL_NOTE);
+    expect(requests[1]!.messages.at(-1)!.content).toContain(BAD_TOOL_CALL_NOTE);
+    expect(requests[2]!.messages.map((m) => m.content).join()).not.toContain(BAD_TOOL_CALL_NOTE);
+  });
+
+  it("sends the note after tool results too, and allows a retry at a later step", async () => {
+    const { turn, requests } = run([
+      unreadable,
+      () => chat("", [plan, find]),
+      unreadable,
+      route,
+      save,
+    ]);
+    expect((await turn).proposal).toBeDefined();
+    expect(requests[3]!.messages.slice(-2).map((m) => m.role)).toEqual(["tool", "user"]);
+  });
+
+  it("falls back when the retry is unreadable as well", async () => {
+    const { turn, requests } = run([unreadable, unreadable]);
+    expect(await turn).toMatchObject({ source: "fallback", fallbackReason: "error" });
+    expect(requests).toHaveLength(2);
+  });
+
+  it("prompts a model that stopped partway through the plan to go on", async () => {
+    const { turn, requests } = run([
+      () => chat("", [plan, find]),
+      route,
+      () => chat("Now I'll save the trip:"),
+      save,
+    ]);
+    expect((await turn).proposal?.stops).toHaveLength(2);
+    expect(sent(requests[3]!)).toContain(NUDGE);
+  });
+
+  it("prompts only once, then takes the reply as the answer", async () => {
+    const { turn, requests } = run([
+      () => chat("", [plan, find]),
+      () => chat("Let me work out the route."),
+      () => chat("I can't finish this one."),
+    ]);
+    expect((await turn).reply).toBe("I can't finish this one.");
+    expect(requests).toHaveLength(3);
+  });
+
+  it("leaves a question, a reply with no plan, the last step and other models alone", async () => {
+    const start = () => chat("", [plan, find]);
+    const stop = () => chat("Let me work out the route.");
+    const question = run([start, () => chat("Which Signal Hill do you mean?")]);
+    expect((await question.turn).reply).toBe("Which Signal Hill do you mean?");
+    expect((await run([() => chat("Hello.")]).turn).reply).toBe("Hello.");
+    expect((await run([start, stop], true, 2).turn).reply).toBe("Let me work out the route.");
+    expect((await run([start, stop], false).turn).reply).toBe("Let me work out the route.");
   });
 });

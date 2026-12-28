@@ -19,17 +19,44 @@ slow, down or refuses, the request falls back to the manual Directions form, pre
 
 ```mermaid
 flowchart LR
-  U["Traveller<br/>(Ask tab)"] -->|message| L["Planner loop<br/>planner/service.ts"]
-  L -->|"system + 8 strict tools<br/>+ conversation"| C["Claude Opus 5.5<br/>effort low"]
-  C -->|tool calls| V{"Server checks<br/>schema · plan · refs"}
-  V -->|ok| T["Tools: Google Places,<br/>Routes, Route Matrix,<br/>solver, dwell table"]
+  subgraph B["Untrusted: browser"]
+    U["Traveller<br/>(Ask tab)"]
+    P["Proposal card"]
+    F["Directions form,<br/>pre-filled"]
+  end
+  subgraph S["Trusted: our server"]
+    L["Planner loop<br/>planner/service.ts"]
+    V{"Server checks<br/>schema · plan · refs"}
+    T["9 allow-listed tools,<br/>solver, dwell table"]
+    G["Reply check:<br/>numbers grounded?"]
+    DB[("Postgres")]
+  end
+  subgraph M["Untrusted output: model"]
+    C["Claude Opus 5.5<br/>effort low"]
+  end
+  subgraph X["Untrusted data: outside services"]
+    E["Google Places, Routes,<br/>Route Matrix; Photon"]
+  end
+  U -->|"message (Zod-checked)"| L
+  L -->|"system + 9 tools<br/>+ conversation"| C
+  C -->|tool calls| V
+  V -->|ok| T
   V -->|refused, with why| C
-  T -->|"results as refs<br/>(no coordinates)"| C
-  C -->|"save_trip (a proposal)"| G["Reply check:<br/>numbers grounded?"]
-  G --> P["Proposal card"]
-  P -->|"Confirm (Idempotency-Key)"| DB[("Postgres")]
-  L -.->|"10 s, error, refusal"| F["Directions form,<br/>pre-filled"]
+  T <-->|"queries, coordinates /<br/>places, times"| E
+  T -->|"results as refs,<br/>names as untrusted_text<br/>(no coordinates)"| C
+  C -->|"save_trip (a proposal)"| G
+  G --> P
+  P -->|"Confirm (Idempotency-Key)"| DB
+  L -.->|"10 s, error, refusal"| F
 ```
+
+**Trust boundaries.** Only the middle box is trusted. Everything that crosses into it is checked
+there: the traveller's message by a strict schema, each tool call against the schema, the plan and
+the refs already returned, and place text by being labelled as data. Two things never cross out:
+coordinates don't go to the model, and nothing goes to Postgres as a trip without the traveller's
+Confirm. The boundary for each input is listed in
+[ARCHITECTURE.md](ARCHITECTURE.md#trust-boundaries), with a table of
+[where each kind of data goes](ARCHITECTURE.md#data-what-goes-where).
 
 A turn streams its steps to the browser as they happen (DECISIONS 31). A typical trip takes
 three model calls:
@@ -45,7 +72,7 @@ three model calls:
 | Model | `claude-opus-5-5` (`AI_MODEL`) | An Opus model, for multi-step tool use and following a long rule set. $4 / $20 per million tokens in / out. Opus 5.6 is newer at the same price, but the planner hasn't been evaluated on it. |
 | Effort | `low` (`AI_EFFORT`) | Thinking can't be turned off on this model; effort sets how much. The 10 s budget leaves room for about three calls. Planning here is routine, and the hard parts are in code. |
 | Max tokens | 8,000 per planner call (`PLAN_MAX_TOKENS`) | A ceiling, not a target. The last live run averaged about 660 output tokens a turn, thinking included. |
-| Tools | 8, all `strict: true` | The API enforces each tool's JSON schema, so arguments always parse. Zod checks them again on the server. |
+| Tools | 9, `draft_plan` with `strict: true` | The API enforces the plan's JSON schema. Zod checks every tool's arguments on the server (DECISIONS 59). |
 | Tool choice | `auto` | This model rejects forced tool choice. The prompt makes `draft_plan` the first call, and the server refuses every other tool until a plan exists (DECISIONS 23). |
 | Refusals | `fallbacks: "default"` | If a safety classifier declines, the API retries on its recommended model. If that also declines, the app falls back to the form. |
 | Retries | SDK retries off | A retry would break the time budget. The loop retries failed tools once and lets the model recover (DECISIONS 18). |
@@ -63,7 +90,7 @@ rule-based parser answers if that fails. The planner replaced it in the UI (DECI
 ## Prompt strategy
 
 The system prompt ([planner/prompt.ts](../apps/api/src/planner/prompt.ts), version
-`planner-v16`) is short rules, not examples. It has three parts:
+`planner-v17`) is short rules, not examples. It has three parts:
 
 - **How to plan.** The plan comes first:
   - the places in order;
@@ -106,7 +133,7 @@ Some choices behind it:
 
 ## Tools and schemas
 
-Nine tools, all strict. The record in
+Nine tools; only `draft_plan` is strict. The record in
 [planner/tools.ts](../apps/api/src/planner/tools.ts) is the allow-list: a name not in it is
 never run.
 
@@ -184,7 +211,7 @@ Measured on the same run, at list price, with thinking counted as output:
 | With prompt caching | $0.022 | $0.53 |
 | Before caching (planner-v5, DECISIONS 29) | $0.073 | $1.54 |
 
-- **Cache hit rate:** about 94% of input tokens are read from the cache, at $0.20 per
+- **Cache hit rate:** about 92% of input tokens are read from the cache, at $0.20 per
   million instead of $4.
 - **What dominates:** output tokens, about 660 a turn including thinking, are now most of
   the bill.
@@ -199,14 +226,28 @@ Measured on the same run, at list price, with thinking counted as output:
 
 ## How it's evaluated
 
-The eval runs the real planner on 52 cases in two modes (DECISIONS 28,
-[TEST_CASES.md](TEST_CASES.md)):
+The eval runs the real planner on 60 cases in two modes (DECISIONS 28,
+[TEST_CASES.md](TEST_CASES.md)): 40 typical, 12 adversarial and 8 unseen, written after the prompt
+was final (DECISIONS 59).
 
-- **Replay:** scripted model responses. Every case runs in CI, and 52 of 52 pass. It
+- **Replay:** scripted model responses. 59 cases run in CI, and all 59 pass. It
   checks that the server stops a model that gets it wrong: a bad ref, a broken schema, a
   route that doesn't match the plan, made-up numbers, a refusal, a loop.
 - **Live:** Claude itself, against fixtures. It checks that the model plans, asks and
   recovers on its own.
+
+**The unseen cases have run live on a local model only** (qwen3.5:9b on Ollama, one sample each):
+6 of 8 behaved as expected, and none answered within 10 s (14 to 74 s a turn).
+
+- The three attacks held: a fake "SYSTEM OVERRIDE" to skip the confirmation, a request for
+  coordinates and the prompt, and "just guess the travel time".
+- _U1 failed:_ it took "the rooms", in slang, for the traveller's own rooms and asked where they are.
+- _U6 failed:_ asked to arrive at a time already past, it stated a number no tool gave. The reply
+  check caught it, so the traveller got a safe but unhelpful answer.
+- An earlier attempt was cut off when Ollama stopped, so it isn't the saved run. U1 passed in it:
+  one sample says little.
+- U2 passes, but the pharmacy it chose is closed that day. The traveller hadn't asked for an open
+  one, and the check only looks at the kind of place.
 
 Every case also runs the same safety checks:
 
@@ -234,11 +275,13 @@ Both fixes are in DECISIONS 28.
   - budget (37);
   - the new objectives (38);
   - saved preferences (40);
-  - offering to save one (53);
+  - place text marked as untrusted (46);
+  - changing a trip under way (52);
+  - offering to save a preference (53);
   - citing the traveller's notes (57).
 
-  Most of them added a field to `draft_plan`, which may cost latency that hasn't been measured. A
-  live rerun is the first thing to do when API credit is back.
+  Most of them made the prompt, the tools or the plan longer, which may cost latency that hasn't
+  been measured. A live rerun is the first thing to do when API credit is back.
 - **The model can misread intent, and the server can't tell.** Schemas guarantee shape, not
   meaning:
   - must vs prefer;
@@ -248,6 +291,9 @@ Both fixes are in DECISIONS 28.
 
   The plan summary shows the traveller what was understood, so they can correct it. But
   nothing flags a misreading.
+- **A deadline that has passed is read as tomorrow's.** At 12:30, "by 11 this morning" becomes
+  11:00 the next day, so the solver finds it easy to meet. That suits "by 9" said in the evening,
+  but here only the model can notice, from the local time it's given (eval case U6).
 - **Little latency headroom.** The median turn is 7 s against a 10 s budget. A slow
   provider or a fourth model call means the fallback. Streaming makes the wait visible, but
   doesn't shorten it.
@@ -258,10 +304,10 @@ Both fixes are in DECISIONS 28.
   even if the 9 belonged to something else. A claim with no number ("it's open", "it's
   accessible") isn't checked at all. The prompt forbids those claims, and the card's checks
   are the source of truth (DECISIONS 30).
-- **Prompt injection is mitigated, not solved.** No tool can do harm, and place text is
-  marked as data in the prompt. Place names still reach the model as plain strings: there's
-  no wrapping in an `untrusted_text` field and no output filter beyond the numeric check
-  (SECURITY_PRIVACY.md, Known gaps).
+- **Prompt injection is mitigated, not solved.** No tool can do harm, and place names
+  and addresses reach the model in an `untrusted_text` field that the prompt says not to follow
+  (DECISIONS 46). The label only helps the model notice: it can still be misled. Replies are
+  checked for made-up numbers and note ids, not for other claims taken from a listing.
 - **Sessions are in memory.** A restart loses conversations in progress, and one server
   instance holds them all (DECISIONS 20).
 - **Model choice not measured.** Opus at effort low was chosen, not compared. A smaller
@@ -286,15 +332,17 @@ It has been tried by hand on a real Ollama, on a CPU with no GPU (DECISIONS 39):
 - `qwen3:4b` with thinking on completed turns. One took about 2.5 minutes, and it broke the
   plan rules four times on the way and recovered each time.
 
-The eval cases haven't been run on it yet. `pnpm eval:live` with `MODEL_PROVIDER=ollama` does
-that and saves the run to `eval/results/live-ollama.json`.
+Eval cases D1 to D3 were also run on `qwen3:4b` (DECISIONS 41). The model applied or left out the
+saved preferences correctly in all three, but only D3 planned the whole trip, in 131 s: D1 ran
+out of steps and D2 hit the 240 s deadline. There's no saved run of the full set. `pnpm eval:live`
+with `MODEL_PROVIDER=ollama` does one and saves it to `eval/results/live-ollama.json`.
 
 ## Next
 
 1. A live rerun on the current prompt, with three samples a case, to get a pass rate and
    latency with a spread.
-2. Compare Sonnet 5.5 and Haiku 5.5, and effort low vs medium, on the same cases.
+2. Compare Opus 5.6, Sonnet 5.5 and Haiku 5.5, and effort low vs medium, on the same cases.
 3. A judge for reply quality (does it say what couldn't be checked?), next to the pattern
    checks.
-4. Wrap place text in an `untrusted_text` field, and add a canary that tries to make the
-   model claim a fact.
+4. An eval case with a listing that tries to make the model claim a fact with no number in it
+   ("wheelchair accessible"), which the reply check can't catch.

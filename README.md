@@ -90,6 +90,7 @@ inside `pnpm test`.
 ```
 apps/api         Express 5 API: /api/chat, health checks, Postgres via Drizzle
 apps/web         React 19 + Vite 8 + MapLibre GL 6 frontend (see apps/web/README.md)
+apps/e2e         Playwright tests of the whole app, against local stand-ins
 packages/shared  Zod schemas and types shared by both
 db/init          Creates the two database roles on first start
 docs             Plan, architecture, decisions
@@ -176,6 +177,7 @@ shows it under the answer with its date. Your notes are listed under Preferences
 More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams, trust boundaries, data flow),
 [docs/AI_DESIGN.md](docs/AI_DESIGN.md) (the model, its settings, prompt, latency, cost and
 weaknesses) and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
+
 To **talk instead of type**, tap the microphone next to the message box (Chrome, Edge or Safari).
 The answer is read out, and after a trip is read you can say "confirm" or "cancel". In trip mode,
 typing is locked above 10 km/h unless you say you're a passenger.
@@ -240,7 +242,7 @@ is [docs/SECURITY_PRIVACY.md](docs/SECURITY_PRIVACY.md). In short:
 - Secrets live only in `.env`, which git ignores. Only `VITE_*` settings reach the browser,
   and none of them are secret.
 
-## What I designed, built and checked myself
+## What I designed and checked myself
 
 Claude Code wrote most of the code (see [AI coding tools used](#ai-coding-tools-used)). My part
 was deciding what to build and how it should behave, reviewing each change, and checking it in
@@ -248,24 +250,17 @@ the running app.
 
 **Designed**
 
-- The scope: capability A (required) plus B, I and J, then D. C, E, F, G and H were left out
-  to keep the planner's guarantees solid within five days.
-  <!-- TODO: one line on why this mix, in your words -->
+- The scope: capability A (required) plus B, I and J in depth, then D. C, E and F came after
+  that as labelled prototypes, with one part of H (your own notes on places). G is a design note
+  only.
 - The planner's safety rules: the model never sees coordinates and can only use places a tool
   returned; numbers in a reply must come from a tool; saving a trip needs the user's Confirm.
-  <!-- TODO: confirm these were your calls, or reword -->
 - Running the planner on a local model (Ollama) as well as Claude, so it works with no API key
   and the conversation stays on the machine.
 - Saved preferences set only by the traveller's own tap, never inferred from trips, with "home" and
   "work" left out because they're exact locations.
 - A rule for the work itself: every architecture change gets an entry in
   [docs/DECISIONS.md](docs/DECISIONS.md) with the reasons and the trade-offs.
-  <!-- TODO: anything else you designed (DEVELOPMENT_PLAN, data model, UI layout) -->
-
-**Built**
-
-- <!-- TODO: code you wrote or changed by hand, e.g. the Ollama context-window setting
-  (`OLLAMA_NUM_CTX`) -->
 
 **Checked**
 
@@ -276,8 +271,8 @@ the running app.
   - On Ollama, the step list labelled every model call "Claude" and showed failed steps. That
     led to the model name being shown, one rule being relaxed for models without strict tool
     schemas, and [DECISIONS 41](docs/DECISIONS.md).
-- I ran the planner on qwen3:4b on my own machine, including the 39 eval cases. <!-- TODO: add the pass rate once the Ollama run is in -->
-  <!-- TODO: anything else you checked by hand: a phone, location denied, Postgres roles -->
+- I ran the planner on qwen3:4b on my own machine, including eval cases D1 to D3. It followed the
+  saved preferences, but took minutes a turn, and only one of the three finished planning.
 
 ## AI coding tools used
 
@@ -307,9 +302,9 @@ settings tab, applied unless the message says otherwise, delete one or all), sav
 delete), accounts with sign-in, an arrival range (capability E: a prototype on simulated data),
 disruption alerts in trip mode with a way round (capability F: Google's traffic or simulated closures), push-to-talk voice with a typing lock while driving (capability C: a prototype), the traveller's own notes on places, cited when used (part of capability H), the manual Directions form with routes and ETAs on the map, Google Routes,
 place search, location on request, Postgres with least-privilege roles, per-step traces,
-an evaluation of 52 planner cases (replay in CI; live with Claude, the last full run passed 20
-of 20 with every turn within 10 s, before the later cases were added; see
-[docs/TEST_CASES.md](docs/TEST_CASES.md)), 594 tests (562 unit, 25 against Postgres, 7 in a browser).
+an evaluation of 60 planner cases, typical, adversarial and unseen (59 replay in CI; live with Claude, the last full run passed 20
+of 20 with every turn within 10 s, before the later cases were added; the 8 unseen ones have run live on a local model only; see
+[docs/TEST_CASES.md](docs/TEST_CASES.md)), 608 tests (576 unit, 25 against Postgres, 7 in a browser).
 
 Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the rest of the constraints (energy use,
 scenic), and the gaps listed

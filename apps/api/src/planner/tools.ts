@@ -500,6 +500,7 @@ const draftPlan: ToolSpec<TripDraft> = {
       "order (origin, any stops, destination) and the travel mode. The server checks the plan; " +
       "every search must name the slot it fills, and the route and proposal must match the plan " +
       "slot for slot. Call it again to revise the plan when the trip changes.",
+    // The only strict tool: all nine together are more than the API will compile (DECISIONS 59).
     strict: true,
     input_schema: {
       type: "object",
@@ -763,7 +764,6 @@ const geocodePlace: ToolSpec<{ slot: string; query: string }> = {
     description:
       'Find a specific named place or street address ("Avalon Mall", "40 Water Street"). ' +
       "Returns the best matches, nearest to the map first, each with a ref to use in other tools.",
-    strict: true,
     input_schema: {
       type: "object",
       properties: {
@@ -819,7 +819,6 @@ const searchNearby: ToolSpec<{
       "found already, or in the same batch with geocode_place. Otherwise searches near near_ref, " +
       "or near where the traveller is looking when near_ref is left out, nearest first. " +
       "Returns a few places, each with a ref.",
-    strict: true,
     input_schema: {
       type: "object",
       properties: {
@@ -917,7 +916,6 @@ const computeRoute: ToolSpec<{ stop_refs: string[]; mode: TravelMode }> = {
       "Compute the route through the plan's places, one ref per slot in plan order, with the " +
       "plan's mode. Returns distance and travel time per leg and in total, from the routing " +
       "provider, and whether live traffic is included.",
-    strict: true,
     input_schema: {
       type: "object",
       properties: {
@@ -968,7 +966,6 @@ const estimateStopDuration: ToolSpec<{ stop_ref: string; kind: StopKind }> = {
     description:
       "Estimate how long the traveller will spend at a stop, from a fixed table by kind of stop. " +
       "Use it for every stop between the start and the destination.",
-    strict: true,
     input_schema: {
       type: "object",
       properties: {
@@ -1017,7 +1014,6 @@ const optimizeTrip: ToolSpec<{ choices: { slot: string; ref: string }[] }> = {
       "Call it after every slot has been searched. Returns the visiting order to pass to " +
       "save_trip, or, when the must constraints can't all be met, shows the traveller what " +
       "they could relax and ends your turn.",
-    strict: true,
     input_schema: {
       type: "object",
       properties: {
@@ -1201,7 +1197,6 @@ const askClarification: ToolSpec<{
       "Ask the traveller a question when the request is ambiguous (several plausible matches, a " +
       "missing start or destination). Offer the candidate places as options by ref; the app shows " +
       "them as buttons. Ends your turn.",
-    strict: true,
     input_schema: {
       type: "object",
       properties: {
@@ -1251,7 +1246,6 @@ const saveTrip: ToolSpec<{
       "Propose the finished trip to the traveller. Nothing is saved until they press Confirm in " +
       "the app, so this never commits anything by itself. The stops must fill the plan's slots in " +
       "order, with the plan's mode; after optimize_trip, use exactly the stop_refs it returned. Ends your turn.",
-    strict: true,
     input_schema: {
       type: "object",
       properties: {
@@ -1386,7 +1380,6 @@ const offerPreference: ToolSpec<{ preference: string }> = {
       "Offer to remember a standing rule the traveller has just stated for all their trips " +
       '("always avoid tolls", "my car takes diesel"). The app shows a Save button; nothing is ' +
       "saved unless they press it. Not for a wish about this trip only.",
-    strict: true,
     input_schema: {
       type: "object",
       properties: { preference: { type: "string", enum: [...SETTINGS.keys()] } },

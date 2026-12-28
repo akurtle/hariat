@@ -674,7 +674,7 @@ describe("planner: the backend validates every tool call", () => {
     expect(await lastResult(call)).toMatchObject({ isError: true, body: { error: code } });
   });
 
-  it("offers the model only allow-listed tools, all strict", () => {
+  it("offers the model only allow-listed tools, with just the plan strict", () => {
     expect(TOOL_DEFINITIONS.map((t) => t.name).sort()).toEqual([
       "ask_clarification",
       "compute_route",
@@ -687,7 +687,8 @@ describe("planner: the backend validates every tool call", () => {
       "search_nearby_places",
     ]);
     for (const t of TOOL_DEFINITIONS) {
-      expect(t.strict).toBe(true);
+      // More strict tools than this and the API refuses the request (DECISIONS 59).
+      expect(t.strict).toBe(t.name === "draft_plan" ? true : undefined);
       expect(t.input_schema).toMatchObject({ additionalProperties: false });
     }
   });
