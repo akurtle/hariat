@@ -15,6 +15,7 @@
     "db:migrate": "drizzle-kit migrate",
     "db:purge": "tsx src/jobs/run.ts",
     "eval": "tsx eval/run.ts",
+    "eta:fit": "tsx eval/eta/fit.ts",
     "eval:live": "tsx eval/run.ts --mode live"
   },
   "dependencies": {

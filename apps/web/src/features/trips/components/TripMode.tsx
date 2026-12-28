@@ -1,5 +1,6 @@
 import type { SavedTrip } from "@hariat/shared";
 import { pinLetter, stopColor } from "@/features/places/pins";
+import { EtaRange } from "@/features/eta/EtaRange";
 import { formatDistance, formatDuration } from "@/lib/format";
 import type { TripRun } from "../useTripRun";
 
@@ -62,6 +63,7 @@ export function TripMode({ trip, run, hasPosition, busy, error, onFinish, onLeav
                 {formatDistance(route.distanceMeters)}
               </p>
             )}
+            <EtaRange eta={run.eta} legEnds={trip.stops.slice(next!).map((s) => s.name)} />
             {offRoute && !routeError && (
               <p className="notice">You're off the route. Finding a new one from here…</p>
             )}

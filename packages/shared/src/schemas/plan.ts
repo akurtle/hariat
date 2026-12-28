@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { EtaForecast } from "../eta/forecast";
 import type { FallbackReason, PlaceHours } from "./chat";
 import { CHAT_LIMITS, EV_CONNECTORS, FUEL_TYPES } from "./chat";
 import type { EvConnector, FuelType, PlacePrice } from "./chat";
@@ -336,6 +337,7 @@ export interface ProposalAlternative {
   route: ProposalRoute;
   avoidChecks: ConstraintCheck[];
   solution?: TripSolution;
+  eta?: EtaForecast;
 }
 
 /** A trip the planner proposes. Every number here comes from a tool, not the model. */
@@ -358,6 +360,8 @@ export interface TripProposal {
   avoidChecks: ConstraintCheck[];
   /** When the solver chose the stops and order: timings, constraint checks and why. */
   solution?: TripSolution;
+  /** A range around the arrival time, from a prototype model (simulated data). */
+  eta?: EtaForecast;
   /** Other routes for the same stops, up to two; the traveller may pick one before Confirm. */
   alternatives?: ProposalAlternative[];
 }

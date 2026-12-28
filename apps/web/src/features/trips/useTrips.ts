@@ -1,4 +1,10 @@
-import type { Route, SavedTrip, SavedTripSummary } from "@hariat/shared";
+import {
+  forecastEta,
+  type EtaForecast,
+  type Route,
+  type SavedTrip,
+  type SavedTripSummary,
+} from "@hariat/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchRoute } from "@/features/directions/api";
 import { pinLetter, stopColor, type Pin } from "@/features/places/pins";
@@ -15,6 +21,8 @@ export interface TripsState {
   tripError: string | null;
   /** The trip's route right now, with live traffic: refreshed when the trip is opened. */
   route: Route | null;
+  /** When it would arrive, leaving now. */
+  eta: EtaForecast | null;
   routeError: string | null;
   loadingRoute: boolean;
   /** An action on the open trip is in flight (start, finish, delete). */
@@ -45,6 +53,7 @@ export function useTrips(active: boolean): TripsState {
   const [trip, setTrip] = useState<SavedTrip | null>(null);
   const [tripError, setTripError] = useState<string | null>(null);
   const [route, setRoute] = useState<Route | null>(null);
+  const [routeAt, setRouteAt] = useState(0);
   const [routeError, setRouteError] = useState<string | null>(null);
   const [loadingRoute, setLoadingRoute] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -97,7 +106,11 @@ export function useTrips(active: boolean): TripsState {
           // The route chosen at Confirm, not Google's default.
           ...(t.via.length > 0 && { via: t.via }),
         })
-          .then((r) => openId.current === id && setRoute(r))
+          .then((r) => {
+            if (openId.current !== id) return;
+            setRoute(r);
+            setRouteAt(Date.now());
+          })
           .catch((err: unknown) => openId.current === id && setRouteError(message(err)))
           .finally(() => openId.current === id && setLoadingRoute(false));
       })
@@ -178,6 +191,10 @@ export function useTrips(active: boolean): TripsState {
 
   const leaveTripMode = useCallback(() => setScreen("detail"), []);
 
+  const eta = useMemo(
+    () => (trip && route ? tripEta(trip, route, 0, routeAt) : null),
+    [trip, route, routeAt],
+  );
   const pins = useMemo(() => (trip ? tripPins(trip) : []), [trip]);
 
   return {
@@ -188,6 +205,7 @@ export function useTrips(active: boolean): TripsState {
     trip,
     tripError,
     route,
+    eta,
     routeError,
     loadingRoute,
     busy,
@@ -202,6 +220,28 @@ export function useTrips(active: boolean): TripsState {
     finish,
     leaveTripMode,
   };
+}
+
+/** The arrival range for the stops after `reached`, on a route leaving at `departAt`. */
+export function tripEta(
+  trip: SavedTrip,
+  route: Route,
+  reached: number,
+  departAt: number,
+  progress?: { ratio: number; share: number },
+): EtaForecast | null {
+  const deadline = trip.deadlineAt ? Date.parse(trip.deadlineAt) : null;
+  return forecastEta({
+    legs: route.legs,
+    dwellMinutes: trip.stops.slice(reached + 1).map((s) => s.dwellMinutes),
+    mode: trip.mode,
+    departAt,
+    utcOffsetMinutes: -new Date(departAt).getTimezoneOffset(),
+    seed: trip.id,
+    // Yesterday's deadline says nothing about starting the trip again today.
+    deadlineAt: deadline && deadline > departAt ? deadline : null,
+    ...(progress && { progress }),
+  });
 }
 
 /** A, B, C… in the same colours as the proposal card and the Directions form. */

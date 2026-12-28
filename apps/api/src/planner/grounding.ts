@@ -266,6 +266,8 @@ function addPlaceText(ev: Evidence, place: Record<string, unknown>) {
   ev.placeText.sort((a, b) => b.length - a.length);
 }
 
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+
 const minuteOfDay = (ms: number, utcOffsetMinutes: number) =>
   (((Math.floor(ms / 60_000) + utcOffsetMinutes) % 1440) + 1440) % 1440;
 
@@ -277,8 +279,9 @@ const minuteOfDay = (ms: number, utcOffsetMinutes: number) =>
  */
 export function addData(ev: Evidence, data: unknown, utcOffsetMinutes: number, key = "") {
   if (typeof data === "string") {
-    // Ids, refs and timestamps aren't anything the reply could quote.
-    if (!/(?:id|ref|At)$/.test(key)) addText(ev, data);
+    // Ids, refs and timestamps aren't anything the reply could quote, and "13:04:05Z" would
+    // read as the clock time 04:05.
+    if (!/(?:id|ref|At)$/.test(key) && !ISO_TIME.test(data)) addText(ev, data);
   } else if (typeof data === "number" && Number.isFinite(data)) {
     if (/seconds$/i.test(key)) ev.minutes.push(data / 60);
     else if (/minutes$|_min$|^min$/i.test(key)) ev.minutes.push(data);

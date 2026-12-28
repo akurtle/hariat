@@ -16,6 +16,7 @@ Built for the Hariat Technologies Associate AI Engineer assessment (see [Status]
 | Map                                                  | **Real**: OpenFreeMap vector tiles.                                                                                                                                                         |
 | Trip planning                                        | **Claude** (`claude-opus-5-5`) with `MODEL_PROVIDER=anthropic`, or a local **Ollama** model with `MODEL_PROVIDER=ollama`, calling eight server tools. Otherwise, the Directions form opens. |
 | Stop durations                                       | **Estimates** from a fixed table (coffee 15 min, fuel 10 min, …), labelled as estimates.                                                                                                    |
+| Arrival range                                        | **Prototype on simulated data**, and labelled so wherever it shows: a spread around Google's time, not trained on real trips.                                                               |
 | Saved trips                                          | **Real** rows in Postgres, listed in the **Trips** tab, each belonging to the account that saved it.                                                                                        |
 | Starting a trip                                      | **Google Maps** (real turn-by-turn), or **trip mode** in the app: real position and live re-routing, but arrival is judged by a 75 m radius and there's no voice guidance.                  |
 | Your location                                        | **Real**, from the browser, after you tap the locate button or **Use my location**. Used without asking only if you allowed it before and a trip needs a start.                             |
@@ -166,7 +167,7 @@ saved, nothing is learned from your trips, and **Delete all preferences** remove
 More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams, trust boundaries, data flow),
 [docs/AI_DESIGN.md](docs/AI_DESIGN.md) (the model, its settings, prompt, latency, cost and
 weaknesses) and [docs/DECISIONS.md](docs/DECISIONS.md) (why it's built this way).
-The capabilities not built (C and E to H: voice, ETA ranges, disruptions, photos, local
+The capabilities not built (C and F to H: voice, disruptions, photos, local
 knowledge), and what's left of D (preferences), have design notes in [docs/CAPABILITY_DESIGNS.md](docs/CAPABILITY_DESIGNS.md).
 
 ## Acceptance scenarios
@@ -287,11 +288,11 @@ bounded retries, fault injection, clarification, confirmation before saving with
 Idempotency-Key, a check that the reply's numbers came from the tools, fallback to the
 Directions form), saved preferences the planner applies and reports (capability D: a
 settings tab, applied unless the message says otherwise, delete one or all), saved trips (list, live-traffic route, Start in Google Maps, trip mode,
-delete), accounts with sign-in, the manual Directions form with routes and ETAs on the map, Google Routes,
+delete), accounts with sign-in, an arrival range (capability E: a prototype on simulated data), the manual Directions form with routes and ETAs on the map, Google Routes,
 place search, location on request, Postgres with least-privilege roles, per-step traces,
 an evaluation of 43 planner cases (replay in CI; live with Claude, the last full run passed 20
 of 20 with every turn within 10 s, before the on-the-way case was added; see
-[docs/TEST_CASES.md](docs/TEST_CASES.md)), 481 tests (462 unit, 19 against Postgres).
+[docs/TEST_CASES.md](docs/TEST_CASES.md)), 495 tests (476 unit, 19 against Postgres).
 
 Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the rest of the constraints (energy use,
 scenic), re-planning a trip in progress, Playwright tests of the web app, and the gaps listed

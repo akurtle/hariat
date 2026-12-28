@@ -1696,3 +1696,34 @@ allowed. The planner's tokens are the app's main running cost.
   be the alternative.
 - _If the count can't be read, planning goes on._ A database fault shouldn't stop the planner;
   the per-minute limits still apply.
+
+## 50. An arrival range: the provider's time in the middle, a labelled prototype around it
+
+**Decision.** Every trip and route shows a likely arrival range (p10 to p90), how sure it is,
+what makes it wide, and whether a deadline holds.
+
+- The middle is Google's own time. The spread comes from 2,000 seeded random draws over each
+  leg and each stop. The same trip gives the same range.
+- The spreads are fitted on **simulated** trips from a committed generator with a fixed seed
+  (`pnpm eta:fit`). Everywhere the range appears, it says "Prototype model: simulated data, not
+  trained on real trips."
+- In trip mode, the drive so far shifts the rest: running slow counts for up to half.
+- It lives in the shared package, so the API (proposals) and the browser (Directions, saved
+  trips, trip mode) run the same code.
+
+**Why.** One arrival time hides how unsure it is, which matters most with a deadline. There's no
+real trip history to learn from, and the brief asks for a reproducible simulated set in that case.
+
+**Alternatives and trade-offs.**
+
+- _Google's best and worst case times_ would be real data, but need two more billed calls per
+  route and cover driving time only, not stops.
+- _Fixed margins (±10%)_ would be simpler, but couldn't say what the doubt comes from.
+- _The range knows nothing about the road._ On 1,000 simulated trips it wasn't fitted on, 80.6%
+  arrive inside it, against an aim of 80%. That shows it's consistent, **not** that it's right on
+  real roads.
+- _Surprises make it miss late more than early_ (12% against 7% in the simulation), because the
+  simulation has incidents the model isn't told about.
+- _Waiting for a stop to open is taken as fixed,_ though arriving late would shorten it.
+- _The deadline is a word, not a percentage,_ since the model isn't that precise.
+- _The planner isn't told the range,_ so it can't quote it; the card shows it.

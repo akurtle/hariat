@@ -184,3 +184,17 @@ describe("grounding: text from place listings", () => {
     expect(checkGrounding("15 minutes", ev).ungrounded).toEqual([]);
   });
 });
+
+describe("timestamps in structured data", () => {
+  it("aren't read as clock times: 13:04:05 isn't five past four", () => {
+    const ev = emptyEvidence();
+    // The arrival range on a proposal. Its minutes and seconds once vouched for made-up times.
+    addData(
+      ev,
+      { eta: { p10: "2026-12-27T13:04:05.000Z", stops: [{ p50: "2026-12-27T13:44:10.123Z" }] } },
+      -210,
+    );
+    expect(ev).toEqual(emptyEvidence());
+    expect(checkGrounding("It's a 40 minute drive.", ev).ungrounded).toHaveLength(1);
+  });
+});

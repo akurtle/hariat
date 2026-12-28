@@ -65,6 +65,6 @@ export const proposalOptions = (p: TripProposal) => routeOptions(p.route, p.alte
 export function chosenOf(p: TripProposal, selected: number) {
   const alt = selected > 0 ? p.alternatives?.[selected - 1] : undefined;
   return alt
-    ? { route: alt.route, avoidChecks: alt.avoidChecks, solution: alt.solution }
-    : { route: p.route, avoidChecks: p.avoidChecks, solution: p.solution };
+    ? { route: alt.route, avoidChecks: alt.avoidChecks, solution: alt.solution, eta: alt.eta }
+    : { route: p.route, avoidChecks: p.avoidChecks, solution: p.solution, eta: p.eta };
 }

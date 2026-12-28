@@ -44,6 +44,8 @@ export interface SavedTrip {
   via: ViaPoint[];
   /** The route as it was when the trip was confirmed (live traffic then). */
   planned: { distanceMeters: number; durationSeconds: number; dwellMinutes: number };
+  /** Arrive by (ISO), if the traveller gave a time. */
+  deadlineAt: string | null;
   createdAt: string;
   completedAt: string | null;
   /** When the trip is deleted by itself. Starting or finishing it moves the date. */

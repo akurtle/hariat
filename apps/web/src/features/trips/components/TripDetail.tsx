@@ -1,6 +1,7 @@
 import { TRAVEL_MODE_LABELS } from "@hariat/shared";
 import { useState } from "react";
 import { pinLetter, stopColor } from "@/features/places/pins";
+import { EtaRange } from "@/features/eta/EtaRange";
 import { formatDistance, formatDuration } from "@/lib/format";
 import { googleMapsUrl } from "../googleMaps";
 import type { TripsState } from "../useTrips";
@@ -91,6 +92,7 @@ export function TripDetail({
               </>
             )}
           </p>
+          <EtaRange eta={trips.eta} legEnds={trip.stops.slice(1).map((s) => s.name)} />
           {routeError && (
             <p className="notice">{routeError} Showing the times from when you saved it.</p>
           )}

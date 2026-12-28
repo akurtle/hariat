@@ -1,0 +1,45 @@
+/* The arrival range */
+
+.eta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--slate);
+  font-size: 13.5px;
+}
+
+.eta p {
+  margin: 0;
+}
+
+.eta__range strong {
+  color: var(--ink);
+}
+
+.eta__confidence {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--wash);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.eta__confidence--high {
+  background: var(--teal-wash);
+}
+
+.eta__confidence--low,
+.eta__deadline--unlikely {
+  color: var(--raspberry-ink);
+}
+
+.eta__deadline {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.eta__model {
+  font-size: 12px;
+}

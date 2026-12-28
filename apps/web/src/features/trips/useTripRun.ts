@@ -1,8 +1,10 @@
-import type { LatLng, Route, SavedTrip } from "@hariat/shared";
-import { useEffect, useRef, useState } from "react";
+import type { EtaForecast, LatLng, Route, SavedTrip } from "@hariat/shared";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { config } from "@/config/env";
 import { fetchRoute } from "@/features/directions/api";
 import { checkOffRoute, startOffRoute, type OffRouteState } from "./offRoute";
+import { addRefresh, progressOf, startPace, type Pace } from "./pace";
+import { tripEta } from "./useTrips";
 import { skippedVia, viaAhead } from "./via";
 import {
   advance,
@@ -20,6 +22,8 @@ export interface TripRun {
   finished: boolean;
   /** Route from where you are now through the stops still ahead (live traffic). */
   route: Route | null;
+  /** When you'll likely arrive, from here, given the drive so far. */
+  eta: EtaForecast | null;
   routeError: string | null;
   /** Off the route line, and a new route from here is on its way. */
   offRoute: boolean;
@@ -67,6 +71,7 @@ export function useTripRun(
   const [state, setState] = useState<RunState>(() => idle(null, null));
   const [route, setRoute] = useState<Route | null>(null);
   const [routeError, setRouteError] = useState<string | null>(null);
+  const [pace, setPace] = useState<Pace>(startPace);
 
   // Adjust state while rendering (React's pattern for state that follows props):
   // a new run starts from the origin with no route yet; a new position may tick off
@@ -75,6 +80,7 @@ export function useTripRun(
     setState(idle(key, key && trip ? trip.stops.length : null));
     setRoute(null);
     setRouteError(null);
+    setPace(startPace());
   } else if (state.progress && trip && position && position !== state.checked) {
     const offRoute = checkOffRoute(
       state.offRoute,
@@ -145,6 +151,8 @@ export function useTripRun(
           if (cancelled) return;
           setRoute(r);
           setRouteError(null);
+          const toNextSeconds = r.legs[0]?.durationSeconds ?? 0;
+          setPace((p) => addRefresh(p, { next, toNextSeconds, at: Date.now(), here }));
         })
         .catch((err: unknown) => {
           if (!cancelled) setRouteError(err instanceof Error ? err.message : "Routing failed.");
@@ -165,11 +173,19 @@ export function useTripRun(
     };
   }, [next, hasPosition, stops, mode, avoid, via, detours]);
 
+  const eta = useMemo(() => {
+    if (!trip || !route || next === null || !pace.last) return null;
+    return tripEta(trip, route, next - 1, pace.last.at, progressOf(pace, route.durationSeconds));
+  }, [trip, route, next, pace]);
+
   return {
     progress,
     next,
     finished: progress ? isFinished(progress) : false,
     route: next === null ? null : route,
+    // Not while the route is still the one to the stop just reached.
+    eta:
+      route && trip && next !== null && route.legs.length === trip.stops.length - next ? eta : null,
     routeError,
     // Shown until the new route is in (a different path than the one judged off).
     offRoute:

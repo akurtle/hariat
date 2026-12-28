@@ -1,9 +1,5 @@
 import type { ConstraintCheck, OpeningStatus, TripSolution } from "@hariat/shared";
 
-/** "4:52 PM" on this device's clock: the planner read times with the same offset. */
-export const clockTime = (iso: string) =>
-  new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).toLowerCase();
-
 export const OPENING_LABEL: Record<OpeningStatus, string | null> = {
   open: "open",
   opens_later: null, // shown as the wait
