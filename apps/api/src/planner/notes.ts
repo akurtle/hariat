@@ -1,5 +1,5 @@
 /**
- * The traveller's own notes in the planner (capability H, DECISIONS 57). Code looks them up for
+ * The traveller's own notes in the planner (capability H, DECISIONS 17). Code looks them up for
  * the places a search returned and gives each an id for the conversation ("n1"). The model
  * cites the id; code checks it was really sent, and draws the citation from the note itself.
  */

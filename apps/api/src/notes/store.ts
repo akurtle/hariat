@@ -8,7 +8,7 @@ import { and, count, desc, eq, inArray } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { placeNotes } from "../db/schema";
 
-/** One user's notes about places (DECISIONS 57). Postgres in the app; a fake in tests. */
+/** One user's notes about places (DECISIONS 17). Postgres in the app; a fake in tests. */
 export interface PlaceNoteStore {
   /** Newest first. */
   list(): Promise<PlaceNote[]>;

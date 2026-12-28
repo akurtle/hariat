@@ -13,7 +13,7 @@ import { BUFFER_M, isAt, lengthOf, meetsAt, sampled } from "./geometry";
 import type { ActiveDisruption, DisruptionStore } from "./store";
 
 /**
- * Watches the rest of a running trip (capability F, DECISIONS 51). All of it is code: no
+ * Watches the rest of a running trip (capability F, DECISIONS 13). All of it is code: no
  * model decides what's a disruption, which way round to offer, or what the card says.
  */
 

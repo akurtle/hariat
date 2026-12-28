@@ -3,7 +3,7 @@ import { useAuthState } from "../useAuth";
 import { SignInForm } from "./SignInForm";
 
 /** The account: sign in, or sign out and delete it. */
-export function AccountView({ onClose }: { onClose: () => void }) {
+export function AccountView({ onDone }: { onDone: () => void }) {
   const auth = useAuthState();
   const { user } = auth;
   const [deleting, setDeleting] = useState(false);
@@ -27,17 +27,30 @@ export function AccountView({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="account">
-      <button type="button" className="link-button account__back" onClick={onClose}>
-        ← Back
-      </button>
       {user?.demo && (
         <p className="notice">
           You're using the shared demo account: anyone using this server sees the same trips and
           preferences. Sign in to have your own.
         </p>
       )}
-      {!user || user.demo ? (
-        <SignInForm title="Sign in" onDone={onClose} />
+      {user?.guest && (
+        <>
+          <p className="notice">
+            You're a guest. Your trips and preferences are deleted within about a day. Create an
+            account to keep them; signing in to one you already have leaves them behind.
+          </p>
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={busy}
+            onClick={() => void run(auth.signOut)}
+          >
+            Leave and delete everything
+          </button>
+        </>
+      )}
+      {!user || user.demo || user.guest ? (
+        <SignInForm title="Sign in" onDone={onDone} />
       ) : (
         <>
           <h2 className="sign-in__title">Your account</h2>

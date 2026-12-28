@@ -6,7 +6,7 @@ import {
 } from "@hariat/shared";
 
 /**
- * Saved preferences in the planner (capability D, DECISIONS 40).
+ * Saved preferences in the planner (capability D, DECISIONS 17).
  *
  * The model reads them with each message and writes them into the plan, because only it can
  * tell when the traveller overrides one ("take the highway this time"). Code then checks the

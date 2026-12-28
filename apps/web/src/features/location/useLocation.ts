@@ -1,7 +1,13 @@
 import type { LatLng } from "@hariat/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { config } from "@/config/env";
-import { LocationError, locationErrorMessage, requestPosition, watchPosition } from "./geolocate";
+import {
+  LocationError,
+  locationErrorMessage,
+  requestPosition,
+  watchPosition,
+  type LocationErrorKind,
+} from "./geolocate";
 
 export type LocationStatus = "idle" | "locating" | "located" | "error";
 
@@ -16,10 +22,14 @@ export interface LocationState {
   accuracyM: number | null;
   /** A message to show, if any (errors). */
   message: string | null;
+  /** What's wrong, for as long as it is (the message clears itself). */
+  problem: LocationErrorKind | null;
   /** Asks for the position; resolves with it, or null if it couldn't be found. */
   locate: () => Promise<LatLng | null>;
   /** Keeps the position updated (trip mode) until stopWatching is called. */
   watch: () => void;
+  /** Starts watching afresh, after a problem. */
+  rewatch: () => void;
   stopWatching: () => void;
   watching: boolean;
   dismiss: () => void;
@@ -30,6 +40,7 @@ export function useLocation(): LocationState {
   const [position, setPosition] = useState<LatLng | null>(null);
   const [accuracyM, setAccuracyM] = useState<number | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [problem, setProblem] = useState<LocationErrorKind | null>(null);
 
   const locate = useCallback(() => {
     setStatus("locating");
@@ -38,6 +49,7 @@ export function useLocation(): LocationState {
       .then((p) => {
         setPosition(p);
         setAccuracyM(null);
+        setProblem(null);
         setStatus("located");
         return p;
       })
@@ -63,22 +75,30 @@ export function useLocation(): LocationState {
     if (stopRef.current) return;
     setStatus("locating");
     setMessage(null);
+    setProblem(null);
     setWatching(true);
     stopRef.current = watchPosition(
       (p, accuracy) => {
         setPosition(p);
         setAccuracyM(accuracy);
+        setProblem(null);
         setStatus("located");
       },
       (err) => {
         setStatus("error");
         setMessage(err.message);
+        setProblem(err.kind);
         // Denied or unsupported won't fix itself; a timeout may, so keep watching.
         if (err.kind === "denied" || err.kind === "unsupported") stopWatching();
       },
       { ...config.location, maxAgeMs: config.location.watchMaxAgeMs },
     );
   }, [stopWatching]);
+
+  const rewatch = useCallback(() => {
+    stopWatching();
+    watch();
+  }, [stopWatching, watch]);
 
   // Never leave a watch running after the app goes away.
   useEffect(() => () => stopRef.current?.(), []);
@@ -92,5 +112,17 @@ export function useLocation(): LocationState {
     return () => clearTimeout(t);
   }, [message]);
 
-  return { status, position, accuracyM, message, locate, watch, stopWatching, watching, dismiss };
+  return {
+    status,
+    position,
+    accuracyM,
+    message,
+    problem,
+    locate,
+    watch,
+    rewatch,
+    stopWatching,
+    watching,
+    dismiss,
+  };
 }

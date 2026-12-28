@@ -199,6 +199,8 @@ export interface PlannerDeps {
 export interface TurnOptions {
   /** Who is asking, from their session cookie. Undefined for a guest. */
   userId?: string;
+  /** Whether that user is a temporary guest account. */
+  guest?: boolean;
   /** The caller's address: how a guest's daily token budget is counted. */
   ip?: string;
   /** Called as each model or tool call starts and finishes. Must not throw. */

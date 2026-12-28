@@ -157,7 +157,10 @@ function Arrow({ step, actors }: { step: FlowStep; actors: string[] }) {
       step.from === step.to ? labelOf(step.from) : `${labelOf(step.from)} → ${labelOf(step.to)}`;
     return (
       <span className="seq__track" aria-label={inside}>
-        <span className="seq__self" style={{ left: `${col(a)}%` }}>
+        <span
+          className={`seq__self${a === 0 ? " seq__self--first" : ""}`}
+          style={a === 0 ? undefined : { left: `${col(a)}%` }}
+        >
           {inside}
         </span>
       </span>

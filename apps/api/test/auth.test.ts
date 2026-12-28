@@ -201,6 +201,59 @@ describe("who a request acts for", () => {
     expect(confirm.mock.calls[0]![2]).toBe(userId);
   });
 
+  describe("continuing as a guest", () => {
+    const asGuest = async (app: App) => {
+      const agent = request.agent(app);
+      const res = await agent.post("/api/auth/guest");
+      expect(res.status).toBe(201);
+      expect(res.body.user).toMatchObject({ demo: false, guest: true });
+      // Ends with the browser.
+      expect(String(res.headers["set-cookie"])).not.toMatch(/Max-Age|Expires/i);
+      return agent;
+    };
+    const saved = async (agent: { get: (url: string) => request.Test }) =>
+      (await agent.get("/api/preferences")).body.preferences;
+
+    it("saves without an email, for that browser only, and once", async () => {
+      const { app } = setup();
+      const [one, two] = [await asGuest(app), await asGuest(app)];
+      expect((await one.put("/api/preferences/avoid_tolls").send({ value: true })).status).toBe(
+        200,
+      );
+      expect(await saved(one)).toHaveLength(1);
+      expect(await saved(two)).toEqual([]);
+      // Pressing it again carries on as the same guest.
+      expect((await one.post("/api/auth/guest")).status).toBe(200);
+      expect(await saved(one)).toHaveLength(1);
+    });
+
+    it("lasts a day at most, and leaving ends it", async () => {
+      const { app, later } = setup({}, 7 * 86_400_000);
+      const [one, two] = [await asGuest(app), await asGuest(app)];
+      await one.post("/api/auth/signout");
+      expect((await one.get("/api/auth/me")).body.user).toBeNull();
+      expect((await two.get("/api/auth/me")).body.user.guest).toBe(true);
+      later(86_400_001);
+      expect((await two.get("/api/auth/me")).body.user).toBeNull();
+    });
+
+    it("becomes the account they create, with what they saved", async () => {
+      const { app } = setup();
+      const guest = await asGuest(app);
+      await guest.put("/api/preferences/avoid_tolls").send({ value: true });
+      await browser(app, "taken@example.com");
+      const signUp = (email: string) =>
+        guest.post("/api/auth/signup").send({ email, password: PASSWORD });
+      expect((await signUp("taken@example.com")).status).toBe(409);
+      expect((await signUp("me@guest.hariat.local")).status).toBe(409);
+      expect((await signUp("ada@example.com")).body.user).toEqual({
+        email: "ada@example.com",
+        demo: false,
+      });
+      expect(await saved(guest)).toHaveLength(1);
+    });
+  });
+
   it("is the shared demo account when that's switched on, unless signed in", async () => {
     const demoUser = async () => ({ id: "demo", email: "demo@hariat.local", demo: true });
     const { app } = setup({ demoUser });
@@ -212,6 +265,8 @@ describe("who a request acts for", () => {
     await guest.put("/api/preferences/avoid_tolls").send({ value: true });
     const ada = await browser(app, "ada@example.com");
     expect((await ada.get("/api/preferences")).body.preferences).toEqual([]);
+    // A page that still offers it: they carry on as the demo account.
+    expect((await guest.post("/api/auth/guest")).body.user.demo).toBe(true);
     // Nobody can delete the shared account.
     expect((await guest.delete("/api/auth/account").send({ password: "!" })).status).toBe(401);
   });

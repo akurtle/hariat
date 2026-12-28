@@ -90,7 +90,7 @@ export interface SolveInput {
   maxOptions?: number;
 }
 
-/** Soft-constraint costs, in minutes of travel they're worth. See DECISIONS.md 26. */
+/** Soft-constraint costs, in minutes of travel they're worth. See DECISIONS.md 4. */
 export const PENALTY = {
   latePerMinute: 3,
   detourPerMinute: 2,

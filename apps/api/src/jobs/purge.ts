@@ -1,4 +1,5 @@
-import { and, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, like, lt, sql } from "drizzle-orm";
+import { GUEST_EMAIL_DOMAIN, GUEST_MS } from "../auth/service";
 import type { Db } from "../db/client";
 import {
   agentTraces,
@@ -7,6 +8,7 @@ import {
   disruptions,
   idempotencyKeys,
   trips,
+  users,
 } from "../db/schema";
 
 /** How long each kind of row is kept. Trips carry their own date (`purge_after`). */
@@ -25,6 +27,8 @@ export interface PurgeResult {
   idempotencyKeys: number;
   /** Sign-ins past their date. They stopped working then; this only tidies up. */
   signIns: number;
+  /** Guests whose day is over, with everything they saved. */
+  guests: number;
 }
 
 const DAY_MS = 86_400_000;
@@ -62,7 +66,7 @@ export async function purgeExpired(
         id: trips.id,
         userId: trips.userId,
       });
-      // So does the recorded confirmation, which copies the stops' names (DECISIONS 30).
+      // So does the recorded confirmation, which copies the stops' names (DECISIONS 6).
       for (const t of gone) {
         await tx
           .delete(idempotencyKeys)
@@ -106,6 +110,17 @@ export async function purgeExpired(
     .where(lt(authSessions.expiresAt, now))
     .returning({ id: authSessions.id });
 
+  // What they own goes too (ON DELETE CASCADE).
+  const guests = await db
+    .delete(users)
+    .where(
+      and(
+        like(users.email, `%${GUEST_EMAIL_DOMAIN}`),
+        lt(users.createdAt, new Date(now.getTime() - GUEST_MS)),
+      ),
+    )
+    .returning({ id: users.id });
+
   // Only today's count matters; a day's margin costs nothing.
   await db.delete(aiUsage).where(lt(aiUsage.day, before(2).toISOString().slice(0, 10)));
 
@@ -117,6 +132,7 @@ export async function purgeExpired(
     traces,
     idempotencyKeys: keys.length,
     signIns: signIns.length,
+    guests: guests.length,
   };
 }
 

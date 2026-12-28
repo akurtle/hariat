@@ -288,7 +288,7 @@ export const preferences = pgTable(
   ],
 );
 
-/** The traveller's own notes about places, one per place (capability H, DECISIONS 57). */
+/** The traveller's own notes about places, one per place (capability H, DECISIONS 17). */
 export const placeNotes = pgTable(
   "place_notes",
   {

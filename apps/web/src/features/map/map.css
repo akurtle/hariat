@@ -77,9 +77,16 @@
   overflow: hidden;
 }
 
+/* Below the top bar. */
 .maplibregl-ctrl-top-right {
-  top: 6px;
+  top: 58px;
   right: 6px;
+}
+
+/* Phones only: the map credit. Also below the bar, and clear of the locate button. */
+.maplibregl-ctrl-top-left {
+  top: 58px;
+  max-width: calc(100% - 64px);
 }
 
 /* A route's label on the map: "+4 min · more traffic". Tapping it chooses that route. */

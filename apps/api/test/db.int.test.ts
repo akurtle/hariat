@@ -1096,6 +1096,33 @@ describe.skipIf(!url)("database schema (as hariat_app)", () => {
     expect(left).toEqual([]);
   });
 
+  it("makes guests, turns one into an account, and deletes the rest after a day", async () => {
+    const auth = createAuth(createDbAuthStore(database.db), { sessionMs: 60_000 });
+    const [left, stays, joins] = [await auth.guest(), await auth.guest(), await auth.guest()];
+    createdUsers.push(left.user.id, stays.user.id, joins.user.id);
+    const email = `test+${randomUUID()}@example.com`;
+    const up = (await auth.signUp(email, "correct horse battery", joins.token))!;
+    expect(up.user).toEqual({ id: joins.user.id, email });
+    expect(await auth.userOf(joins.token)).toBeUndefined();
+    expect(await auth.userOf(up.token)).toEqual({ id: joins.user.id, email });
+
+    const exists = async (id: string) =>
+      (await database.db.select().from(users).where(eq(users.id, id))).length === 1;
+    await auth.signOut(left.token);
+    expect(await exists(left.user.id)).toBe(false);
+
+    const dayOld = new Date(Date.now() - 25 * 60 * 60_000);
+    for (const id of [stays.user.id, joins.user.id]) {
+      await database.db.update(users).set({ createdAt: dayOld }).where(eq(users.id, id));
+    }
+    const fresh = await auth.guest();
+    createdUsers.push(fresh.user.id);
+    await purgeExpired(database.db, { traceDays: 14, idempotencyDays: 2 });
+    expect(await exists(stays.user.id)).toBe(false);
+    expect(await exists(joins.user.id)).toBe(true);
+    expect(await exists(fresh.user.id)).toBe(true);
+  });
+
   it("adds up a user's tokens per day, and purges old days", async () => {
     const userId = await newUser();
     const usage = createDbUsageStore(database.db);

@@ -3,7 +3,7 @@ import { SERVER, TRIP } from "../data";
 import { simulateTripMode, type RerouteWhy } from "../tripTimeline";
 
 /** What the server does without being asked, and when. */
-const HOUSEKEEPING: { when: string; what: string; detail: string; missing?: boolean }[] = [
+const HOUSEKEEPING: { when: string; what: string; detail: string }[] = [
   {
     when: "At start-up",
     what: "Settings, database pool, warm-up",
@@ -43,10 +43,9 @@ const HOUSEKEEPING: { when: string; what: string; detail: string; missing?: bool
     detail: "Straight from OpenFreeMap, not through the API. The typeface comes from Google Fonts.",
   },
   {
-    when: "Not built yet",
+    when: `At start-up, then every ${SERVER.purgeH} h`,
     what: "Clearing out old rows",
-    detail: "agent_traces and idempotency_keys have no purge job yet.",
-    missing: true,
+    detail: `Trips go 90 days after their last use, traces after ${SERVER.traceDays} days, idempotency keys after ${SERVER.keyDays}.`,
   },
 ];
 
@@ -92,14 +91,14 @@ export function Background() {
       <header className="bg__head">
         <h2 id="bg-title">Running in the background</h2>
         <p>
-          Work nobody clicks for: the server's housekeeping on the left, and trip mode on the right,
-          where the browser, the API and Google work side by side while you drive.
+          Work nobody clicks for: first the server's housekeeping, then trip mode, where the
+          browser, the API and Google work side by side while you drive.
         </p>
       </header>
       <div className="bg__grid">
         <ul className="chores">
           {HOUSEKEEPING.map((h) => (
-            <li key={h.what} className={`chore${h.missing ? " chore--missing" : ""}`}>
+            <li key={h.what} className="chore">
               <span className="chore__when">{h.when}</span>
               <strong className="chore__what">{h.what}</strong>
               <span className="chore__detail">{h.detail}</span>

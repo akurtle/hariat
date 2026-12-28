@@ -32,6 +32,10 @@
   font-size: 13px;
 }
 
+.sign-in__hint--guest {
+  margin: 0 0 10px;
+}
+
 .sign-in__actions {
   display: flex;
   align-items: center;
@@ -52,10 +56,6 @@
   overflow-y: auto;
 }
 
-.account__back {
-  align-self: flex-start;
-}
-
 .account__email,
 .account__warning {
   margin: 0;
@@ -68,23 +68,36 @@
   color: var(--raspberry-ink);
 }
 
-.panel__links {
-  display: flex;
-  align-items: center;
-  gap: 14px;
+/* The account, opened from the top bar */
+
+.account-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(340px, calc(100vw - 32px));
+  max-height: calc(100dvh - 82px);
+  overflow-y: auto;
+  background: var(--fog);
+  border: 1px solid color-mix(in srgb, var(--paper) 70%, transparent);
+  border-radius: 18px;
+  box-shadow: var(--shadow);
 }
 
-.panel__account {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--slate);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
+.account-menu .account {
+  padding: 18px;
 }
 
-.panel__account:hover {
-  color: var(--ink);
-  text-decoration: underline;
+.account-menu__chevron {
+  width: 10px;
+  height: 6px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.15s;
+}
+
+[aria-expanded="true"] > .account-menu__chevron {
+  transform: rotate(180deg);
 }

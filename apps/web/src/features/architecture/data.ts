@@ -19,6 +19,9 @@ export const SERVER = {
   routesPerMin: SERVER_DEFAULTS.ROUTE_RATE_LIMIT,
   tripCallsPerMin: SERVER_DEFAULTS.TRIPS_RATE_LIMIT,
   duplicateM: SERVER_DEFAULTS.DUPLICATE_RADIUS_M,
+  purgeH: SERVER_DEFAULTS.PURGE_INTERVAL_MS / 3_600_000,
+  traceDays: SERVER_DEFAULTS.TRACE_RETENTION_DAYS,
+  keyDays: SERVER_DEFAULTS.IDEMPOTENCY_RETENTION_DAYS,
 };
 export const TRIP = {
   arriveM: config.trips.arriveRadiusM,
@@ -120,7 +123,7 @@ export const ACTORS: { id: ActorId; label: string }[] = [
   { id: "api", label: "API" },
   { id: "claude", label: "Claude" },
   { id: "google", label: "Google" },
-  { id: "osm", label: "OpenStreetMap" },
+  { id: "osm", label: "OSM" },
   { id: "postgres", label: "Postgres" },
 ];
 
@@ -152,7 +155,7 @@ export const NODES: ArchNode[] = [
     ...B,
     y: 168,
     h: 228,
-    what: "The panel over the map. Ask streams planner turns and shows proposal cards; Messages can be spoken: the browser turns speech into text and reads answers out. Directions is the form that works without AI; Trips lists saved trips. Every call goes to /api on the same origin (Vite proxies it in development).",
+    what: "The panel over the map. Ask streams planner turns and shows proposal cards. Messages can be spoken: the browser turns speech into text and reads answers out. Directions is the form that works without AI; Trips lists saved trips. Every call goes to /api on the same origin (Vite proxies it in development).",
     where: [
       "apps/web/src/app/App.tsx",
       "apps/web/src/features/chat",
@@ -252,7 +255,7 @@ export const NODES: ArchNode[] = [
   {
     id: "check",
     label: "Reply check",
-    sub: "numbers come from tools",
+    sub: "numbers from tools",
     lane: "api",
     actor: "api",
     parent: "planner",
@@ -293,7 +296,7 @@ export const NODES: ArchNode[] = [
   },
   {
     id: "tools",
-    label: "8 tools",
+    label: "9 tools",
     sub: "allow-listed, refs only",
     lane: "api",
     actor: "api",
@@ -380,7 +383,7 @@ export const NODES: ArchNode[] = [
     actor: "claude",
     ...OUT,
     y: 168,
-    what: "Claude Opus 5.5 with 8 strict tool definitions. It sees place names, addresses and refs, never coordinates, and its output is treated as untrusted. Off (scripted) unless MODEL_PROVIDER=anthropic. MODEL_PROVIDER=ollama runs the same loop on a local Ollama model instead, through an adapter, without strict tools or caching.",
+    what: "Claude Opus 5.5 with 9 tool definitions (draft_plan's is strict). It sees place names, addresses and refs, never coordinates, and its output is treated as untrusted. Off (scripted) unless MODEL_PROVIDER=anthropic. MODEL_PROVIDER=ollama runs the same loop on a local Ollama model instead, through an adapter, without strict tools or caching.",
     where: ["apps/api/src/planner/model.ts", "apps/api/src/planner/prompt.ts"],
   },
   {
@@ -439,7 +442,7 @@ export const NODES: ArchNode[] = [
     y: 622,
     w: 216,
     h: 190,
-    what: "Accounts (users, auth_sessions), saved trips (trips, trip_stops, trip_revisions), preferences, place_notes, idempotency_keys and agent_traces. The API connects as hariat_app, which can change rows but not the schema; migrations run as a separate role. The API deletes trips 90 days after their last use, traces after 14 days. 15 tables, some for later features (eval runs).",
+    what: `Accounts (users, auth_sessions), saved trips (trips, trip_stops, trip_revisions), preferences, place_notes, idempotency_keys and agent_traces. The API connects as hariat_app, which can change rows but not the schema; migrations run as a separate role. The API deletes trips 90 days after their last use, traces after ${SERVER.traceDays} days. 15 tables, some for later features.`,
     where: ["apps/api/src/db/schema.ts", "apps/api/drizzle", "db/init"],
   },
 ];
@@ -552,7 +555,7 @@ export const FLOWS: Flow[] = [
       {
         from: "loop",
         to: "claude",
-        text: "Prompt, conversation and 8 tool definitions",
+        text: "Prompt, conversation and 9 tool definitions",
         detail:
           "The shared system prompt and tool list are cached (and were warmed at start-up), so turns are faster and cheaper.",
       },
@@ -655,7 +658,7 @@ export const FLOWS: Flow[] = [
         to: "db",
         text: "Trip, stops, revision and recorded answer: one transaction",
         detail:
-          "Positions are rounded to 3 decimals before they're stored. The trip belongs to the signed-in user; a guest is asked to sign in first.",
+          "Positions are rounded to 3 decimals before they're stored. The trip belongs to the signed-in user; anyone else is asked to sign in or continue as a guest first.",
       },
       { from: "confirm", to: "ui", text: "{ tripId }: the card becomes a saved trip" },
     ],
@@ -770,6 +773,13 @@ export const FLOWS: Flow[] = [
         to: "db",
         text: "Open the pool as hariat_app",
         detail: "That role can change rows but not the schema.",
+      },
+      {
+        from: "boot",
+        to: "db",
+        text: "Delete rows past their date",
+        detail: `Now and every ${SERVER.purgeH} h: trips 90 days after their last use, traces after ${SERVER.traceDays} days, idempotency keys after ${SERVER.keyDays}. A failure only logs.`,
+        async: true,
       },
       { from: "boot", to: "warm", text: "Start the warm-up, without waiting for it" },
       {

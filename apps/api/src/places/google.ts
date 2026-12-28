@@ -47,7 +47,7 @@ export const PLACES_FIELD_MASK = [
   "places.currentOpeningHours",
   // A Pro field; opening hours already bill the request as Enterprise, so no extra cost.
   "places.accessibilityOptions",
-  // Enterprise fields, the same tier as opening hours (DECISIONS 37).
+  // Enterprise fields, the same tier as opening hours (DECISIONS 4).
   "places.priceLevel",
   "places.priceRange",
 ].join(",");

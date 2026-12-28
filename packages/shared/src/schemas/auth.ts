@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-/** Sign-in with an email and a password (DECISIONS 48). */
+/** Sign-in with an email and a password (DECISIONS 16). */
 export const AUTH_LIMITS = {
   bodyMaxBytes: 2048,
   emailMaxChars: 254,
@@ -45,9 +45,11 @@ export interface Account {
   email: string;
   /** The shared demo account (DEMO_USER=on): nobody signed in, everyone shares it. */
   demo: boolean;
+  /** A temporary account with no email of its own ("Continue as guest"). */
+  guest?: boolean;
 }
 
 export interface AccountResponse {
-  /** Null for a guest. */
+  /** Null when nobody is signed in, not even as a guest. */
   user: Account | null;
 }

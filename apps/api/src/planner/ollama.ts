@@ -10,7 +10,7 @@ import type { ModelRequest, PlannerModel } from "./model";
  * Ollama doesn't have is dropped: prompt caching, effort, refusal fallbacks and strict tool
  * grammars. Without strict tools the model's arguments aren't constrained, so every call
  * relies on the server-side argument validation that already runs on each tool call.
- * See DECISIONS 39.
+ * See DECISIONS 10.
  */
 
 export interface OllamaModelOptions {
@@ -94,7 +94,7 @@ const UNREADABLE_CALL = /expected element type|XML syntax error|tool call/i;
 /**
  * Sent with the one retry after an unreadable tool call. It names the slip seen on qwen3.5:9b
  * ("=draft_plan>" for "<function=draft_plan>"); the same request without it, or with a vaguer
- * note, mostly fails the same way again (DECISIONS 58).
+ * note, mostly fails the same way again (DECISIONS 10).
  */
 export const BAD_TOOL_CALL_NOTE =
   "[Your last tool call could not be read, so nothing ran: its opening tag was incomplete. " +

@@ -67,7 +67,7 @@ const geocode = createGeocoder({
   limit: config.RESULTS_PER_SEARCH,
 });
 
-// Asked for alternatives, the router compares them with the recommended route (DECISIONS 43).
+// Asked for alternatives, the router compares them with the recommended route (DECISIONS 9).
 const googleRouter =
   config.ROUTING_PROVIDER === "google"
     ? createGoogleRouter({

@@ -445,7 +445,7 @@ function lookupSlot(ctx: ToolContext, id: string): { plan: SessionPlan; slot: Dr
 /**
  * The extra place data a search for this slot needs: fuel types for a fuel stop when
  * the plan names a fuel, EV plugs for a charging stop when it names a plug. Google bills
- * these at its top tier, so other searches don't ask (DECISIONS 36).
+ * these at its top tier, so other searches don't ask (DECISIONS 4).
  */
 function extrasFor(plan: SessionPlan, slot: DraftSlot): SearchOptions["extras"] {
   const c = plan.draft.constraints;
@@ -500,7 +500,7 @@ const draftPlan: ToolSpec<TripDraft> = {
       "order (origin, any stops, destination) and the travel mode. The server checks the plan; " +
       "every search must name the slot it fills, and the route and proposal must match the plan " +
       "slot for slot. Call it again to revise the plan when the trip changes.",
-    // The only strict tool: all nine together are more than the API will compile (DECISIONS 59).
+    // The only strict tool: all nine together are more than the API will compile (DECISIONS 3).
     strict: true,
     input_schema: {
       type: "object",
@@ -831,7 +831,7 @@ const searchNearby: ToolSpec<{
         },
       },
       // Required, not optional: every optional property makes the strict tools' grammar
-      // costlier, and that showed up as about 0.8 s on every model call (DECISIONS 32).
+      // costlier, and that showed up as about 0.8 s on every model call (DECISIONS 7).
       required: ["slot", "query", "on_the_way"],
       additionalProperties: false,
     },

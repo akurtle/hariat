@@ -1,6 +1,6 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Brand } from "@/components/Brand";
-import { EDGES, FLOWS, LANES, nodeById } from "./data";
+import { EDGES, FLOWS, LANES, VIEW, nodeById } from "./data";
 import { edgesOf, routeStep, ticksOf } from "./layout";
 import { Background } from "./components/Background";
 import { FlowPanel } from "./components/FlowPanel";
@@ -55,6 +55,19 @@ export function ArchitecturePage() {
 
   const highlight = selected ? selectionHighlight(selected) : flowHighlight(ticks, tick);
 
+  // On a phone the map is wider than its card: scroll it sideways to the parts in play.
+  const mapRef = useRef<HTMLDivElement>(null);
+  const [left, right] = spanOf(highlight.active);
+  useEffect(() => {
+    const card = mapRef.current;
+    if (!card || card.scrollWidth <= card.clientWidth) return;
+    const middle = ((left + right) / 2 / VIEW.w) * card.scrollWidth;
+    card.scrollTo({
+      left: middle - card.clientWidth / 2,
+      behavior: reducedMotion ? "auto" : "smooth",
+    });
+  }, [left, right, reducedMotion]);
+
   return (
     <div className="arch">
       <header className="arch__bar">
@@ -72,8 +85,8 @@ export function ArchitecturePage() {
           <h1>How Hariat works</h1>
           <p>
             Every box is a part of the running app and every line is a real call. Pick a flow to
-            watch it move through the system one step at a time, with the step list beside the map.
-            Click any box to see what it does and what it talks to.
+            watch it move through the system one step at a time. Select any box to see what it does
+            and what it talks to.
           </p>
           <ul className="legend" aria-label="Key">
             <li>
@@ -95,7 +108,7 @@ export function ArchitecturePage() {
 
         <div className="arch__main">
           <div className="arch__mapcol">
-            <div className="arch__map">
+            <div className="arch__map" ref={mapRef}>
               <SystemMap
                 highlight={highlight}
                 selected={selected}
@@ -130,6 +143,12 @@ export function ArchitecturePage() {
       </main>
     </div>
   );
+}
+
+/** The left and right edges of a set of parts, in map units. */
+function spanOf(ids: Set<string>): [number, number] {
+  const nodes = [...ids].map((id) => nodeById.get(id)!);
+  return [Math.min(...nodes.map((n) => n.x)), Math.max(...nodes.map((n) => n.x + n.w))];
 }
 
 function flowHighlight(ticks: ReturnType<typeof ticksOf>, tick: number): MapHighlight {
@@ -190,7 +209,7 @@ function NodeDetail({
   if (!node) {
     return (
       <div className="detail detail--empty">
-        Click any box on the map to see what it does, where it lives in the code, and what it's
+        Select any box on the map to see what it does, where it lives in the code, and what it's
         connected to.
       </div>
     );

@@ -70,7 +70,7 @@ export interface WarmUpResult {
  * Sends the planner's system prompt and tools with max_tokens 0: nothing is generated, but
  * the API compiles the strict tools' grammar and writes the prompt cache. Without it the first
  * real request after a start (or after the tools change) waits for both, which measured about
- * 8 s on top of a normal call and pushed it past the 10 s budget. See DECISIONS 29.
+ * 8 s on top of a normal call and pushed it past the 10 s budget. See DECISIONS 7.
  */
 export async function warmUpModel(
   opts: AnthropicModelOptions,

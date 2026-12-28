@@ -11,6 +11,7 @@ import { watchRoute } from "./api";
 import { addDelays, stillAhead, type Delays, type ShownAlert } from "./disruptions";
 import { checkOffRoute, startOffRoute, type OffRouteState } from "./offRoute";
 import { addRefresh, progressOf, startPace, type Pace } from "./pace";
+import { remainingFrom, type Remaining } from "./remaining";
 import { tripEta } from "./useTrips";
 import { skippedVia, viaAhead } from "./via";
 import {
@@ -29,6 +30,8 @@ export interface TripRun {
   finished: boolean;
   /** Route from where you are now through the stops still ahead (live traffic). */
   route: Route | null;
+  /** What's left on it from this very position: counts down between refreshes. */
+  remaining: Remaining | null;
   /** When you'll likely arrive, from here, given the drive so far. */
   eta: EtaForecast | null;
   routeError: string | null;
@@ -233,6 +236,14 @@ export function useTripRun(
     };
   }, [next, hasPosition, stops, mode, avoid, via, detours, checks]);
 
+  // Not while the route is still the one to the stop just reached.
+  const current =
+    route && trip && next !== null && route.legs.length === trip.stops.length - next ? route : null;
+  const remaining = useMemo(
+    () => (current && position ? remainingFrom(current, position) : null),
+    [current, position],
+  );
+
   const eta = useMemo(() => {
     if (!trip || !route || next === null || !pace.last) return null;
     return tripEta(trip, route, next - 1, pace.last.at, progressOf(pace, route.durationSeconds));
@@ -269,9 +280,8 @@ export function useTripRun(
     next,
     finished: progress ? isFinished(progress) : false,
     route: next === null ? null : route,
-    // Not while the route is still the one to the stop just reached.
-    eta:
-      route && trip && next !== null && route.legs.length === trip.stops.length - next ? eta : null,
+    remaining,
+    eta: current ? eta : null,
     routeError,
     // Shown until the new route is in (a different path than the one judged off).
     offRoute:

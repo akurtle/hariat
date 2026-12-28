@@ -2,7 +2,7 @@ import { formatMoney, type Money, type StopKind, type Strength } from "@hariat/s
 import type { SolveInput, Visit } from "./solve";
 
 /**
- * What a trip costs, from Google's price ranges and the route's tolls (DECISIONS 37).
+ * What a trip costs, from Google's price ranges and the route's tolls (DECISIONS 4).
  * Only what the data can say is counted: a range is per person, so it's multiplied by
  * the party; tolls are per car. A food stop with no range makes the total unknown;
  * what someone buys at a fuel or shopping stop isn't counted, and the check says so.

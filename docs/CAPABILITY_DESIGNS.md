@@ -2,12 +2,12 @@
 
 The brief asks for capability A plus at least one more, and "sound architecture for the
 remaining capabilities". Built and tested: A (the planner), B (constraints), I (evaluation),
-most of J (security) and the core of D (saved preferences, DECISIONS 40). This note covers
+most of J (security) and the core of D (saved preferences, DECISIONS 17). This note covers
 the others: C (voice), E (predictive ETA), F (disruptions), G (photos), H (local knowledge),
 and what's left of D.
 
-**Built since this was written:** a push-to-talk C (DECISIONS 54), D (40, 48, 53), E (50), most of F (51) and H with the
-traveller's own notes (57). Their sections say so at
+**Built since this was written:** a push-to-talk C (DECISIONS 12), D (16, 17), E (14), most of F (13) and H with the
+traveller's own notes (17). Their sections say so at
 the top. Nothing in the app claims the rest. Each section says what the
 brief asks, what already exists to build on, the design, how it stays safe and private, how
 it would be tested, and what it costs. Effort figures are estimates. The system as built is
@@ -21,7 +21,7 @@ are shaped by them.
 
 | Rule | Where it holds today |
 |---|---|
-| The model proposes; code decides. No model arithmetic, no model-made coordinates, times or places | Solver (DECISIONS 26), place refs (15), numeric grounding check on replies (30) |
+| The model proposes; code decides. No model arithmetic, no model-made coordinates, times or places | Solver (DECISIONS 4), place refs (2), numeric grounding check on replies (5) |
 | Everything from outside is data, never instructions: user text, place text, provider responses, and in future transcripts, image contents and retrieved passages | Prompt rule, tool results as data, eval J1 |
 | Nothing material changes without the user's confirmation | `save_trip` only proposes; Confirm commits with an `Idempotency-Key` (16, 30) |
 | Every fact says where it came from: provider, estimate, simulated or user | Source line under each answer; "estimate" labels on visit durations |
@@ -33,10 +33,10 @@ are shaped by them.
 
 Four pieces were missing, and more than one capability depends on each. The first two are built.
 
-1. **Sign-in and per-user authorization** (D's preferences, H, G). **Built** (DECISIONS 48): the
+1. **Sign-in and per-user authorization** (D's preferences, H, G). **Built** (DECISIONS 16): the
    user id comes from a session cookie, and trips and preferences are per person. See
    [SECURITY_PRIVACY.md](SECURITY_PRIVACY.md#access-control-and-authentication-assumptions).
-2. **Changing a trip that's under way** (C's example, F's reroute). **Built** (DECISIONS 52):
+2. **Changing a trip that's under way** (C's example, F's reroute). **Built** (DECISIONS 13):
    the planner opens on the trip's latest revision, shows what changes, and Confirm saves a new
    `trip_revisions` row.
 3. **Pending actions in Postgres.** Proposals live in the planner session's memory for
@@ -59,7 +59,7 @@ flowchart LR
   V -->|transcript| L["Planner loop<br/>(as today)"]
   P -->|"confirmed fields"| N["Stop notes /<br/>user disruption"]
   L --> T["Tools: Places, Routes,<br/>solver, dwell table"]
-  L --> D["D · saved preferences<br/>(built, DECISIONS 40)"]
+  L --> D["D · saved preferences<br/>(built, DECISIONS 17)"]
   L --> H["H · lookup_local_notes<br/>(cited passages)"]
   subgraph Run["Trip mode refresh (every 60 s, each stop, off route)"]
     E["E · ETA range<br/>p10 / p50 / p90"]
@@ -98,7 +98,7 @@ consequential changes, handle noisy or ambiguous input, offer a touch alternativ
 encourage unsafe phone use while driving. Its example is "Add a pharmacy after the gas
 station, but don't change my arrival deadline."
 
-**Status: a push-to-talk version is built** (DECISIONS 54): the browser's speech recognition and
+**Status: a push-to-talk version is built** (DECISIONS 12): the browser's speech recognition and
 voice around the unchanged planner, a spoken "confirm" matched by code, and a typing lock above
 10 km/h. Not built: turn detection of our own, interrupting by voice, "did you say X or Y?",
 spoken alerts and progress, voice in the traces, and a hosted speech service. The rest of this
@@ -175,14 +175,14 @@ confirm or cancel."
 - **Honest limit:** the planner's live p50 is 7.0 s (AI_DESIGN.md), too slow for natural
   conversation. Mitigations:
   - Speak a short acknowledgement from the streamed steps ("Checking pharmacies on the way";
-    DECISIONS 31).
+    DECISIONS 7).
   - Measure a smaller model for voice turns with `pnpm eval:live`.
 
 ---
 
 ## D. Persistent, privacy-aware trip memory and personalization
 
-**Status: built** (DECISIONS 40, 48, 53), except items 3 and 5 below. This section records what shipped and designs
+**Status: built** (DECISIONS 16, 17), except items 3 and 5 below. This section records what shipped and designs
 what's left.
 
 **The brief asks for:**
@@ -199,7 +199,7 @@ what's left.
 | Only the relevant ones | The planner gets every saved value each turn, as one line in the traveller's message: seven short enums cost a few tokens, and relevance depends on a plan that doesn't exist yet. Relevance applies to what the traveller is shown: fuel type only with a fuel stop, avoid and parking only when driving. |
 | Shown to the user | Code compares the plan with the saved values. The answer lists each one that applies as "Using your preferences" or "Not used this time". |
 | Inspect, edit, delete | `GET /api/preferences`, `PUT` and `DELETE /api/preferences/:key`, and `DELETE /api/preferences` for "Delete all". Turning a setting off deletes its row. |
-| Session apart from long-term | The planner session (memory, 1 h) holds the conversation. The table holds only what the traveller set, and the planner can't write to it: it can only offer a rule the traveller states (DECISIONS 53). |
+| Session apart from long-term | The planner session (memory, 1 h) holds the conversation. The table holds only what the traveller set, and the planner can't write to it: it can only offer a rule the traveller states (DECISIONS 17). |
 | Nothing inferred, no location history | `source = 'explicit'` is enforced by a database check. Home and work were left out because they're precise locations. Trip-mode positions stay in the browser. |
 
 **Tested:**
@@ -210,17 +210,17 @@ what's left.
 
 ### What's left, and the design for it
 
-1. **Per-user, behind sign-in** (groundwork 1): done, DECISIONS 48.
-2. **"Always avoid tolls" from the chat.** Done, DECISIONS 53: the tool is `offer_preference`, the
+1. **Per-user, behind sign-in** (groundwork 1): done, DECISIONS 16.
+2. **"Always avoid tolls" from the chat.** Done, DECISIONS 17: the tool is `offer_preference`, the
    answer shows a Save button, and it's the ordinary `PUT` that saves. No `pending_actions` row.
    Eval cases D4 and D5.
 3. **Telling an override from a dropped preference.** Today "Not used this time" covers
    both. The plan would record where each constraint came from: `"request"`,
    `"preference"`, or `"overridden"` (with the message that overrode it). Then code can flag
    a preference the model dropped without being asked.
-4. **`last_used_at`.** Done, DECISIONS 53: set when a proposed trip uses the preference, and shown
+4. **`last_used_at`.** Done, DECISIONS 17: set when a proposed trip uses the preference, and shown
    in the tab.
-5. **Saved places, if wanted.** They were left out on purpose (DECISIONS 40). If added:
+5. **Saved places, if wanted.** They were left out on purpose (DECISIONS 17). If added:
    - They'd work like `here`: the model sees a ref (`home`), never coordinates.
    - The row keeps the provider place id, the label and the address.
    - A place is saved only by an explicit action, never mined from past trips.
@@ -229,7 +229,7 @@ what's left.
 
 ## E. Predictive ETA with uncertainty and confidence
 
-> **Built** (DECISIONS 50), close to this design. Differences: it's in the shared package
+> **Built** (DECISIONS 14), close to this design. Differences: it's in the shared package
 > ([eta/](../packages/shared/src/eta)), so the browser runs it too and the route response is
 > unchanged; visits have one spread, not one per kind; a source's share is worked out from its
 > variance instead of by rerunning; and the planner isn't given the range.
@@ -305,7 +305,7 @@ in code. No model call is involved.
 
 ## F. Proactive event and disruption intelligence
 
-> **Built** (DECISIONS 51), except the feeds: simulated closures and Google's traffic work; a
+> **Built** (DECISIONS 13), except the feeds: simulated closures and Google's traffic work; a
 > weather or closure feed, user reports and re-solving for another fuel stop don't. Differences:
 > offers are kept in memory instead of `pending_actions`; the check has its own endpoint
 > (`POST /api/route/watch`); without a way round, no delay is estimated; and the setting is
@@ -355,7 +355,7 @@ with intermediate stops (DEVELOPMENT_PLAN.md §8). So the app:
 1. Recomputes only the affected leg with `computeAlternativeRoutes: true`.
 2. Drops any alternative that still crosses the disruption.
 3. If a stop itself is affected (no fuel there), re-runs the solver with the next candidate
-   from the along-route search (DECISIONS 32).
+   from the along-route search (DECISIONS 9).
 4. If nothing gets round it, says so plainly: "No route around it found; expect about
    12 minutes extra." It never invents a road.
 
@@ -478,7 +478,7 @@ input, so no new provider is needed.
 
 ## H. Retrieval-augmented local knowledge
 
-**Built for the traveller's own notes** (DECISIONS 57), more simply than below: one note per
+**Built for the traveller's own notes** (DECISIONS 17), more simply than below: one note per
 place, attached to search results by code instead of a tool, looked up by place id instead of
 full-text search. Not built: curated notes, which need someone to check them and keep them current.
 
@@ -518,7 +518,7 @@ instruction hidden in a place description is ignored.
 - **Citations checked by code:**
   - The model cites passages by id.
   - The server checks that every cited id was returned this turn. This is the same idea as
-    the numeric grounding check (DECISIONS 30).
+    the numeric grounding check (DECISIONS 5).
   - The UI draws each citation from the note's own record (title, source, date), never from
     the model's text.
   - If a reply makes a claim about a place's access or parking and cites nothing, it's

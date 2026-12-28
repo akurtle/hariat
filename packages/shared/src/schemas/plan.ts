@@ -185,7 +185,7 @@ export type TripConstraints = z.infer<typeof TripConstraints>;
 /**
  * What the solver optimises: fastest; fewest stops; lowest fuel (least driving, the
  * distance first); accessible (most places known to be wheelchair accessible first);
- * balanced (time and distance weighted equally). DECISIONS 38.
+ * balanced (time and distance weighted equally). DECISIONS 4.
  */
 export const TRIP_OBJECTIVES = [
   "fastest",
@@ -206,7 +206,7 @@ export const TripDraft = z
     order: z.enum(STOP_ORDERS),
     /** With a flexible order: stops that must come before others. */
     // Required in the tool schema; the default only spares a model without strict tools
-    // (Ollama) a failed call for leaving it out (DECISIONS 41).
+    // (Ollama) a failed call for leaving it out (DECISIONS 10).
     order_rules: z
       .array(z.object({ before: z.string(), after: z.string() }).strict())
       .max(PLAN_LIMITS.slotsMax)

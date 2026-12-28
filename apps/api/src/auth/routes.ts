@@ -47,7 +47,9 @@ export function authRoutes(opts: AuthRoutesOptions): Router {
   const setCookie = (res: Response, token: string) =>
     res.cookie(COOKIE, token, { ...attributes, maxAge: cookie.maxAgeMs });
   const account = (user: User | undefined): AccountResponse => ({
-    user: user ? { email: user.email, demo: user.demo === true } : null,
+    user: user
+      ? { email: user.email, demo: user.demo === true, ...(user.guest && { guest: true }) }
+      : null,
   });
 
   /** Runs a handler with the auth service; the database being down is a readable 503. */
@@ -86,12 +88,28 @@ export function authRoutes(opts: AuthRoutesOptions): Router {
     withAuth(async (auth, req, res) => {
       const input = body(SignUpRequest, req, res);
       if (!input) return;
-      const done = await auth.signUp(input.email, input.password);
+      const done = await auth.signUp(input.email, input.password, sessionToken(req));
       if (!done) {
         res.status(409).json({ error: "That email already has an account. Sign in instead." });
         return;
       }
       setCookie(res, done.token).status(201).json(account(done.user));
+    }),
+  );
+
+  router.post(
+    "/guest",
+    passwordLimiter,
+    withAuth(async (auth, req, res) => {
+      // Already someone (a page left open, or the demo account): carry on as them.
+      const user = await userOf(req);
+      if (user) {
+        res.json(account(user));
+        return;
+      }
+      const done = await auth.guest();
+      // No max age: closing the browser ends it.
+      res.cookie(COOKIE, done.token, attributes).status(201).json(account(done.user));
     }),
   );
 

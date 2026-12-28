@@ -39,6 +39,10 @@ describe("daily token budget", () => {
     expect(await budget.allows({ ip: "2.2.2.2" })).toBe(true);
     // Signed in, the address doesn't matter.
     expect(await budget.allows({ userId: "bob", ip: "1.1.1.1" })).toBe(true);
+    // A new guest account doesn't bring a new budget.
+    expect(await budget.allows({ userId: "g1", guest: true, ip: "1.1.1.1" })).toBe(false);
+    await budget.spend({ userId: "g2", guest: true, ip: "3.3.3.3" }, 50);
+    expect(await budget.allows({ userId: "g3", guest: true, ip: "3.3.3.3" })).toBe(false);
     tomorrow();
     expect(await budget.allows({ userId: "ada" })).toBe(true);
     expect(await budget.allows({ ip: "1.1.1.1" })).toBe(true);

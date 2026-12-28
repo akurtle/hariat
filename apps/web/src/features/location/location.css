@@ -69,6 +69,13 @@
   box-shadow: var(--shadow);
 }
 
+/* Too narrow to fit beside the top bar: go below it. */
+@media (max-width: 1080px) {
+  .location-notice {
+    top: 68px;
+  }
+}
+
 .location-notice__close {
   flex: none;
   border: 0;

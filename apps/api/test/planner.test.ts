@@ -687,7 +687,7 @@ describe("planner: the backend validates every tool call", () => {
       "search_nearby_places",
     ]);
     for (const t of TOOL_DEFINITIONS) {
-      // More strict tools than this and the API refuses the request (DECISIONS 59).
+      // More strict tools than this and the API refuses the request (DECISIONS 3).
       expect(t.strict).toBe(t.name === "draft_plan" ? true : undefined);
       expect(t.input_schema).toMatchObject({ additionalProperties: false });
     }

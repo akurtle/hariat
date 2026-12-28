@@ -11,12 +11,12 @@ import type { PlaceRequirement } from "./solve";
  * Facts a place has to have, from the plan's constraints: wheelchair-accessible
  * parking, a fuel, an EV plug. Each says where it applies and how to read a place's
  * data: true, false, or undefined when the provider didn't say. The solver, the
- * card's checks and the relax options all work from this list (DECISIONS 36).
+ * card's checks and the relax options all work from this list (DECISIONS 4).
  */
 
 const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 
-/** Requirements that count toward the "accessible" objective's score (DECISIONS 38). */
+/** Requirements that count toward the "accessible" objective's score (DECISIONS 4). */
 export const ACCESSIBILITY: readonly PlaceRequirement["id"][] = [
   "wheelchair_entrance",
   "wheelchair_parking",

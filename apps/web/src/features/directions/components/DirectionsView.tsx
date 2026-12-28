@@ -1,8 +1,9 @@
-import { TRAVEL_MODE_LABELS, TravelMode, type LatLng } from "@hariat/shared";
+import { TRAVEL_MODE_LABELS, TravelMode, type LatLng, type Place } from "@hariat/shared";
 import { useState, type FormEvent } from "react";
 import {
   canAddStop,
   canRemoveStop,
+  canStart,
   devicePlace,
   fieldColor,
   fieldLetter,
@@ -23,10 +24,12 @@ interface Props {
   /** The device position if already shared; otherwise `locate` asks for it. */
   userLocation: LatLng | null;
   locate: () => Promise<LatLng | null>;
+  /** Follows the traveller through these places, now. */
+  onStart: (places: Place[]) => void;
 }
 
 /** The manual From / To form: no AI involved, so it works when the assistant doesn't. */
-export function DirectionsView({ directions, getNear, userLocation, locate }: Props) {
+export function DirectionsView({ directions, getNear, userLocation, locate, onStart }: Props) {
   const { form, dispatch, route, computedAt, pending, error } = directions;
   const [locating, setLocating] = useState(false);
   const ready = toRouteRequest(form) !== null;
@@ -38,6 +41,19 @@ export function DirectionsView({ directions, getNear, userLocation, locate }: Pr
     const position = userLocation ?? (await locate());
     setLocating(false);
     if (position) dispatch({ type: "choose", id: fieldId, place: devicePlace(position) });
+  }
+
+  async function start() {
+    const [from, ...rest] = form.stops.map((s) => s.place);
+    let origin = from ?? null;
+    if (!origin) {
+      setLocating(true);
+      const position = userLocation ?? (await locate());
+      setLocating(false);
+      origin = position && devicePlace(position);
+    }
+    // Without a position the app says why; there's nowhere to start from.
+    if (origin) onStart([origin, ...rest.flatMap((p) => p ?? [])]);
   }
 
   function submit(e: FormEvent) {
@@ -118,10 +134,22 @@ export function DirectionsView({ directions, getNear, userLocation, locate }: Pr
         </button>
       </div>
 
-      <button type="submit" className="primary-button" disabled={!ready || pending}>
-        {pending ? "Finding route…" : "Get route"}
-      </button>
-      {!ready && hint && <p className="directions__hint">{hint}</p>}
+      <div className="directions__go">
+        <button type="submit" className="secondary-button" disabled={!ready || pending}>
+          {pending ? "Finding route…" : "Get route"}
+        </button>
+        <button
+          type="button"
+          className="primary-button"
+          disabled={!canStart(form) || locating}
+          onClick={() => void start()}
+        >
+          {locating ? "Finding you…" : "Start trip"}
+        </button>
+      </div>
+      <p className="directions__hint">
+        {canStart(form) ? "Start trip follows you live from where you are now." : hint}
+      </p>
       {error && <p className="notice notice--error">{error}</p>}
 
       {route && computedAt && (
