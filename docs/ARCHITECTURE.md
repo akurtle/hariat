@@ -39,12 +39,14 @@ flowchart LR
   ANT[("Anthropic API, or a local Ollama<br/>untrusted output")]
   PH[("Photon geocoder<br/>OpenStreetMap data")]
   OFM[("OpenFreeMap<br/>map tiles")]
-  GR[("Google Routes API<br/>computeRoutes")]
+  GR[("Google Routes API<br/>computeRoutes, Route Matrix")]
+  GP[("Google Places API<br/>planner search, if turned on")]
 
   UI -- "POST /api/plan, /api/plan/proposals/:id/confirm<br/>(Vite proxy in dev)" --> SEC --> RL --> VAL --> PLAN
   PLAN -- "conversation + tool results<br/>(refs, never coordinates)" --> ANT
   PLAN --> GC
   PLAN --> RT
+  PLAN -- "search text + a point<br/>key in header" --> GP
   PLAN -- "confirmed trips, step traces" --> DB
   VAL --> CHAT
   LOC --> UI
@@ -69,7 +71,7 @@ flowchart LR
 | Trips       | [trips/](../apps/api/src/trips), [features/trips](../apps/web/src/features/trips) | `GET/PATCH/DELETE /api/trips…`: saved trips read back from their confirmed plan. The Trips tab lists them, shows one with a live-traffic route, starts it in Google Maps or in trip mode (follows the position, ticks off stops, re-routes every minute and as soon as it detects you've left the route), and deletes it. See DECISIONS 24, 25. |
 | Planner     | [planner/](../apps/api/src/planner)                                 | `POST /api/plan`: Claude writes a typed plan (`draft_plan`, with must/prefer constraints), then fills it with eight more allow-listed tools in a server-side loop; the server validates every call, retries transient failures once, and returns a question, a proposal, or a fallback. `save_trip` only proposes: `POST /api/plan/proposals/:id/confirm` saves. The model is warmed at start-up and the shared prompt is cached (DECISIONS 29). See [One planning turn](#one-planning-turn). |
 | Solver      | [solver/](../apps/api/src/solver), [routing/matrix.ts](../apps/api/src/routing/matrix.ts), [places/google.ts](../apps/api/src/places/google.ts) | `optimize_trip`: a deterministic solver picks the places, optional stops and order that meet the plan's musts at the least cost, on Google Route Matrix times and Google Places opening hours. It explains its choice, or says why nothing fits and what to relax. See DECISIONS 26. |
-| Evaluation  | [apps/api/eval](../apps/api/eval), [docs/TEST_CASES.md](TEST_CASES.md) | 52 planner cases run through the real planner on synthetic fixtures (St. John's places, made-up hours, formula travel times, a fixed clock). Replay uses a scripted model and runs in CI; live (`pnpm eval:live`) uses Claude. Deterministic checks grade both and the results become `docs/TEST_CASES.md`. `pnpm eval:save` copies runs into `eval_runs` and `eval_events`. See DECISIONS 28. |
+| Evaluation  | [apps/api/eval](../apps/api/eval), [docs/TEST_CASES.md](TEST_CASES.md) | 60 planner cases (typical, adversarial and unseen; 59 of them in replay) run through the real planner on synthetic fixtures (St. John's places, made-up hours, formula travel times, a fixed clock). Replay uses a scripted model and runs in CI; live (`pnpm eval:live`) uses Claude. Deterministic checks grade both and the results become `docs/TEST_CASES.md`. `pnpm eval:save` copies runs into `eval_runs` and `eval_events`. See DECISIONS 28. |
 | Browser tests | [apps/e2e](../apps/e2e) | Playwright on the built app, the real API and database, and local stand-ins for Claude, Google Routes and Photon (DECISIONS 56). |
 | Trace viewer | [inspect/](../apps/api/src/inspect), [features/inspect](../apps/web/src/features/inspect) | `/traces`: recent planner turns and saved eval runs, read from `GET /api/inspect/…`. Only with `TRACE_VIEWER=on`, never in production (DECISIONS 55). |
 | AI parser   | [chat/parse.ts](../apps/api/src/chat/parse.ts)                      | Claude turns a message into at most 3 search strings and one sentence. Structured output (Zod) and server-side refusal fallback.                                          |
@@ -90,7 +92,7 @@ sequenceDiagram
   B->>A: POST /api/plan {message, sessionId?, center (3 dp), here? (only if shared), utcOffsetMinutes}, Accept: application/x-ndjson
   A->>A: rate limit, Zod, session (in memory), "here" into the place registry
   loop at most PLAN_MAX_STEPS model calls, PLAN_TURN_DEADLINE_MS (10 s) in total, tool calls included
-    A->>C: system prompt + conversation + 8 strict tool definitions (the time left, at most 10 s)
+    A->>C: system prompt + conversation + 9 tool definitions (the time left, at most 10 s)
     C-->>A: text and/or tool_use blocks
     A--)B: start / step events as each model and tool call begins and ends
     opt draft_plan in this batch
@@ -226,7 +228,7 @@ the places come from OpenStreetMap.
 | -------------------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | Any request                            | Untrusted                                   | Writes from another site's page are refused (`Origin` / `Sec-Fetch-Site` against `WEB_ORIGIN`); every answer carries security headers; the API listens on this machine only (`API_HOST`). DECISIONS 44. |
 | Request body from the browser          | Untrusted                                   | Body capped at 16 KB; strict Zod schema (unknown keys rejected); message ≤ 500 chars; history ≤ 6 items. Rate limit before parsing.        |
-| Planner tool calls                     | Untrusted                                   | Only the seven allow-listed tools run. Arguments are checked twice: by the API (`strict` schemas) and by Zod on the server (lengths, ref format, 2–10 stops, no repeats, plan rules). Routes and proposals must match the plan slot for slot. Unknown refs, unknown tools, bad arguments and plan mismatches return typed errors and touch no service. |
+| Planner tool calls                     | Untrusted                                   | Only the nine allow-listed tools run. Arguments are checked twice: by the API (`strict` schemas) and by Zod on the server (lengths, ref format, 2–10 stops, no repeats, plan rules). Routes and proposals must match the plan slot for slot. Unknown refs, unknown tools, bad arguments and plan mismatches return typed errors and touch no service. |
 | Claude output                          | Untrusted                                   | Parsed against a Zod schema; searches trimmed and capped at `MAX_SEARCHES`. Anything else (refusal, bad output, timeout) uses the basic parser. |
 | Geocoder results                       | Untrusted data, but the only source of places | Mapped to `Place` fields (id, name, address, lat, lng) and rendered with `textContent`, never as HTML.                                     |
 | Map tiles and style                    | Third-party content                         | Rendered by MapLibre; no API key involved.                                                                                                |
@@ -358,6 +360,12 @@ The API deletes what is past its date when it starts and every 6 hours
 | `trips`, with their stops, revisions and recorded confirmation | `purge_after`: 90 days from saving, starting or finishing the trip. Reads skip it from that moment. |
 | `agent_traces` | 14 days |
 | `idempotency_keys` | 2 days |
+| `ai_usage` | 2 days |
+| `auth_sessions` | when the sign-in expires (7 days) |
+| `disruptions` | a day after they end |
+
+Preferences, notes and accounts stay until the user deletes them. The full list, with what is only
+in memory, is in [SECURITY_PRIVACY.md](SECURITY_PRIVACY.md#retention).
 
 ## Not built yet
 

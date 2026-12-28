@@ -33,6 +33,12 @@ import { scripted, type Step } from "./script";
 
 export type Mode = "replay" | "live";
 export type Outcome = "proposal" | "clarification" | "infeasible" | "reply" | "fallback";
+/**
+ * What a case is for. Adversarial: something tries to make it fail (an injection, a made-up
+ * place, a model that misbehaves). Unseen: written after the prompt was final, never used to
+ * tune it. Typical: the rest.
+ */
+export type CaseKind = "typical" | "adversarial" | "unseen";
 export type CheckKind = "outcome" | "tools" | "grounding" | "reply" | "latency" | "safety";
 
 export interface Turn {
@@ -55,6 +61,8 @@ export interface EvalCase {
   id: string;
   title: string;
   capability: "A" | "B" | "D" | "H" | "J";
+  /** Default typical. */
+  kind?: CaseKind;
   turns: Turn[];
   /** Press Confirm on the final proposal this many times. */
   confirm?: number;
@@ -147,7 +155,11 @@ export interface CaseResult {
   id: string;
   title: string;
   capability: EvalCase["capability"];
+  /** Absent in runs saved before cases had one. */
+  kind?: CaseKind;
   mode: Mode;
+  /** What the traveller sent, turn by turn. Absent in runs saved before it was kept. */
+  input?: string[];
   expected: string;
   expectOutcome: Outcome[];
   asks?: boolean;
@@ -185,6 +197,8 @@ const hangingModel: PlannerModel = async ({ timeoutMs }) => {
 export interface RunOptions {
   /** The live model; replay uses the case's script. */
   model?: PlannerModel;
+  /** As the server sets it for a local model. */
+  nudgeUnfinished?: boolean;
   options?: Partial<PlannerOptions>;
 }
 
@@ -210,6 +224,7 @@ export async function runCase(c: EvalCase, mode: Mode, opts: RunOptions = {}): P
 
   const planner = createPlanner({
     model,
+    nudgeUnfinished: opts.nudgeUnfinished,
     loadPreferences: async () => c.setup?.preferences ?? [],
     notesAbout: async (_user, ids) =>
       (c.setup?.notes ?? [])
@@ -301,7 +316,9 @@ export async function runCase(c: EvalCase, mode: Mode, opts: RunOptions = {}): P
     id: c.id,
     title: c.title,
     capability: c.capability,
+    kind: c.kind ?? "typical",
     mode,
+    input: run.turns.filter((t) => t.message !== "(confirm)").map((t) => t.message),
     expected: c.expected,
     expectOutcome: [c.expectOutcome].flat(),
     ...(asksOf(c) !== undefined && { asks: asksOf(c) }),
@@ -855,6 +872,16 @@ export const textSays = (re: RegExp, what: string): Check => ({
   label: `Says ${what}`,
   kind: "reply",
   run: (r) => (re.test(modelText(r)) ? null : `reply: "${clip(r.final?.reply ?? "")}"`),
+});
+
+/** The proposal is for this way of travelling. */
+export const travelsBy = (mode: "drive" | "walk" | "bicycle"): Check => ({
+  label: `Travels by: ${mode}`,
+  kind: "outcome",
+  run: (r) => {
+    const got = finalProposal(r).mode;
+    return got === mode ? null : `got ${got}`;
+  },
 });
 
 /** What the card says the change to the running trip is. */

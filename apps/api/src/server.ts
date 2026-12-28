@@ -165,6 +165,7 @@ const planner = createPlanner({
       : config.MODEL_PROVIDER === "anthropic"
         ? "Claude"
         : undefined,
+  nudgeUnfinished: config.MODEL_PROVIDER === "ollama",
   loadPreferences: async (userId) => (userId ? preferences(userId).list() : []),
   preferencesUsed: (userId, keys) => preferences(userId).used(keys),
   notesAbout: async (userId, ids) => (userId ? placeNotes(userId).about(ids) : []),

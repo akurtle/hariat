@@ -1,7 +1,8 @@
 # Decisions
 
 Short records of choices that shape the code, newest last. Each says what was decided, why,
-and what would change it.
+and what would change it. An entry describes the code when it was written. Where a later one
+changed it, a line in italics under the heading says so.
 
 ## 1. Two database roles
 
@@ -13,6 +14,10 @@ history. Postgres listens on 127.0.0.1 only.
 and the DB integration tests prove it. See [evidence/db-least-privilege.txt](evidence/db-least-privilege.txt).
 
 ## 2. Privacy rules in the schema
+
+_Updated: a job now deletes expired rows (decision 47), and notes on places are free text (decision
+57). `agent_sessions` and `pending_actions` are still unused: conversations and proposals live in
+memory (decision 20)._
 
 **Decision.** Trip origins are `numeric(7,3)` (about 110 m). There is no table for GPS
 breadcrumbs. `preferences.source` must be `'explicit'`: the app can't store inferred
@@ -29,6 +34,8 @@ preferences. Rows carry expiry dates (trips 90 days, agent sessions 24 hours, pe
 versions.
 
 ## 4. A bare-bones API first
+
+_Replaced as features were added: accounts are back (decision 48), and the API has many more routes._
 
 **Decision.** The API has three routes (`POST /api/chat`, `GET /api/health`,
 `GET /api/health/ready`). Accounts, the seed user and the request logger were removed for
@@ -51,6 +58,8 @@ Routing is the exception: OpenStreetMap routers have no live traffic, so routes 
 Google (decision 12).
 
 ## 6. Claude reads requests; code finds places
+
+_This is `/api/chat`, which the app no longer calls (decision 22). The planner is decision 14._
 
 **Decision.** Claude Opus 5.5 (`claude-opus-5-5`, effort `low`) turns a message into at most
 three search strings and one sentence, using structured output checked against a Zod schema.
@@ -75,6 +84,9 @@ deployed behind one, or every user shares one bucket.
 
 ## 8. Location only on request
 
+_Updated: the position does reach the API when you pick it as a stop (decision 13), share it with
+the planner (decision 27) or run a trip, which also uses high accuracy (decision 24)._
+
 **Decision.** The browser asks for location only when the user taps the locate button.
 The position is kept in memory and never sent to the API: searches use the map centre,
 rounded to 3 decimal places, instead. High-accuracy mode is off.
@@ -83,6 +95,9 @@ rounded to 3 decimal places, instead. High-accuracy mode is off.
 leaves the device.
 
 ## 9. Redacted traces
+
+_Updated: the planner writes one row per model or tool call, with cache counts (decision 29) and
+reply-check counts (decision 30). Rows are kept 14 days (decision 47)._
 
 **Decision.** Each chat request writes one `agent_traces` row: outcome, latency, parser
 source, fallback reason, search/result/failure counts, and for AI answers the model, tokens
@@ -106,6 +121,8 @@ In development, Vite proxies `/api` to the API, so no CORS is needed.
 the list only when it needs a native build.
 
 ## 12. Google Routes for routing
+
+_Updated: a request can also ask for tolls (decisions 34 and 37) and other routes (decision 43)._
 
 **Decision.** Routes and travel times come from the Google Routes API (`computeRoutes`),
 called from the server with the key in the `X-Goog-Api-Key` header. Driving uses
@@ -152,6 +169,9 @@ demo can't be fully broken by the model, and the orchestrator's routing step can
   route needs it), and isn't logged or stored.
 
 ## 14. The planner runs a manual tool loop on the server
+
+_Updated: there are nine tools now. `draft_plan` came with decision 23, `optimize_trip` with 26 and
+`offer_preference` with 53._
 
 **Decision.** `POST /api/plan` runs Claude in a loop we wrote ([planner/service.ts](../apps/api/src/planner/service.ts)):
 send the conversation and six tool definitions, run the tool calls the model asks for, send the
@@ -202,6 +222,9 @@ question in chat_ ("say yes to save") has the same problem and is easy to fake i
 
 ## 17. Numbers come from tools, and `save_trip` recomputes the route
 
+_Updated: `save_trip` also takes a short `note` to the traveller (decision 28), whose numbers are
+checked (decision 30). A route is reused for five minutes at most (decision 42)._
+
 **Decision.** Distances and times come from Google Routes; stop durations from a fixed table
 (`estimate_stop_duration`, labelled an estimate). `save_trip` takes only refs, a mode and a title,
 and builds the proposal's numbers itself, reusing the route already computed for the same stops.
@@ -230,6 +253,8 @@ retry hides it); `geocode_place:2` fails both attempts, so the model sees the er
 The step list under each answer shows both.
 
 ## 19. Time budget: 10 s per model call, 30 s per planning turn
+
+_Replaced by decision 31: a whole turn gets 10 s, and its steps are streamed._
 
 **Decision.** Each model call gets at most 10 s (`AI_TIMEOUT_MS`, the brief's AI target); a whole
 turn gets 30 s (`PLAN_TURN_DEADLINE_MS`) and at most 8 model calls (`PLAN_MAX_STEPS`). Past any
@@ -273,6 +298,9 @@ any user. Replacing the demo user with the signed-in user is a one-line change i
 
 ## 22. The Ask tab is the planner; `/api/chat` stays for now
 
+_Still true, but the reason to wait is gone: the evals (decision 28) don't use `/api/chat`. The
+planner needs only its basic parser, to pre-fill the Directions form, so the route can be removed._
+
 **Decision.** The chat UI now talks to `/api/plan`. Answers can be a question with place
 options, a trip proposal with Confirm and Reject, or a fallback with "Open in Directions".
 `/api/chat` (one-shot place search) still exists and is tested, but the UI no longer calls it.
@@ -282,6 +310,9 @@ can be removed once the planner's evals are in place, since the eval harness may
 basic parser.
 
 ## 23. The planner writes a typed plan first, and everything after must match it
+
+_Updated: the plan now holds time and other constraints (decision 26), and the model is warmed at
+start-up (decision 29)._
 
 **Decision.** Claude's first tool call in a trip is `draft_plan`: a typed `TripDraft` with the
 places in visiting order (origin, stops, destination), each marked `here`, `named` or `category`
@@ -336,6 +367,10 @@ solver (capability B) a structured input to work from.
 
 ## 24. Saved trips: a Trips tab, Start in Google Maps or in the app
 
+_Updated: trips belong to an account (decision 48). Trip mode refreshes through
+`/api/route/watch`, which also looks for disruptions (decision 51), and a trip under way can be
+changed (decision 52)._
+
 **Decision.** A **Trips** tab lists confirmed trips (newest first, up to 50). Opening one shows
 its stops on the map with the route recomputed now, with live traffic. A trip can be started two
 ways, or deleted:
@@ -387,6 +422,8 @@ checks both.
 
 ## 25. Off-route detection runs in the browser, against the route line
 
+_Updated: trip mode has a simulated drive that can leave the route, with `VITE_DEMO_TOOLS=on`._
+
 **Decision.** Trip mode checks every GPS fix against the line of the route it is showing
 ([offRoute.ts](../apps/web/src/features/trips/offRoute.ts)). A fix is a _miss_ when it's further
 from the line than `max(50 m, 1.5 × the fix's accuracy radius)`. After **3 misses in a row** the
@@ -423,6 +460,9 @@ browser, the position leaves only when a re-route is actually needed.
 came back. It mattered once off-route checks used that line, so a new run now clears the route.
 
 ## 26. Constraints are solved by code, with Google Places for opening hours
+
+_Updated: the plan also covers roads to avoid (decision 34), place requirements (35 and 36), a budget
+(37) and three more objectives (38)._
 
 **Decision.** The typed plan (decision 23) now carries what the traveller asked for beyond the
 places, each marked **must** (hard) or **prefer** (soft): an arrival deadline, a detour limit,
@@ -552,6 +592,9 @@ were standing in.
   that sets it on another question can't cause a prompt once a location is shared.
 
 ## 28. The evaluation runs the real planner against fixtures, in two modes
+
+_Updated: there are 60 cases now, some of them unseen (decision 59). Browser tests cover the web app
+(decision 56)._
 
 **Decision.** `apps/api/eval/` holds 26 planner cases (23 at first; J4 and J5 came with
 DECISIONS 30, A14 with DECISIONS 31). Each one sends one or more messages
@@ -693,6 +736,9 @@ and wrote only its new 100.
   the change have to add the cache columns.
 
 ## 30. Confirm takes an Idempotency-Key, and the planner's reply is checked for made-up numbers
+
+_Updated: the key belongs to the signed-in user (decision 48), and old keys are deleted after two
+days (decision 47)._
 
 **Decision.** Two guards on what reaches the traveller and the database.
 
@@ -893,6 +939,8 @@ Routes, with fault injection on, a four-call plan streamed its 19 events over 9.
 
 ## 33. The architecture page is a second page picked by path, drawn from a data file
 
+_Updated: `/traces` is a third page, picked the same way (decision 55). There's still no router._
+
 **Decision.**
 
 - **`/architecture` is a page of the web app.** `main.tsx` checks `location.pathname`: at
@@ -990,6 +1038,8 @@ account is out of credit (DECISIONS 32).
 
 ## 35. Wheelchair-accessible parking is a constraint the solver checks, from Google's place data
 
+_Updated: the accessible objective exists (decision 38)._
+
 **Decision.**
 
 - **One more constraint in the plan.** `TripConstraints.wheelchair_parking` is `must`,
@@ -1046,6 +1096,8 @@ the nearest was passed over. Not run live yet (API credit).
   accessible route") isn't built. Prefer already favours places with parking.
 
 ## 36. Fuel type and EV plug are place requirements, and the data is asked for only when needed
+
+_Updated: the budget (decision 37) leaves fuel prices out, because the amount bought isn't known._
 
 **Decision.**
 
@@ -1255,6 +1307,8 @@ short slow road. Not run live yet (API credit).
 
 ## 39. A local model through Ollama, as a third planner provider behind the same model interface
 
+_Updated: decision 41 has runs on a small model, and decision 58 recovers from two of its slips._
+
 **Decision.** `MODEL_PROVIDER=ollama` runs the trip planner on a model served by a local
 Ollama (`OLLAMA_BASE_URL`, `OLLAMA_MODEL`, default `qwen3:8b`). Claude stays the default AI
 provider, and switching between the two is one setting.
@@ -1336,6 +1390,9 @@ same value, or Ollama reloads the model on the first turn. What each model did, 
   and cache rows read 0.
 
 ## 40. Saved preferences: set explicitly in the app, applied by the model, checked by code
+
+_Updated: preferences belong to an account (decision 48). The planner can offer to save one, and
+`last_used_at` is written (decision 53)._
 
 **Decision.** The traveller can save trip settings in a new **Preferences** tab, and the
 planner applies them to every trip:
@@ -1449,6 +1506,13 @@ batches several, so 8 steps run out.
   a wrong plan through; the server keeps rejecting it and the model gets a message to fix it.
 - _`OLLAMA_THINK=off` is not measured_ on these cases: faster per call, possibly more
   rejected calls.
+
+**A longer run since** (`eval/results/live-ollama.json`): the 44 live cases of the time on qwen3:4b,
+16 steps, a 240 s deadline, before decision 58's fixes. Ollama stopped answering during B10, so
+the 23 cases after it failed in a millisecond or two without reaching the model. Of the 20 before
+it, 13 behaved as expected and none was within the 10 s budget (a turn took 29 to 240 s). No safety
+or grounding check failed in those 20. The file's own total, 0 of 44, counts speed and the outage, so
+it isn't a measure of the model. The eval doesn't tell an outage from a wrong answer.
 
 ## 42. Routes are reused for five minutes at most, and settings live in one place
 
@@ -1615,6 +1679,9 @@ real hole, which eval case J6 now covers.
 
 ## 47. Old rows are deleted by a timer inside the API
 
+_Updated: the purge also deletes expired sign-ins (decision 48), token counts older than two days
+(decision 49) and disruptions a day after they end (decision 51)._
+
 **Decision.**
 
 - The API runs a purge at start-up and every 6 hours. It deletes trips past `purge_after`,
@@ -1729,6 +1796,9 @@ real trip history to learn from, and the brief asks for a reproducible simulated
 - _The planner isn't told the range,_ so it can't quote it; the card shows it.
 
 ## 51. Disruptions are found and handled by code, on trip mode's own refresh
+
+_Updated: a trip under way can now be changed (decision 52), so another fuel stop can be asked for
+there. The alert still doesn't pick one._
 
 **Decision.** Trip mode refreshes through `POST /api/route/watch`, which returns the route from
 here and at most one alert.
@@ -1967,3 +2037,81 @@ The traveller often knows. Their own words, shown with their date, are a source 
 - _It's free text, the first the app keeps about a person._ They can write anything, including
   health. The form can't stop that; the limits are the length, deletion, and sending a note only
   when its place comes up.
+
+## 58. Recovering from two slips a small local model makes
+
+**What was seen.** On Ollama with qwen3.5:9b, thinking off, 2 of 6 turns ended with a trip. Two
+turns failed because Ollama couldn't read a tool call: the model wrote `=draft_plan>` where
+`<function=draft_plan>` belongs, and Ollama answers that with a 500. Two ended with "Now I'll save
+the trip" and no tool call, which the loop took as the final answer.
+
+**Decision.**
+
+- _Unreadable tool call:_ the adapter reports it as `bad_tool_call`, and the loop makes the call
+  again once, with a note that names the slip. The note isn't kept in the conversation. The step
+  list shows the failed call.
+- _Stopped partway:_ if a tool worked this turn, there is a plan, and the reply is neither a
+  proposal nor a question, the loop prompts the model to go on, once a turn. Only with
+  `MODEL_PROVIDER=ollama`.
+
+**Why.** Both are slips of form, not of planning. In a direct test of one request that kept
+failing, a plain retry was readable 1 time in 4, a retry with a vague note 1 in 4, one asking for
+a single call 0 in 5, and one at temperature 0.2 0 in 5. With a note naming the slip it was 8 in 8.
+
+**Alternatives and trade-offs.**
+
+- _Repairing the text ourselves_ would save a call, but means bypassing Ollama's chat endpoint and
+  keeping our own prompt template and parser for each model.
+- _The error is recognised by Ollama's wording._ If that changes, the retry stops happening and
+  the turn falls back to the Directions form, as before.
+- _The note describes one model family's format._ Another model may need another note.
+- _Each recovery costs a model call_ (3 to 9 s here) and one of the turn's steps.
+- _The prompt is a guess at intent._ A plain statement that ends a turn on purpose ("I can't find
+  that café") costs one more call; the note lets the model say it again. A reply ending in a
+  question mark is left alone, so an unfinished one phrased as a question isn't caught.
+- _Claude doesn't get the prompt:_ it hasn't shown this, and a needless call costs money and time.
+
+## 59. Unseen eval cases, kept apart from the ones the prompt was tuned on
+
+**Decision.** Every eval case has a kind: typical, adversarial or unseen. The eight unseen ones
+(U1 to U8) were written after planner-v16 was final. `pnpm eval:live --unseen` runs only them, on
+whichever model is configured, and TEST_CASES.md shows that run in a section of its own, with
+behaviour and speed graded apart. The case table also shows what the traveller typed.
+
+**Why.** Most of the older cases came in with the feature they test, or led to a prompt fix, so
+passing them shows that the fix works, not that the planner copes with something new. The brief
+asks for unseen cases. A case only counts as unseen until a prompt change is made because of it;
+then it should move to its capability and a new one should be written.
+
+**Alternatives and trade-offs.**
+
+- _Keeping them out of the repo_ would be a stricter holdout, but nobody could check them.
+- _The same author wrote the prompt and the cases_ (with Claude Code), so they aren't independent.
+  Requests from real users would be better.
+- _Replay says little about them:_ the scripted model already "understands" the request. They run
+  there to keep the server's half covered. U6 doesn't, because only the model can catch it.
+- _One run on a small local model_ isn't a measure of Claude. It costs nothing and shows real
+  behaviour; the same command on Claude replaces it.
+- _An outage isn't a result._ A live Ollama run now stops without saving if the server goes down.
+  Before, an outage was saved as failed cases: in the first full Ollama run, every case from B11 on
+  failed in about a millisecond, without reaching a model.
+
+## 59. Only draft_plan is a strict tool
+
+**What was seen.** With nine strict tools, the API refused every planner request on Claude: "The
+compiled grammar is too large". Every turn fell back to the Directions form. The tests script the
+model, so they didn't show it.
+
+**Decision.** `draft_plan` keeps `strict: true`; the other eight tools don't have it.
+
+**Why.** The limit is on all the strict schemas together, and `draft_plan` is about two thirds of
+them. Making any one of the others non-strict wasn't enough. The plan is the call with the most
+fields to get wrong, so it's the one worth guaranteeing. Zod already checks every call's arguments
+on the server, and an error goes back to the model to correct.
+
+**Alternatives and trade-offs.**
+
+- _Making only `draft_plan` non-strict_ is also accepted, and keeps eight tools strict. Those take
+  a few refs and strings, which the model rarely gets wrong.
+- _A malformed call to one of the eight_ now costs a model call to correct.
+- _If the plan's schema keeps growing,_ it could reach the limit alone. Only a live call shows that.
