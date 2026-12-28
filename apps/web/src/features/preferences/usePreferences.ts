@@ -13,6 +13,8 @@ export interface PreferencesState {
   /** Saves a setting, or deletes it when the value is null ("no preference"). */
   change: (key: PreferenceKey, setting: PreferenceSetting | null) => Promise<void>;
   removeAll: () => Promise<void>;
+  /** Forgets what was loaded (another person is using the app now). */
+  reset: () => void;
 }
 
 const message = (err: unknown) => (err instanceof Error ? err.message : "Something went wrong.");
@@ -79,5 +81,11 @@ export function usePreferences(active: boolean): PreferencesState {
     }
   }, []);
 
-  return { saved, error, busy, status, change, removeAll };
+  const reset = useCallback(() => {
+    setSaved(null);
+    setError(null);
+    setStatus(null);
+  }, []);
+
+  return { saved, error, busy, status, change, removeAll, reset };
 }

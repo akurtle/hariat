@@ -69,8 +69,16 @@ export async function requestJson<T>(
   return (await res.json()) as T;
 }
 
+const unauthorized = new Set<() => void>();
+/** Calls `listener` whenever the API answers 401: not signed in, or not any more. */
+export function onUnauthorized(listener: () => void): () => void {
+  unauthorized.add(listener);
+  return () => void unauthorized.delete(listener);
+}
+
 /** The API's own error text when it sends one, else a readable default. */
 async function errorOf(res: Response, service: string): Promise<HttpError> {
+  if (res.status === 401) for (const listener of unauthorized) listener();
   const data = (await res.json().catch(() => null)) as { error?: unknown } | null;
   const message =
     typeof data?.error === "string"

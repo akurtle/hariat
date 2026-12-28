@@ -6,7 +6,6 @@ import {
 } from "@hariat/shared";
 import { and, eq } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { DEMO_USER_EMAIL, ensureDemoUserId, findDemoUserId } from "../db/demoUser";
 import { agentTraces, idempotencyKeys, trips, tripRevisions, tripStops } from "../db/schema";
 import {
   IdempotencyReplay,
@@ -14,8 +13,6 @@ import {
   type PlannerTraceSink,
   type TripSaver,
 } from "./service";
-
-export { DEMO_USER_EMAIL };
 
 /** "Your location" is never stored exactly: ~100 m, wherever it appears in the trip. */
 const coarseIfDevice = (s: PlanStop): PlanStop =>
@@ -46,13 +43,7 @@ function recordedResponse(tripId: string, proposal: TripProposal): ConfirmRespon
  * request with the same key waits on it, then finds it taken and replays the response.
  */
 export function createDbTripSaver(db: Db): TripSaver {
-  let userId: Promise<string> | undefined;
-  return async (proposal, claim) => {
-    userId ??= ensureDemoUserId(db).catch((err: unknown) => {
-      userId = undefined; // try again next time
-      throw err;
-    });
-    const owner = await userId;
+  return async (owner, proposal, claim) => {
     const stops = proposal.stops.map(coarseIfDevice);
     const origin = stops[0]!;
     // The trip row keeps the origin at ~100 m (the schema's precision) for every trip.
@@ -133,11 +124,9 @@ export function createDbTripSaver(db: Db): TripSaver {
   };
 }
 
-/** Finds a confirmation recorded under an Idempotency-Key (for the demo user). */
+/** Finds a confirmation recorded under one user's Idempotency-Key. */
 export function createDbConfirmationLookup(db: Db): ConfirmationLookup {
-  return async (key) => {
-    const owner = await findDemoUserId(db);
-    if (!owner) return undefined;
+  return async (owner, key) => {
     const [row] = await db
       .select({ requestHash: idempotencyKeys.requestHash, response: idempotencyKeys.response })
       .from(idempotencyKeys)

@@ -1,7 +1,10 @@
 import { roundLatLng } from "@hariat/shared";
 import type { MapLibreMap } from "maplibre-gl";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Panel, type PanelTab } from "@/components/Panel";
+import { AccountView } from "@/features/auth/components/AccountView";
+import { SignInForm } from "@/features/auth/components/SignInForm";
+import { AuthContext, useAuth } from "@/features/auth/useAuth";
 import { ChatView } from "@/features/chat/components/ChatView";
 import { useChat } from "@/features/chat/useChat";
 import { DirectionsView } from "@/features/directions/components/DirectionsView";
@@ -42,8 +45,25 @@ export function App() {
   const getHere = useCallback(() => here, [here]);
   const chat = useChat(getCenter, getHere, location.locate);
   const directions = useDirections();
-  const trips = useTrips(view === "trips");
-  const prefs = usePreferences(view === "preferences");
+  // Signing out, or someone else signing in, clears what the last person had on screen.
+  const clearAll = useRef(() => {});
+  const auth = useAuth(useCallback(() => clearAll.current(), []));
+  const [accountOpen, setAccountOpen] = useState(false);
+  const signedIn = !!auth.user;
+  const trips = useTrips(view === "trips" && signedIn);
+  const prefs = usePreferences(view === "preferences" && signedIn);
+  const { stopWatching } = location;
+  const { clear: clearChat } = chat;
+  const { reset: resetTrips } = trips;
+  const { reset: resetPrefs } = prefs;
+  useEffect(() => {
+    clearAll.current = () => {
+      clearChat();
+      resetTrips();
+      resetPrefs();
+      stopWatching();
+    };
+  }, [clearChat, resetTrips, resetPrefs, stopWatching]);
   const running = trips.screen === "running";
   const run = useTripRun(trips.trip, running, location.position, location.accuracyM);
   const openTrips = useCallback(() => setView("trips"), []);
@@ -60,7 +80,8 @@ export function App() {
   // The map shows whichever view is open.
   const routePins = useMemo(() => formPins(directions.form), [directions.form]);
   const onDirections = view === "directions";
-  const onTrips = view === "trips";
+  const onTrips = view === "trips" && signedIn;
+  const needsSignIn = auth.user === null && (view === "trips" || view === "preferences");
   // In trip mode: the route from here; otherwise the trip's route right now.
   const tripPath = running ? (run.route?.path ?? null) : (trips.route?.path ?? null);
   const tripRoutes = useMemo(
@@ -74,44 +95,78 @@ export function App() {
       : { pins: chat.pins, routes: chat.routes, onSelectRoute: chat.chooseMapRoute };
 
   return (
-    <div className="app">
-      <MapView
-        mapRef={mapRef}
-        panelRef={panelRef}
-        pins={map.pins}
-        routes={map.routes}
-        onSelectRoute={map.onSelectRoute}
-        selectedKey={view === "ask" ? chat.selectedKey : null}
-        onSelect={(key) => view === "ask" && chat.activeId && chat.select(chat.activeId, key)}
-        follow={onTrips && running}
-        userLocation={location.position}
-        controls={<LocateButton status={location.status} onClick={location.locate} />}
-      />
-      {location.message && (
-        <LocationNotice message={location.message} onDismiss={location.dismiss} />
-      )}
-      <Panel tabs={TABS} current={view} onChange={setView} panelRef={panelRef}>
-        {view === "preferences" ? (
-          <PreferencesView prefs={prefs} />
-        ) : onTrips ? (
-          <TripsView
-            trips={trips}
-            run={run}
-            position={location.position}
-            onStartInApp={location.watch}
-            onStopFollowing={location.stopWatching}
-          />
-        ) : onDirections ? (
-          <DirectionsView
-            directions={directions}
-            getNear={getCenter}
-            userLocation={location.position}
-            locate={location.locate}
-          />
-        ) : (
-          <ChatView chat={chat} onPrefill={openInDirections} onOpenTrips={openTrips} />
+    <AuthContext value={auth}>
+      <div className="app">
+        <MapView
+          mapRef={mapRef}
+          panelRef={panelRef}
+          pins={map.pins}
+          routes={map.routes}
+          onSelectRoute={map.onSelectRoute}
+          selectedKey={view === "ask" ? chat.selectedKey : null}
+          onSelect={(key) => view === "ask" && chat.activeId && chat.select(chat.activeId, key)}
+          follow={onTrips && running}
+          userLocation={location.position}
+          controls={<LocateButton status={location.status} onClick={location.locate} />}
+        />
+        {location.message && (
+          <LocationNotice message={location.message} onDismiss={location.dismiss} />
         )}
-      </Panel>
-    </div>
+        <Panel
+          tabs={TABS}
+          current={accountOpen ? null : view}
+          onChange={(v) => {
+            setAccountOpen(false);
+            setView(v);
+          }}
+          panelRef={panelRef}
+          actions={
+            auth.user !== undefined && (
+              <button
+                type="button"
+                className="panel__account"
+                aria-pressed={accountOpen}
+                onClick={() => setAccountOpen(!accountOpen)}
+              >
+                {auth.user ? (auth.user.demo ? "Demo account" : "Account") : "Sign in"}
+              </button>
+            )
+          }
+        >
+          {accountOpen ? (
+            <AccountView onClose={() => setAccountOpen(false)} />
+          ) : needsSignIn ? (
+            <div className="account">
+              <SignInForm
+                title={
+                  view === "trips"
+                    ? "Sign in to see your saved trips"
+                    : "Sign in to save preferences"
+                }
+              />
+            </div>
+          ) : view === "preferences" ? (
+            <PreferencesView prefs={prefs} />
+          ) : onTrips ? (
+            <TripsView
+              trips={trips}
+              run={run}
+              position={location.position}
+              onStartInApp={location.watch}
+              onStopFollowing={location.stopWatching}
+            />
+          ) : onDirections ? (
+            <DirectionsView
+              directions={directions}
+              getNear={getCenter}
+              userLocation={location.position}
+              locate={location.locate}
+            />
+          ) : (
+            <ChatView chat={chat} onPrefill={openInDirections} onOpenTrips={openTrips} />
+          )}
+        </Panel>
+      </div>
+    </AuthContext>
   );
 }

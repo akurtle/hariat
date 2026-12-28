@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { agentTraces, idempotencyKeys, trips } from "../db/schema";
+import { agentTraces, authSessions, idempotencyKeys, trips } from "../db/schema";
 
 /** How long each kind of row is kept. Trips carry their own date (`purge_after`). */
 export interface RetentionOptions {
@@ -16,6 +16,8 @@ export interface PurgeResult {
   trips: number;
   traces: number;
   idempotencyKeys: number;
+  /** Sign-ins past their date. They stopped working then; this only tidies up. */
+  signIns: number;
 }
 
 const DAY_MS = 86_400_000;
@@ -92,7 +94,17 @@ export async function purgeExpired(
     )
     .returning({ key: idempotencyKeys.key });
 
-  return { trips: purgedTrips, traces, idempotencyKeys: keys.length };
+  const signIns = await db
+    .delete(authSessions)
+    .where(lt(authSessions.expiresAt, now))
+    .returning({ id: authSessions.id });
+
+  return {
+    trips: purgedTrips,
+    traces,
+    idempotencyKeys: keys.length,
+    signIns: signIns.length,
+  };
 }
 
 export interface PurgeSchedule {

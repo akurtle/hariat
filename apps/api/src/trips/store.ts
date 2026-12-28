@@ -10,10 +10,9 @@ import {
 import { and, desc, eq, gt, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client";
-import { findDemoUserId } from "../db/demoUser";
 import { idempotencyKeys, TRIP_RETENTION, tripRevisions, trips } from "../db/schema";
 
-/** Saved trips for the Trips tab. Postgres in the app; a fake in tests. */
+/** One user's saved trips, for the Trips tab. Postgres in the app; a fake in tests. */
 export interface TripStore {
   list(): Promise<SavedTripSummary[]>;
   get(id: string): Promise<SavedTrip | null>;
@@ -21,6 +20,8 @@ export interface TripStore {
   setStatus(id: string, status: "active" | "completed"): Promise<SavedTrip | null>;
   /** True if a trip was deleted. */
   remove(id: string): Promise<boolean>;
+  /** Deletes them all; how many there were. */
+  clear(): Promise<number>;
 }
 
 export interface TripStoreOptions {
@@ -73,12 +74,20 @@ function stopsOf(plan: StoredPlan): SavedTrip["stops"] {
   });
 }
 
-export function createDbTripStore(db: Db, { listLimit }: TripStoreOptions): TripStore {
+/**
+ * The store of one user. The owner is fixed here, so no call can forget it: another user's
+ * trip id finds nothing.
+ */
+export function createDbTripStore(
+  db: Db,
+  owner: string,
+  { listLimit }: TripStoreOptions,
+): TripStore {
   /** The owner's trips, minus any past their date that the purge hasn't reached yet. */
-  const kept = (owner: string) => and(eq(trips.userId, owner), gt(trips.purgeAfter, sql`now()`));
+  const kept = and(eq(trips.userId, owner), gt(trips.purgeAfter, sql`now()`));
 
   // The latest revision of each trip holds its plan.
-  const query = (owner: string) =>
+  const query = () =>
     db
       .select({
         id: trips.id,
@@ -94,7 +103,7 @@ export function createDbTripStore(db: Db, { listLimit }: TripStoreOptions): Trip
         tripRevisions,
         and(eq(tripRevisions.tripId, trips.id), eq(tripRevisions.version, trips.currentVersion)),
       )
-      .where(kept(owner))
+      .where(kept)
       .$dynamic();
 
   type Row = Awaited<ReturnType<ReturnType<typeof query>["execute"]>>[number];
@@ -122,17 +131,13 @@ export function createDbTripStore(db: Db, { listLimit }: TripStoreOptions): Trip
   }
 
   async function get(id: string): Promise<SavedTrip | null> {
-    const owner = await findDemoUserId(db);
-    if (!owner) return null;
-    const [row] = await query(owner).where(and(kept(owner), eq(trips.id, id)));
+    const [row] = await query().where(and(kept, eq(trips.id, id)));
     return row ? toTrip(row) : null;
   }
 
   return {
     async list() {
-      const owner = await findDemoUserId(db);
-      if (!owner) return [];
-      const rows = await query(owner).orderBy(desc(trips.createdAt)).limit(listLimit);
+      const rows = await query().orderBy(desc(trips.createdAt)).limit(listLimit);
       return rows.flatMap((row) => {
         const trip = toTrip(row);
         if (!trip) return [];
@@ -144,8 +149,6 @@ export function createDbTripStore(db: Db, { listLimit }: TripStoreOptions): Trip
     get,
 
     async setStatus(id, status) {
-      const owner = await findDemoUserId(db);
-      if (!owner) return null;
       const updated = await db
         .update(trips)
         .set({
@@ -154,14 +157,12 @@ export function createDbTripStore(db: Db, { listLimit }: TripStoreOptions): Trip
           // A trip in use is kept: its 90 days start again.
           purgeAfter: TRIP_RETENTION,
         })
-        .where(and(kept(owner), eq(trips.id, id)))
+        .where(and(kept, eq(trips.id, id)))
         .returning({ id: trips.id });
       return updated.length ? get(id) : null;
     },
 
     async remove(id) {
-      const owner = await findDemoUserId(db);
-      if (!owner) return false;
       return db.transaction(async (tx) => {
         // Stops and revisions go with it (ON DELETE CASCADE).
         const deleted = await tx
@@ -180,6 +181,17 @@ export function createDbTripStore(db: Db, { listLimit }: TripStoreOptions): Trip
             ),
           );
         return true;
+      });
+    },
+
+    async clear() {
+      return db.transaction(async (tx) => {
+        const deleted = await tx
+          .delete(trips)
+          .where(eq(trips.userId, owner))
+          .returning({ id: trips.id });
+        await tx.delete(idempotencyKeys).where(eq(idempotencyKeys.userId, owner));
+        return deleted.length;
       });
     },
   };

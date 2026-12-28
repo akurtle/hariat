@@ -439,7 +439,7 @@ export const NODES: ArchNode[] = [
     y: 622,
     w: 216,
     h: 190,
-    what: "Saved trips (trips, trip_stops, trip_revisions), preferences, idempotency_keys and agent_traces. The API connects as hariat_app, which can change rows but not the schema; migrations run as a separate role. The API deletes trips 90 days after their last use, traces after 14 days. 13 tables, some for later features (sign-in, disruptions, eval runs).",
+    what: "Accounts (users, auth_sessions), saved trips (trips, trip_stops, trip_revisions), preferences, idempotency_keys and agent_traces. The API connects as hariat_app, which can change rows but not the schema; migrations run as a separate role. The API deletes trips 90 days after their last use, traces after 14 days. 13 tables, some for later features (disruptions, eval runs).",
     where: ["apps/api/src/db/schema.ts", "apps/api/drizzle", "db/init"],
   },
 ];
@@ -655,7 +655,7 @@ export const FLOWS: Flow[] = [
         to: "db",
         text: "Trip, stops, revision and recorded answer: one transaction",
         detail:
-          "Positions are rounded to 3 decimals before they're stored. Trips belong to the demo user until sign-in exists.",
+          "Positions are rounded to 3 decimals before they're stored. The trip belongs to the signed-in user; a guest is asked to sign in first.",
       },
       { from: "confirm", to: "ui", text: "{ tripId }: the card becomes a saved trip" },
     ],

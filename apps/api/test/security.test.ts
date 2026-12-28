@@ -5,7 +5,12 @@ import { errorForLog } from "../src/http/security";
 import { createMemoryPreferenceStore } from "../src/preferences/store";
 
 const WEB = "http://localhost:5173";
-const app = () => createApp({ webOrigin: WEB, preferences: createMemoryPreferenceStore([]) });
+const app = () =>
+  createApp({
+    webOrigin: WEB,
+    demoUser: async () => ({ id: "user-1", email: "demo@hariat.local", demo: true }),
+    preferences: () => createMemoryPreferenceStore([]),
+  });
 
 describe("security headers", () => {
   it("are on every answer, errors included, and allow a page nothing", async () => {

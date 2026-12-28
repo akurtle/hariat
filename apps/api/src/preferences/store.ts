@@ -6,12 +6,10 @@ import {
 } from "@hariat/shared";
 import { and, eq } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { ensureDemoUserId, findDemoUserId } from "../db/demoUser";
 import { preferences } from "../db/schema";
 
 /**
- * Saved preferences (capability D, DECISIONS 40). One shared demo user until sign-in exists,
- * like saved trips. Postgres in the app; a fake in tests.
+ * One user's saved preferences (capability D, DECISIONS 40). Postgres in the app; a fake in tests.
  */
 export interface PreferenceStore {
   /** In PREFERENCE_KEYS order. */
@@ -27,11 +25,9 @@ export interface PreferenceStore {
 const order = (a: Preference, b: Preference) =>
   PREFERENCE_KEYS.indexOf(a.key) - PREFERENCE_KEYS.indexOf(b.key);
 
-export function createDbPreferenceStore(db: Db): PreferenceStore {
+export function createDbPreferenceStore(db: Db, owner: string): PreferenceStore {
   return {
     async list() {
-      const owner = await findDemoUserId(db);
-      if (!owner) return [];
       const rows = await db
         .select({
           key: preferences.key,
@@ -50,7 +46,6 @@ export function createDbPreferenceStore(db: Db): PreferenceStore {
     },
 
     async set(setting) {
-      const owner = await ensureDemoUserId(db);
       const now = new Date();
       const [row] = await db
         .insert(preferences)
@@ -64,8 +59,6 @@ export function createDbPreferenceStore(db: Db): PreferenceStore {
     },
 
     async remove(key) {
-      const owner = await findDemoUserId(db);
-      if (!owner) return false;
       const deleted = await db
         .delete(preferences)
         .where(and(eq(preferences.userId, owner), eq(preferences.key, key)))
@@ -74,8 +67,6 @@ export function createDbPreferenceStore(db: Db): PreferenceStore {
     },
 
     async clear() {
-      const owner = await findDemoUserId(db);
-      if (!owner) return 0;
       const deleted = await db
         .delete(preferences)
         .where(eq(preferences.userId, owner))

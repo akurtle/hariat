@@ -16,7 +16,7 @@ Built for the Hariat Technologies Associate AI Engineer assessment (see [Status]
 | Map                                                  | **Real**: OpenFreeMap vector tiles.                                                                                                                                                         |
 | Trip planning                                        | **Claude** (`claude-opus-5-5`) with `MODEL_PROVIDER=anthropic`, or a local **Ollama** model with `MODEL_PROVIDER=ollama`, calling eight server tools. Otherwise, the Directions form opens. |
 | Stop durations                                       | **Estimates** from a fixed table (coffee 15 min, fuel 10 min, …), labelled as estimates.                                                                                                    |
-| Saved trips                                          | **Real** rows in Postgres, listed in the **Trips** tab, but owned by a shared **demo user** until sign-in exists.                                                                           |
+| Saved trips                                          | **Real** rows in Postgres, listed in the **Trips** tab, each belonging to the account that saved it.                                                                                        |
 | Starting a trip                                      | **Google Maps** (real turn-by-turn), or **trip mode** in the app: real position and live re-routing, but arrival is judged by a 75 m radius and there's no voice guidance.                  |
 | Your location                                        | **Real**, from the browser, after you tap the locate button or **Use my location**. Used without asking only if you allowed it before and a trip needs a start.                             |
 | Routes, travel times, traffic                        | **Real** from the Google Routes API when `ROUTING_PROVIDER=google` (traffic-aware when driving), drawn on the map from the Directions tab. Off by default.                                  |
@@ -215,8 +215,9 @@ is [docs/SECURITY_PRIVACY.md](docs/SECURITY_PRIVACY.md). In short:
   place search 60, routes 30, and saved trips and preferences 120 each per minute).
 - Saved preferences are a fixed list of trip settings with set values: no free text, no
   places. They're sent with each planner message, and **Delete all preferences** removes them.
-- Saved trips and preferences have no sign-in yet: anyone who can reach the API can see or delete them. Keep it
-  local until accounts exist.
+- Saving a trip or a preference needs an account (email and password); planning doesn't. Each
+  person sees only their own. `DEMO_USER=on` in `.env` shares one account with whoever isn't
+  signed in, for local demos.
 - The Google key is sent in a request header, never in a URL, a log line or the browser
   bundle.
 - Secrets live only in `.env`, which git ignores. Only `VITE_*` settings reach the browser,
@@ -286,12 +287,12 @@ bounded retries, fault injection, clarification, confirmation before saving with
 Idempotency-Key, a check that the reply's numbers came from the tools, fallback to the
 Directions form), saved preferences the planner applies and reports (capability D: a
 settings tab, applied unless the message says otherwise, delete one or all), saved trips (list, live-traffic route, Start in Google Maps, trip mode,
-delete), the manual Directions form with routes and ETAs on the map, Google Routes,
+delete), accounts with sign-in, the manual Directions form with routes and ETAs on the map, Google Routes,
 place search, location on request, Postgres with least-privilege roles, per-step traces,
 an evaluation of 43 planner cases (replay in CI; live with Claude, the last full run passed 20
 of 20 with every turn within 10 s, before the on-the-way case was added; see
-[docs/TEST_CASES.md](docs/TEST_CASES.md)), 456 tests (441 unit, 15 against Postgres).
+[docs/TEST_CASES.md](docs/TEST_CASES.md)), 473 tests (455 unit, 18 against Postgres).
 
 Next, from [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md): the rest of the constraints (energy use,
 scenic), re-planning a trip in progress, Playwright tests of the web app, and the gaps listed
-in [docs/SECURITY_PRIVACY.md](docs/SECURITY_PRIVACY.md#known-gaps) (sign-in first).
+in [docs/SECURITY_PRIVACY.md](docs/SECURITY_PRIVACY.md#known-gaps) (email verification and password reset first).

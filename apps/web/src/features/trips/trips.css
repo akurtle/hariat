@@ -238,3 +238,9 @@
   color: var(--teal);
   font-weight: 700;
 }
+
+.trips__delete-all {
+  align-self: flex-start;
+  margin: 4px 0 0 -10px;
+  color: var(--raspberry-ink);
+}

@@ -260,6 +260,8 @@ and the API can run as only one process. Both are fine for this project; moving 
 
 ## 21. Saved trips belong to a demo user for now
 
+_Replaced by decision 48: accounts exist, and the demo user is a setting that is off._
+
 **Decision.** Confirmed trips are saved under one demo user (`demo@hariat.local`, a password
 hash that can't match), created on first save.
 
@@ -1637,3 +1639,36 @@ but grew without limit.
   on the trip.
 - _A confirm retried more than 2 days later_ is no longer recognised as a repeat. It can't save
   a second trip: a proposal can only be confirmed for 15 minutes.
+
+## 48. Accounts with a password and a session cookie; planning stays open to guests
+
+Replaces the shared demo user (decision 21), which is now a setting.
+
+**Decision.**
+
+- Sign-up takes an email and a password. Passwords are hashed with scrypt from Node's own
+  `crypto`. Signing in sets an opaque random token in an `HttpOnly`, `SameSite=Lax` cookie; the
+  database keeps only its hash.
+- **Guests can plan.** Saving a trip or a preference needs an account. A guest who presses
+  Confirm signs in on the card and the same plan is saved.
+- **Stores are created for one user.** `createDbTripStore(db, owner)` fixes the owner, so no call
+  can forget it. Someone else's trip answers 404, not 403.
+- A planner conversation is tied to the user once one is signed in.
+- `DEMO_USER=on` brings the shared account back for whoever isn't signed in.
+
+**Why.** Anyone who could reach the API could read and delete every saved trip, and preferences
+sent to the model were the same for everybody. The tables were already there.
+
+**Alternatives and trade-offs.**
+
+- _A signed token (JWT)_ saves a database read per request, but can't be ended early: signing out
+  would leave a stolen one working. The read is one indexed lookup, and guests skip it.
+- _Sign in with Google_ means no passwords to hold, but needs a registered app and a public
+  address, which a local demo hasn't got.
+- _argon2_ resists cracking better than scrypt, but is a native dependency on every platform.
+- _Asking for an account first_ would be simpler and would put a wall in front of the planner.
+- _No email is sent,_ so there's no verification and no password reset. That's the largest gap.
+- _Trips saved before this belong to the demo user._ They're still there, and visible again with
+  `DEMO_USER=on`, but they aren't moved to a new account.
+- _If the database is down, a signed-in person is treated as a guest_ and their conversation
+  starts again; planning itself goes on.

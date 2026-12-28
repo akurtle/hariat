@@ -57,6 +57,8 @@ function fakeRoute(req: RouteRequest): Route {
   };
 }
 
+const USER = "user-1";
+const demoUser = async () => ({ id: USER, email: "demo@hariat.local", demo: true });
 const HERE = { lat: 47.5615, lng: -52.7126 };
 
 const OPTIONS: PlannerOptions = {
@@ -212,6 +214,29 @@ const PLAN_STEPS: Step[] = [
 
 // ---------------------------------------------------------------------------
 
+describe("whose conversation it is", () => {
+  it("is a guest's until they sign in, then only that user's", async () => {
+    const { planner, saveTrip } = setup(scripted(...PLAN_STEPS, ...PLAN_STEPS));
+    const guest = await planner.turn({ message: "Signal Hill", here: HERE });
+    const id = guest.proposal!.id;
+    // Signing in to save: the guest's plan becomes theirs.
+    await planner.confirm(id, guest.sessionId, USER);
+    expect(saveTrip.mock.calls[0]![0]).toBe(USER);
+
+    // Someone else with both ids (or the same browser, signed out) finds nothing.
+    const gone = { kind: "not_found" };
+    await expect(planner.confirm(id, guest.sessionId, "user-2")).rejects.toMatchObject(gone);
+    await expect(planner.reject(id, guest.sessionId)).rejects.toMatchObject(gone);
+    expect(saveTrip).toHaveBeenCalledOnce();
+    // And their message starts a new conversation instead of reading this one.
+    const other = await planner.turn(
+      { message: "Signal Hill", sessionId: guest.sessionId, here: HERE },
+      { userId: "user-2" },
+    );
+    expect(other.sessionId).not.toBe(guest.sessionId);
+  });
+});
+
 describe("planner: numeric grounding of the reply", () => {
   /** PLAN_STEPS, but the model's last reply is the given text. */
   const planWithReply = (reply: string): Step[] => [
@@ -310,13 +335,13 @@ describe("planner: multi-step plan and confirmation", () => {
     const res = await planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
     const id = res.proposal!.id;
 
-    const first = await planner.confirm(id, res.sessionId);
-    const again = await planner.confirm(id, res.sessionId);
+    const first = await planner.confirm(id, res.sessionId, USER);
+    const again = await planner.confirm(id, res.sessionId, USER);
     expect(first.tripId).toBe("trip-1");
     expect(again.tripId).toBe("trip-1");
     expect(saveTrip).toHaveBeenCalledTimes(1);
     expect(first.proposal.status).toBe("confirmed");
-    await expect(planner.reject(id, res.sessionId)).rejects.toMatchObject({
+    await expect(planner.reject(id, res.sessionId, USER)).rejects.toMatchObject({
       kind: "already_resolved",
     });
   });
@@ -326,7 +351,7 @@ describe("planner: multi-step plan and confirmation", () => {
     const { planner, saveTrip } = setup(model);
     const res = await planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
     await planner.reject(res.proposal!.id, res.sessionId);
-    await expect(planner.confirm(res.proposal!.id, res.sessionId)).rejects.toMatchObject({
+    await expect(planner.confirm(res.proposal!.id, res.sessionId, USER)).rejects.toMatchObject({
       kind: "already_resolved",
     });
     await planner.turn({ message: "Never mind", sessionId: res.sessionId });
@@ -347,7 +372,7 @@ describe("planner: multi-step plan and confirmation", () => {
     });
     const res = await planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
     clock = new Date(clock.getTime() + OPTIONS.proposalTtlMs + 1);
-    await expect(planner.confirm(res.proposal!.id, res.sessionId)).rejects.toMatchObject({
+    await expect(planner.confirm(res.proposal!.id, res.sessionId, USER)).rejects.toMatchObject({
       kind: "expired",
     });
   });
@@ -781,8 +806,11 @@ describe("planner: the typed plan comes first", () => {
     );
     const { planner } = setup(model);
     const res = await planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
-    await planner.confirm(res.proposal!.id, res.sessionId);
-    const next = await planner.turn({ message: "Same again", sessionId: res.sessionId });
+    await planner.confirm(res.proposal!.id, res.sessionId, USER);
+    const next = await planner.turn(
+      { message: "Same again", sessionId: res.sessionId },
+      { userId: USER },
+    );
     expect(results(model.calls.at(-1)!).at(-1)).toMatchObject({
       isError: true,
       body: { error: "plan_required" },
@@ -848,7 +876,7 @@ describe("planner: fallbacks keep the user's request", () => {
 describe("planner HTTP endpoints", () => {
   it("POST /api/plan validates the body", async () => {
     const { planner } = setup(undefined);
-    const app = createApp({ planner });
+    const app = createApp({ demoUser, planner });
     expect((await request(app).post("/api/plan").send({ message: "" })).status).toBe(400);
     expect(
       (await request(app).post("/api/plan").send({ message: "hi", sessionId: "nope" })).status,
@@ -859,7 +887,7 @@ describe("planner HTTP endpoints", () => {
   });
 
   it("confirm and reject return readable errors for unknown proposals", async () => {
-    const app = createApp({ planner: setup(undefined).planner });
+    const app = createApp({ demoUser, planner: setup(undefined).planner });
     const id = "00000000-0000-4000-8000-000000000000";
     const res = await request(app)
       .post(`/api/plan/proposals/${id}/confirm`)
@@ -871,7 +899,7 @@ describe("planner HTTP endpoints", () => {
 
   it("confirms a proposal over HTTP", async () => {
     const { planner, saveTrip } = setup(scripted(...PLAN_STEPS));
-    const app = createApp({ planner });
+    const app = createApp({ demoUser, planner });
     const plan = await request(app)
       .post("/api/plan")
       .send({ message: "Coffee then Avalon Mall", here: HERE });
@@ -883,11 +911,12 @@ describe("planner HTTP endpoints", () => {
     expect(res.status).toBe(200);
     expect(res.body.tripId).toBe("trip-1");
     expect(saveTrip).toHaveBeenCalledOnce();
-    expect(saveTrip.mock.calls[0]![1]).toMatchObject({ key: "test-key-0002" });
+    expect(saveTrip.mock.calls[0]![2]).toMatchObject({ key: "test-key-0002" });
   });
 
   it("limits how often a client can confirm, apart from its planner turns", async () => {
     const app = createApp({
+      demoUser,
       planner: setup(undefined).planner,
       planRateLimit: { windowMs: 60_000, limit: 1 },
       tripsRateLimit: { windowMs: 60_000, limit: 1 },
@@ -906,7 +935,7 @@ describe("planner HTTP endpoints", () => {
   });
 
   it("confirm needs a valid Idempotency-Key header", async () => {
-    const app = createApp({ planner: setup(undefined).planner });
+    const app = createApp({ demoUser, planner: setup(undefined).planner });
     const id = "00000000-0000-4000-8000-000000000000";
     const send = (key?: string) => {
       const req = request(app).post(`/api/plan/proposals/${id}/confirm`);
@@ -954,8 +983,8 @@ describe("planner: idempotent confirm", () => {
       options: OPTIONS,
     });
     const res = await planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
-    const a = planner.confirm(res.proposal!.id, res.sessionId, KEY);
-    const b = planner.confirm(res.proposal!.id, res.sessionId, KEY);
+    const a = planner.confirm(res.proposal!.id, res.sessionId, USER, KEY);
+    const b = planner.confirm(res.proposal!.id, res.sessionId, USER, KEY);
     release();
     expect((await a).tripId).toBe("trip-1");
     expect((await b).tripId).toBe("trip-1");
@@ -965,8 +994,8 @@ describe("planner: idempotent confirm", () => {
   it("replays a recorded confirmation after a restart, without the session", async () => {
     const { planner, saveTrip } = setup(scripted(...PLAN_STEPS));
     const res = await planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
-    const first = await planner.confirm(res.proposal!.id, res.sessionId, KEY);
-    const requestHash = (saveTrip.mock.calls[0]![1] as { requestHash: string }).requestHash;
+    const first = await planner.confirm(res.proposal!.id, res.sessionId, USER, KEY);
+    const requestHash = (saveTrip.mock.calls[0]![2] as { requestHash: string }).requestHash;
 
     // A new process: no sessions, but the key's response is in the database.
     const recorded = { requestHash, response: { ...first, proposal: { ...first.proposal } } };
@@ -974,16 +1003,16 @@ describe("planner: idempotent confirm", () => {
       sessions: new SessionStore({ ttlMs: 60_000, maxSessions: 10 }),
       geocode: fakeGeocode,
       saveTrip,
-      findConfirmation: async (key) => (key === KEY ? recorded : undefined),
+      findConfirmation: async (_user, key) => (key === KEY ? recorded : undefined),
       options: OPTIONS,
     });
-    const again = await restarted.confirm(res.proposal!.id, res.sessionId, KEY);
+    const again = await restarted.confirm(res.proposal!.id, res.sessionId, USER, KEY);
     expect(again.tripId).toBe("trip-1");
     expect(saveTrip).toHaveBeenCalledOnce();
 
     // The same key for a different proposal is a conflict, not a replay.
     const other = "00000000-0000-4000-8000-000000000001";
-    await expect(restarted.confirm(other, res.sessionId, KEY)).rejects.toMatchObject({
+    await expect(restarted.confirm(other, res.sessionId, USER, KEY)).rejects.toMatchObject({
       kind: "idempotency_conflict",
     });
   });
@@ -996,7 +1025,7 @@ describe("planner: idempotent confirm", () => {
       sessions: new SessionStore({ ttlMs: 60_000, maxSessions: 10 }),
       geocode: fakeGeocode,
       route: async (r) => fakeRoute(r),
-      saveTrip: async (_p, claim) => {
+      saveTrip: async (_user, _p, claim) => {
         throw new IdempotencyReplay({
           requestHash: claim!.requestHash,
           response: { tripId: "trip-other-process", proposal: res.proposal! },
@@ -1005,7 +1034,7 @@ describe("planner: idempotent confirm", () => {
       options: OPTIONS,
     });
     const mine = await claimedElsewhere.turn({ message: "Coffee then Avalon Mall", here: HERE });
-    const out = await claimedElsewhere.confirm(mine.proposal!.id, mine.sessionId, KEY);
+    const out = await claimedElsewhere.confirm(mine.proposal!.id, mine.sessionId, USER, KEY);
     expect(out.tripId).toBe("trip-other-process");
     expect(out.proposal.id).toBe(mine.proposal!.id);
     expect(out.proposal.status).toBe("confirmed");
@@ -1070,7 +1099,7 @@ describe("planner: streamed turns", () => {
       .map((l) => JSON.parse(l) as PlanStreamEvent);
 
   it("streams each model and tool call as it starts and ends, then the response", async () => {
-    const app = createApp({ planner: setup(scripted(...PLAN_STEPS)).planner });
+    const app = createApp({ demoUser, planner: setup(scripted(...PLAN_STEPS)).planner });
     const res = await request(app)
       .post("/api/plan")
       .set("Accept", "application/x-ndjson")
@@ -1104,7 +1133,7 @@ describe("planner: streamed turns", () => {
       if (++calls > 1) await new Promise<void>((r) => (release = r));
       return message([text("Where to?")]);
     };
-    const app = createApp({ planner: setup(model).planner });
+    const app = createApp({ demoUser, planner: setup(model).planner });
     const { sessionId } = (await request(app).post("/api/plan").send({ message: "hi" })).body;
     const first = request(app)
       .post("/api/plan")
@@ -1123,7 +1152,7 @@ describe("planner: streamed turns", () => {
   });
 
   it("keeps the plain JSON response for clients that don't ask for a stream", async () => {
-    const app = createApp({ planner: setup(scripted(...PLAN_STEPS)).planner });
+    const app = createApp({ demoUser, planner: setup(scripted(...PLAN_STEPS)).planner });
     const res = await request(app)
       .post("/api/plan")
       .send({ message: "Coffee then Avalon Mall", here: HERE });
@@ -1561,8 +1590,8 @@ describe("planner: other routes, and confirming the one chosen", () => {
   it("saves the route chosen, with its via points, and drops the others", async () => {
     const { planner, saveTrip } = setupAlt();
     const res = await planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
-    const done = await planner.confirm(res.proposal!.id, res.sessionId, undefined, 1);
-    const saved = saveTrip.mock.calls[0]![0];
+    const done = await planner.confirm(res.proposal!.id, res.sessionId, USER, undefined, 1);
+    const saved = saveTrip.mock.calls[0]![1];
     expect(saved.route).toMatchObject({
       durationSeconds: 720,
       label: "+2 min · other roads",
@@ -1577,13 +1606,13 @@ describe("planner: other routes, and confirming the one chosen", () => {
     const { planner, saveTrip } = setupAlt();
     const res = await planner.turn({ message: "Coffee then Avalon Mall", here: HERE });
     await expect(
-      planner.confirm(res.proposal!.id, res.sessionId, undefined, 2),
+      planner.confirm(res.proposal!.id, res.sessionId, USER, undefined, 2),
     ).rejects.toMatchObject({
       kind: "not_found",
     });
     expect(saveTrip).not.toHaveBeenCalled();
     // The proposal is still there to confirm with a route that exists.
-    await planner.confirm(res.proposal!.id, res.sessionId);
-    expect(saveTrip.mock.calls[0]![0].route.durationSeconds).toBe(600);
+    await planner.confirm(res.proposal!.id, res.sessionId, USER);
+    expect(saveTrip.mock.calls[0]![1].route.durationSeconds).toBe(600);
   });
 });

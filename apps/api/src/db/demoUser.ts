@@ -3,13 +3,12 @@ import type { Db } from "./client";
 import { users } from "./schema";
 
 /**
- * Until sign-in exists, saved trips belong to one demo user (see DECISIONS.md,
- * "Saved trips belong to a demo user for now"). Its password hash can never match.
+ * With DEMO_USER=on, whoever isn't signed in shares this account (DECISIONS 21, 48).
+ * Its password hash can never match, so nobody can sign in to it.
  */
 export const DEMO_USER_EMAIL = "demo@hariat.local";
 
-/** The demo user's id, or undefined if nothing has been saved yet. */
-export async function findDemoUserId(db: Db): Promise<string | undefined> {
+async function findDemoUserId(db: Db): Promise<string | undefined> {
   const [row] = await db
     .select({ id: users.id })
     .from(users)

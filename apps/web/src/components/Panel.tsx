@@ -9,15 +9,19 @@ export interface PanelTab<K extends string> {
 
 interface Props<K extends string> {
   tabs: PanelTab<K>[];
-  current: K;
+  /** Null while something else fills the panel (the account). */
+  current: K | null;
   onChange: (key: K) => void;
   /** The map measures the panel so pins never sit underneath it. */
   panelRef: Ref<HTMLElement>;
+  /** Next to the brand: the account button. */
+  actions?: ReactNode;
   children: ReactNode;
 }
 
 /** The floating panel: brand, a tab row, then the current view. */
-export function Panel<K extends string>({ tabs, current, onChange, panelRef, children }: Props<K>) {
+export function Panel<K extends string>(props: Props<K>) {
+  const { tabs, current, onChange, panelRef, actions, children } = props;
   const id = useId();
   const tabRefs = useRef(new Map<K, HTMLButtonElement>());
 
@@ -34,9 +38,12 @@ export function Panel<K extends string>({ tabs, current, onChange, panelRef, chi
     <aside ref={panelRef} className="panel" aria-label="Trip assistant">
       <header className="panel__header">
         <Brand />
-        <a className="panel__about" href="/architecture">
-          How it works
-        </a>
+        <span className="panel__links">
+          <a className="panel__about" href="/architecture">
+            How it works
+          </a>
+          {actions}
+        </span>
       </header>
       <div className="tabs" role="tablist" aria-label="Mode" onKeyDown={onKeyDown}>
         {tabs.map((tab) => (
@@ -52,7 +59,7 @@ export function Panel<K extends string>({ tabs, current, onChange, panelRef, chi
             className="tabs__tab"
             aria-selected={tab.key === current}
             aria-controls={`${id}-panel`}
-            tabIndex={tab.key === current ? 0 : -1}
+            tabIndex={tab.key === (current ?? tabs[0]?.key) ? 0 : -1}
             onClick={() => onChange(tab.key)}
           >
             {tab.label}
@@ -62,8 +69,9 @@ export function Panel<K extends string>({ tabs, current, onChange, panelRef, chi
       <div
         id={`${id}-panel`}
         className="panel__body"
-        role="tabpanel"
-        aria-labelledby={`${id}-${current}`}
+        {...(current
+          ? { role: "tabpanel", "aria-labelledby": `${id}-${current}` }
+          : { role: "region", "aria-label": "Account" })}
       >
         {children}
       </div>

@@ -71,14 +71,22 @@ function fakeStore(): TripStore & { trips: Map<string, SavedTrip> } {
     async remove(id) {
       return trips.delete(id);
     },
+    async clear() {
+      const n = trips.size;
+      trips.clear();
+      return n;
+    },
   };
 }
+
+const DEMO = { id: "user-1", email: "demo@hariat.local", demo: true };
+const appWith = (store: TripStore) => createApp({ demoUser: async () => DEMO, trips: () => store });
 
 const MISSING = "22222222-2222-4222-8222-222222222222";
 
 describe("saved trips API", () => {
   it("lists saved trips with their stops in order", async () => {
-    const app = createApp({ trips: fakeStore() });
+    const app = appWith(fakeStore());
     const res = await request(app).get("/api/trips");
     expect(res.status).toBe(200);
     expect(res.body.trips).toEqual([
@@ -90,14 +98,14 @@ describe("saved trips API", () => {
   });
 
   it("returns one trip, or 404 for an unknown id and 400 for a malformed one", async () => {
-    const app = createApp({ trips: fakeStore() });
+    const app = appWith(fakeStore());
     expect((await request(app).get(`/api/trips/${TRIP.id}`)).body.title).toBe(TRIP.title);
     expect((await request(app).get(`/api/trips/${MISSING}`)).status).toBe(404);
     expect((await request(app).get("/api/trips/not-a-uuid")).status).toBe(400);
   });
 
   it("starts and finishes a trip, and accepts no other change", async () => {
-    const app = createApp({ trips: fakeStore() });
+    const app = appWith(fakeStore());
     const started = await request(app).patch(`/api/trips/${TRIP.id}`).send({ status: "active" });
     expect(started.body.status).toBe("active");
     const done = await request(app).patch(`/api/trips/${TRIP.id}`).send({ status: "completed" });
@@ -112,7 +120,7 @@ describe("saved trips API", () => {
 
   it("deletes a trip once", async () => {
     const store = fakeStore();
-    const app = createApp({ trips: store });
+    const app = appWith(store);
     expect((await request(app).delete(`/api/trips/${TRIP.id}`)).status).toBe(204);
     expect(store.trips.size).toBe(0);
     expect((await request(app).delete(`/api/trips/${TRIP.id}`)).status).toBe(404);
@@ -124,8 +132,9 @@ describe("saved trips API", () => {
       get: () => Promise.reject(new Error("down")),
       setStatus: () => Promise.reject(new Error("down")),
       remove: () => Promise.reject(new Error("down")),
+      clear: () => Promise.reject(new Error("down")),
     };
-    const res = await request(createApp({ trips: broken })).get("/api/trips");
+    const res = await request(appWith(broken)).get("/api/trips");
     expect(res.status).toBe(503);
     expect(res.body.error).toMatch(/aren't available right now/);
     expect(res.body.error).not.toMatch(/ECONNREFUSED/);
